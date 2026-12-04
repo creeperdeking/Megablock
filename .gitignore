@@ -1,0 +1,10 @@
+.godot/
+.mono/
+bin/
+obj/
+.vs/
+*.user
+*.csproj.old
+TestResults/
+*.translation
+data/.write_probe
