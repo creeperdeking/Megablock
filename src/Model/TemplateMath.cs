@@ -18,7 +18,10 @@ public static class TemplateMath
                 floor += area;
                 switch (cell.Use)
                 {
-                    case BuildingUse.Workplace:
+                    case BuildingUse.Office:
+                    case BuildingUse.Commercial:
+                    case BuildingUse.Industrial:
+                    case BuildingUse.Services:
                         jobs += area / SimConstants.SquareMetersPerJob;
                         break;
                     case BuildingUse.Mixed:
@@ -30,9 +33,33 @@ public static class TemplateMath
                         break;
                 }
             }
-            else if (cell.Kind == CellKind.Road)
+            else if (cell.IsRoad)
             {
+                // A crossing is still road surface, so it keeps the per-cell capacity.
                 road += SimConstants.RoadVehiclesPerHourPerCell;
+            }
+        }
+
+        road += RoadGeometry.Capacity(template.Roads);
+        foreach (var zone in template.FilledZones())
+        {
+            var area = zone.RealAreaM2 * zone.Floors;
+            floor += area;
+            switch (zone.Use)
+            {
+                case BuildingUse.Office:
+                case BuildingUse.Commercial:
+                case BuildingUse.Industrial:
+                case BuildingUse.Services:
+                    jobs += area / SimConstants.SquareMetersPerJob;
+                    break;
+                case BuildingUse.Mixed:
+                    population += area / (SimConstants.SquareMetersPerResident * 2.0);
+                    jobs += area / (SimConstants.SquareMetersPerJob * 2.0);
+                    break;
+                default:
+                    population += area / SimConstants.SquareMetersPerResident;
+                    break;
             }
         }
 
@@ -117,6 +144,7 @@ public static class TemplateMath
                 foreach (var child in kept)
                     template.AddChild(child);
             }
+            template.ClearBuildingsWithoutStraightRoadAccess();
         }
 
         RecomputeAll(library);

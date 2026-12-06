@@ -65,6 +65,16 @@ public static class StampRules
         string stampId,
         int x,
         int y,
+        out string? error) =>
+        CanPlaceIntoTemplate(host, library, stampId, x, y, MirrorMode.Eight, out error);
+
+    public static bool CanPlaceIntoTemplate(
+        BlockTemplate host,
+        TemplateLibrary library,
+        string stampId,
+        int x,
+        int y,
+        MirrorMode mirror,
         out string? error)
     {
         var stamp = library.Find(stampId);
@@ -86,6 +96,14 @@ public static class StampRules
             return false;
         }
 
+        if (host.Width == host.Height && !BlockSymmetry.LiesInOneWedge(x, y, stamp.Width, stamp.Height, host.Width, mirror))
+        {
+            error = mirror == MirrorMode.Four
+                ? "Place the block inside one quadrant. It is mirrored to the other three."
+                : "Place the block inside one wedge. It is mirrored to the others.";
+            return false;
+        }
+
         if (OverlapsAny(host.Children, library, x, y, stamp.Width, stamp.Height, null))
         {
             error = "That spot overlaps another block.";
@@ -102,14 +120,49 @@ public static class StampRules
         string stampId,
         int x,
         int y,
+        out string? error) =>
+        TryPlaceIntoTemplate(host, library, stampId, x, y, MirrorMode.Eight, out error);
+
+    public static bool TryPlaceIntoTemplate(
+        BlockTemplate host,
+        TemplateLibrary library,
+        string stampId,
+        int x,
+        int y,
+        MirrorMode mirror,
         out string? error)
     {
-        if (!CanPlaceIntoTemplate(host, library, stampId, x, y, out error))
+        if (!CanPlaceIntoTemplate(host, library, stampId, x, y, mirror, out error))
             return false;
 
         var stamp = library.Find(stampId)!;
-        host.ClearCells(x, y, stamp.Width, stamp.Height);
-        host.AddChild(new Placement(stampId, x, y));
+        var copies = host.Width == host.Height
+            ? BlockSymmetry.StampCopies(x, y, stamp.Width, stamp.Height, host.Width, mirror)
+            : new List<StampCopy> { new(x, y, stamp.Width, stamp.Height, 0) };
+        for (var i = 0; i < copies.Count; i++)
+        {
+            for (var j = i + 1; j < copies.Count; j++)
+            {
+                if (Overlaps(copies[i].X, copies[i].Y, copies[i].Width, copies[i].Height, copies[j].X, copies[j].Y, copies[j].Width, copies[j].Height))
+                {
+                    error = "That block overlaps its mirror. Keep it off the dividing lines.";
+                    return false;
+                }
+            }
+
+            if (i > 0 && OverlapsAny(host.Children, library, copies[i].X, copies[i].Y, copies[i].Width, copies[i].Height, null))
+            {
+                error = "A mirrored copy overlaps another block.";
+                return false;
+            }
+        }
+
+        foreach (var copy in copies)
+        {
+            host.ClearCells(copy.X, copy.Y, copy.Width, copy.Height);
+            host.AddChild(new Placement(stampId, copy.X, copy.Y, copy.Symmetry));
+        }
+
         return true;
     }
 
@@ -172,7 +225,8 @@ public static class StampRules
             var template = library.Find(placement.TemplateId);
             if (template == null)
                 continue;
-            if (x < placement.X || y < placement.Y || x >= placement.X + template.Width || y >= placement.Y + template.Height)
+            var (width, height) = BlockSymmetry.OrientedSize(template.Width, template.Height, placement.Symmetry);
+            if (x < placement.X || y < placement.Y || x >= placement.X + width || y >= placement.Y + height)
                 continue;
             removed = placement;
             placements.RemoveAt(i);
@@ -199,7 +253,8 @@ public static class StampRules
             var other = library.Find(placement.TemplateId);
             if (other == null)
                 continue;
-            if (Overlaps(x, y, width, height, placement.X, placement.Y, other.Width, other.Height))
+            var (otherWidth, otherHeight) = BlockSymmetry.OrientedSize(other.Width, other.Height, placement.Symmetry);
+            if (Overlaps(x, y, width, height, placement.X, placement.Y, otherWidth, otherHeight))
                 return true;
         }
 

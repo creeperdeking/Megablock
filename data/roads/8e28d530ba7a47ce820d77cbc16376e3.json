@@ -1,0 +1,38 @@
+{
+  "id": "8e28d530ba7a47ce820d77cbc16376e3",
+  "name": "2 lane road 2",
+  "speed": 1,
+  "divider": 3,
+  "lanes": [
+    {
+      "kind": 5,
+      "paved": 1.5,
+      "grass": 0
+    },
+    {
+      "kind": 9,
+      "paved": 2.5,
+      "grass": 0
+    },
+    {
+      "kind": 0,
+      "paved": 3,
+      "grass": 0
+    },
+    {
+      "kind": 0,
+      "paved": 3,
+      "grass": 0
+    },
+    {
+      "kind": 9,
+      "paved": 2.5,
+      "grass": 0
+    },
+    {
+      "kind": 5,
+      "paved": 1.5,
+      "grass": 0
+    }
+  ]
+}

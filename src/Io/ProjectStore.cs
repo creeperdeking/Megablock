@@ -100,7 +100,8 @@ public static class ProjectStore
 
         if (library.Count == 0)
         {
-            library.Add(new BlockTemplate(Guid.NewGuid().ToString("N"), "Block", 16, 16));
+            const int size = SimConstants.DefaultTemplateSize;
+            library.Add(new BlockTemplate(Guid.NewGuid().ToString("N"), "Block", size, size));
             createdDefault = true;
         }
 
@@ -116,7 +117,7 @@ public static class ProjectStore
         if (warnings.Count > 0)
             session.SetStatus(string.Join(" ", warnings));
         else if (createdDefault)
-            session.SetStatus("Paint roads, intersections, and buildings.");
+            session.SetStatus("Paint roads and buildings.");
 
         return new LoadResult
         {
@@ -187,11 +188,34 @@ public static class ProjectStore
 
         var template = new BlockTemplate(dto.Id, dto.Name ?? "Block", dto.Width, dto.Height);
         var cells = dto.Cells.Select(Cell.Unpack).ToArray();
+        for (var i = 0; i < cells.Length; i++)
+        {
+            if (cells[i].Kind == CellKind.Building)
+                cells[i] = Cell.Empty;
+        }
         var children = (dto.Children ?? Array.Empty<PlacementDto>())
             .Where(child => !string.IsNullOrWhiteSpace(child.TemplateId))
-            .Select(child => new Placement(child.TemplateId, child.X, child.Y))
+            .Select(child => new Placement(child.TemplateId, child.X, child.Y, child.Symmetry ?? 0))
             .ToArray();
-        template.LoadContents(cells, children);
+        var zones = (dto.Zones ?? Array.Empty<ZoneDto>())
+            .Select(zone => new ZoneMark(zone.X, zone.Y, (BuildingUse)zone.Use, (byte)Math.Clamp(zone.Floors, 1, SimConstants.MaxBuildingFloors)))
+            .ToArray();
+        var surveys = (dto.Surveys ?? Array.Empty<SurveyDto>())
+            .Select(line => new SurveyLine(line.X0, line.Y0, line.X1, line.Y1))
+            .ToArray();
+        var hasNetwork = dto.Network?.Nodes != null && dto.Network.Edges != null;
+        var roads = hasNetwork
+            ? null
+            : (dto.Roads ?? Array.Empty<RoadDto>())
+                .Select(road => new RoadLine(road.X0, road.Y0, road.X1, road.Y1, road.Thickness, string.IsNullOrWhiteSpace(road.Design) ? null : road.Design))
+                .ToArray();
+        template.LoadContents(cells, children, roads, zones, surveys);
+        if (hasNetwork)
+            template.LoadNetwork(ReadNetwork(dto.Network!, dto.Width, dto.Height));
+        template.Mirror = dto.Mirror == (int)MirrorMode.Four ? MirrorMode.Four : MirrorMode.Eight;
+        var spacingX = dto.RulerSpacing == 0 ? 10 : dto.RulerSpacing;
+        var spacingY = dto.RulerSpacingY == 0 ? spacingX : dto.RulerSpacingY;
+        template.SetRuler(spacingX, spacingY, dto.RulerOriginX, dto.RulerOriginY);
         return template;
     }
 
@@ -223,7 +247,17 @@ public static class ProjectStore
         Name = template.Name,
         Width = template.Width,
         Height = template.Height,
+        Mirror = template.Mirror == MirrorMode.Four ? (int)MirrorMode.Four : (int)MirrorMode.Eight,
+        RulerSpacing = template.RulerSpacing,
+        RulerSpacingY = template.RulerSpacingY,
+        RulerOriginX = template.RulerOriginX,
+        RulerOriginY = template.RulerOriginY,
         Cells = template.Cells.Select(cell => cell.Pack()).ToArray(),
+        Network = WriteNetwork(template.Network),
+        Zones = WriteZones(template),
+        Surveys = template.Surveys.Count > 0
+            ? template.Surveys.Select(line => new SurveyDto { X0 = line.X0, Y0 = line.Y0, X1 = line.X1, Y1 = line.Y1 }).ToArray()
+            : null,
         Children = template.Children.Select(ToPlacementDto).ToArray(),
         Stats = new StatsDto
         {
@@ -234,11 +268,40 @@ public static class ProjectStore
         },
     };
 
+    private static ZoneDto[]? WriteZones(BlockTemplate template)
+    {
+        if (template.Zones.Count == 0)
+            return null;
+        var filled = template.FilledZones();
+        var layout = template.ZoneLayout;
+        return template.Zones.Select(mark =>
+        {
+            var dto = new ZoneDto { X = mark.X, Y = mark.Y, Use = (int)mark.Use, Floors = mark.Floors };
+            var index = layout.HitIndex(mark.X, mark.Y);
+            if (index < 0)
+                return dto;
+            var face = layout.Faces[index];
+            foreach (var zone in filled)
+            {
+                if (!ReferenceEquals(zone.Face, face))
+                    continue;
+                dto.NodeArea = zone.NodeAreaM2;
+                dto.Area = zone.RealAreaM2;
+                dto.Roads = zone.Roads;
+                dto.Intersections = zone.Intersections;
+                break;
+            }
+
+            return dto;
+        }).ToArray();
+    }
+
     private static PlacementDto ToPlacementDto(Placement placement) => new()
     {
         TemplateId = placement.TemplateId,
         X = placement.X,
         Y = placement.Y,
+        Symmetry = placement.Symmetry == 0 ? null : placement.Symmetry,
     };
 
     private static string SafeFileName(string id)
@@ -255,9 +318,104 @@ public static class ProjectStore
         public string? Name { get; set; }
         public int Width { get; set; }
         public int Height { get; set; }
+        public int Mirror { get; set; }
+        public int RulerSpacing { get; set; }
+        public int RulerSpacingY { get; set; }
+        public int RulerOriginX { get; set; }
+        public int RulerOriginY { get; set; }
         public int[]? Cells { get; set; }
+        public GridCell[]? Entries { get; set; }
+        public RoadDto[]? Roads { get; set; }
+        public NetworkDto? Network { get; set; }
+        public ZoneDto[]? Zones { get; set; }
+        public SurveyDto[]? Surveys { get; set; }
         public PlacementDto[]? Children { get; set; }
         public StatsDto? Stats { get; set; }
+    }
+
+    private sealed class ZoneDto
+    {
+        public float X { get; set; }
+        public float Y { get; set; }
+        public int Use { get; set; }
+        public int Floors { get; set; }
+        public double? NodeArea { get; set; }
+        public double? Area { get; set; }
+        public int[]? Roads { get; set; }
+        public int[]? Intersections { get; set; }
+    }
+
+    private sealed class SurveyDto
+    {
+        public float X0 { get; set; }
+        public float Y0 { get; set; }
+        public float X1 { get; set; }
+        public float Y1 { get; set; }
+    }
+
+    private static NetworkDto WriteNetwork(RoadNetwork network) => new()
+    {
+        Nodes = network.Nodes.Select(node => new NodeDto { Id = node.Id, X = node.X, Y = node.Y, Outside = node.Outside }).ToArray(),
+        Edges = network.Edges.Select(edge => new EdgeDto { From = edge.From, To = edge.To, Thickness = edge.ThicknessMeters, Type = edge.Type }).ToArray(),
+    };
+
+    private static RoadNetwork ReadNetwork(NetworkDto dto, int width, int height)
+    {
+        var seen = new HashSet<int>();
+        var nodes = new List<RoadNode>();
+        foreach (var node in dto.Nodes!.OrderBy(item => item.Id))
+        {
+            if (!seen.Add(node.Id))
+                throw new InvalidDataException("Road network repeats a node id.");
+            if (node.X < 0 || node.Y < 0 || node.X > width || node.Y > height)
+                throw new InvalidDataException("Road network node is outside the block.");
+            var outside = node.X == 0 || node.Y == 0 || node.X == width || node.Y == height;
+            nodes.Add(new RoadNode(node.Id, node.X, node.Y, outside));
+        }
+
+        var edges = new List<RoadEdge>();
+        foreach (var edge in dto.Edges!)
+        {
+            if (!seen.Contains(edge.From) || !seen.Contains(edge.To) || edge.From == edge.To)
+                throw new InvalidDataException("Road network edge does not join two nodes.");
+            if (edge.Thickness <= 0f)
+                throw new InvalidDataException("Road network edge has no thickness.");
+            edges.Add(new RoadEdge(edge.From, edge.To, edge.Thickness, string.IsNullOrWhiteSpace(edge.Type) ? null : edge.Type));
+        }
+
+        return new RoadNetwork(nodes, edges);
+    }
+
+    private sealed class NetworkDto
+    {
+        public NodeDto[]? Nodes { get; set; }
+        public EdgeDto[]? Edges { get; set; }
+    }
+
+    private sealed class NodeDto
+    {
+        public int Id { get; set; }
+        public int X { get; set; }
+        public int Y { get; set; }
+        public bool Outside { get; set; }
+    }
+
+    private sealed class EdgeDto
+    {
+        public int From { get; set; }
+        public int To { get; set; }
+        public float Thickness { get; set; }
+        public string? Type { get; set; }
+    }
+
+    private sealed class RoadDto
+    {
+        public int X0 { get; set; }
+        public int Y0 { get; set; }
+        public int X1 { get; set; }
+        public int Y1 { get; set; }
+        public float Thickness { get; set; }
+        public string? Design { get; set; }
     }
 
     private sealed class PlacementDto
@@ -265,6 +423,7 @@ public static class ProjectStore
         public string TemplateId { get; set; } = "";
         public int X { get; set; }
         public int Y { get; set; }
+        public int? Symmetry { get; set; }
     }
 
     private sealed class StatsDto

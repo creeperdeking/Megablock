@@ -12,8 +12,11 @@ public enum BuildingUse : byte
 {
     None = 0,
     Residential = 1,
-    Workplace = 2,
-    Mixed = 3,
+    Office = 2, // Existing workplace cells use this value.
+    Mixed = 3, // Retained for saved blocks.
+    Commercial = 4,
+    Industrial = 5,
+    Services = 6,
 }
 
 public readonly record struct Rgba(byte R, byte G, byte B, byte A)
@@ -26,6 +29,8 @@ public readonly record struct Rgba(byte R, byte G, byte B, byte A)
 /// </summary>
 public readonly record struct Cell(CellKind Kind, byte Floors, BuildingUse Use)
 {
+    public bool IsRoad => Kind is CellKind.Road or CellKind.Intersection;
+
     public static Cell Empty => new(CellKind.Empty, 0, BuildingUse.None);
     public static Cell Road => new(CellKind.Road, 0, BuildingUse.None);
     public static Cell Intersection => new(CellKind.Intersection, 0, BuildingUse.None);
@@ -66,10 +71,16 @@ public static class CellPalette
     public static readonly Rgba Empty = Rgba.Opaque(42, 45, 52);
     public static readonly Rgba Road = Rgba.Opaque(90, 98, 112);
     public static readonly Rgba Intersection = Rgba.Opaque(232, 176, 48);
-    public static readonly Rgba Residential = Rgba.Opaque(196, 112, 86);
-    public static readonly Rgba Workplace = Rgba.Opaque(76, 126, 176);
+    public static readonly Rgba Entry = Rgba.Opaque(86, 168, 132);
+    public static readonly Rgba BorderLink = Rgba.Opaque(64, 148, 232);
+    public static readonly Rgba Residential = Rgba.Opaque(86, 168, 96);
+    public static readonly Rgba Office = Rgba.Opaque(150, 110, 196);
+    public static readonly Rgba Commercial = Rgba.Opaque(72, 132, 204);
+    public static readonly Rgba Industrial = Rgba.Opaque(220, 196, 72);
+    public static readonly Rgba Services = Rgba.Opaque(236, 238, 240);
     public static readonly Rgba Mixed = Rgba.Opaque(142, 108, 176);
-    public static readonly Rgba Grid = Rgba.Opaque(70, 76, 90);
+    public static readonly Rgba Grid = new(70, 76, 90, 90);
+    public static readonly Rgba Zoning = new(136, 157, 145, 145);
 
     public static Rgba For(Cell cell) => cell.Kind switch
     {
@@ -77,7 +88,10 @@ public static class CellPalette
         CellKind.Intersection => Intersection,
         CellKind.Building => cell.Use switch
         {
-            BuildingUse.Workplace => Workplace,
+            BuildingUse.Office => Office,
+            BuildingUse.Commercial => Commercial,
+            BuildingUse.Industrial => Industrial,
+            BuildingUse.Services => Services,
             BuildingUse.Mixed => Mixed,
             _ => Residential,
         },
