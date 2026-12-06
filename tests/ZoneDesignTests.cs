@@ -76,24 +76,32 @@ public class ZoneDesignTests
     [Fact]
     public void Living_space_sets_the_footprint_on_the_maximum_number_of_floors()
     {
-        var design = new ZoneDesign(BuildingUse.Residential, 5, 18f, 1f, 3f, 3f, 3f, 4, 2f, 15f);
+        var design = new ZoneDesign(BuildingUse.Residential, 5, 18f, 1f, 3f, 3f, 3f, 4, 2f, 15f, GarageM2: 0f);
         var building = design.Building();
 
         Assert.Equal(120f, design.RequestedFloorAreaMeters, 2);
         Assert.Equal(12f, building.Width, 2);
-        Assert.Equal(2f, building.Depth, 2);
+        Assert.Equal(DepthFor(24f, 12f), building.Depth, 2);
         Assert.Equal(5, building.Floors);
-        Assert.Equal(24f, building.Width * building.Depth, 2);
+        Assert.Equal(120f, ZoneDesign.InhabitableFloor(building.Width, building.Depth, building.Floors), 1);
+        Assert.True(building.Width * building.Depth > 24f);
         Assert.Equal(5f * 2.8f, building.Height, 2);
 
         var fewerFloors = design with { MaxFloors = 2 };
         var lower = fewerFloors.Building();
         Assert.Equal(12f, lower.Width, 2);
-        Assert.Equal(5f, lower.Depth, 2);
+        Assert.Equal(DepthFor(60f, 12f), lower.Depth, 2);
 
         var crowded = design with { PeoplePerHousehold = 4f };
         Assert.Equal(12f, crowded.Building().Width, 2);
-        Assert.Equal(4f, crowded.Building().Depth, 2);
+        Assert.Equal(DepthFor(48f, 12f), crowded.Building().Depth, 2);
+    }
+
+    private static float DepthFor(float netPerFloor, float width)
+    {
+        var walls = 2f * ZoneDesign.WallThicknessMeters;
+        var interior = netPerFloor / (1f - ZoneDesign.UninhabitableShare);
+        return interior / (width - walls) + walls;
     }
 
     [Fact]
@@ -102,11 +110,33 @@ public class ZoneDesignTests
         var design = ZoneDesign.Residential();
         var house = design.House();
 
+        var building = design.Building();
+        var inside = (building.Width - 0.6f) * (building.Depth - 0.6f);
         Assert.Equal(18f * 48f, design.LotAreaM2, 1);
-        Assert.Equal(144f, house.Footprint, 1);
+        Assert.Equal(building.Width * building.Depth, house.Footprint, 1);
+        Assert.Equal(inside * 0.85f * building.Floors - design.GarageM2, house.Floor, 1);
         Assert.Equal(720f, house.Floor, 1);
-        Assert.Equal(720f, house.Free, 1);
-        Assert.Equal(672f, house.Wall, 1);
+        Assert.Equal(design.LotAreaM2 - house.Footprint, house.Free, 1);
+        Assert.Equal(2f * (building.Width + building.Depth) * building.Height, house.Wall, 1);
+
+        var bill = design.Cost();
+        var gross = house.Footprint * building.Floors;
+        Assert.Equal(gross, bill.GrossFloorArea, 1);
+        Assert.Equal(gross * 2.8f * 220f, bill.Materials, 0);
+        Assert.Equal(gross * 12.44f * 50f, bill.Labor, 0);
+        Assert.Equal(bill.Materials + bill.Labor, bill.Building, 0);
+        Assert.Equal(bill.Building * 0.15f, bill.Additional, 0);
+        Assert.Equal(864f * 690f, bill.Land, 0);
+        Assert.Equal(bill.Building + bill.Additional + bill.Land, bill.Total, 0);
+        Assert.Equal(bill.Total * 0.25f, bill.DownPayment, 0);
+        Assert.Equal(bill.Total - bill.DownPayment, bill.Loan, 0);
+        Assert.Equal(bill.MonthlyPayment * 12f, bill.AnnualPayment, 0);
+        Assert.Equal(bill.AnnualPayment / MathF.Pow(1.03f, 30), bill.RealAnnualPayment, 0);
+        Assert.Equal(bill.AnnualPayment / 80_000f, bill.DebtToIncome, 4);
+
+        var box = new ZoneDesign(BuildingUse.Residential, 1, 10f, 1f, 0f, 0f, 0f, 1, 1f, 1_000_000f, LotDepthMeters: 8f, GarageM2: 0f);
+        var filled = box.House();
+        Assert.Equal((10f - 0.6f) * (8f - 0.6f) * 0.85f, filled.Floor, 2);
 
         var empty = new ZoneDesign(BuildingUse.Residential, 4, 10f, 0.5f, 6f, 6f, 6f).House();
         Assert.Equal(0f, empty.Footprint, 2);
@@ -124,5 +154,53 @@ public class ZoneDesignTests
         var capped = new ZoneDesign(BuildingUse.Residential, 1, 18f, 1f, 0f, 0f, 0f, LotDepthMeters: 60f);
         Assert.Equal(48f, capped.DepthMeters, 2);
         Assert.Equal(18f * 48f, capped.LotAreaM2, 1);
+    }
+
+    [Fact]
+    public void The_garage_is_taken_out_of_the_livable_floor()
+    {
+        var rooms = new ZoneDesign(BuildingUse.Residential, 5, 18f, 1f, 3f, 3f, 3f, 4, 2f, 15f, GarageM2: 0f);
+        var withGarage = rooms with { GarageM2 = 50f };
+
+        Assert.Equal(50f, ZoneDesign.Residential().GarageM2);
+        Assert.Equal(10.13f, ZoneDesign.Residential().MortgagePercent, 3);
+        Assert.Equal(3f, ZoneDesign.Residential().InflationPercent, 3);
+        Assert.Equal(120f, withGarage.House().Floor, 1);
+        Assert.True(withGarage.House().Footprint > rooms.House().Footprint);
+        var building = withGarage.Building();
+        Assert.Equal(
+            ZoneDesign.InhabitableFloor(building.Width, building.Depth, building.Floors) - 50f,
+            withGarage.House().Floor,
+            1);
+
+        var tight = new ZoneDesign(BuildingUse.Residential, 1, 10f, 1f, 0f, 0f, 0f, 1, 1f, 10f, LotDepthMeters: 8f, GarageM2: 1_000_000f);
+        Assert.Equal(0f, tight.House().Floor, 2);
+    }
+
+    [Fact]
+    public void Property_cost_uses_enclosed_volume_and_a_nominal_mortgage()
+    {
+        var design = new ZoneDesign(
+            BuildingUse.Residential, 1, 10f, 1f, 0f, 0f, 0f, 1, 1f, 1_000_000f,
+            LotDepthMeters: 10f, GarageM2: 0f);
+        var bill = design.Cost();
+
+        Assert.Equal(100f, bill.GrossFloorArea, 1);
+        Assert.Equal(100f * 2.8f * 220f, bill.Materials, 0);
+        Assert.Equal(100f * 12.44f * 50f, bill.Labor, 0);
+        Assert.Equal(bill.Building * 0.15f, bill.Additional, 0);
+        Assert.Equal(100f * 690f, bill.Land, 0);
+        Assert.Equal(bill.Building + bill.Additional + bill.Land, bill.Total, 0);
+
+        var monthly = ZoneDesign.MonthlyMortgage(bill.Loan, 10.13f, 30);
+        Assert.Equal(monthly, bill.MonthlyPayment, 2);
+        var free = design with { MortgagePercent = 0f };
+        Assert.Equal(free.Cost().Loan / 360f, free.Cost().MonthlyPayment, 0);
+
+        var bare = new ZoneDesign(BuildingUse.Residential, 4, 10f, 0.5f, 6f, 6f, 6f).Cost();
+        Assert.Equal(0f, bare.GrossFloorArea, 2);
+        Assert.Equal(0f, bare.Building, 2);
+        Assert.Equal(10f * 48f * 690f, bare.Land, 0);
+        Assert.Equal(bare.Land, bare.Total, 0);
     }
 }

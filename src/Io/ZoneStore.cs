@@ -50,12 +50,16 @@ public static class ZoneStore
             People = zone.Design.PeoplePerHousehold,
             PerPerson = zone.Design.LivingSpacePerPersonM2,
             Parking = zone.Design.ParkingPerHousehold,
-            Wealth = zone.Design.HouseholdWealth,
+            Income = zone.Design.HouseholdIncome,
             Construction = zone.Design.ConstructionDollarsPerHour,
             Material = zone.Design.MaterialDollarsPerCubicMeter,
             Land = zone.Design.LandDollarsPerSquareMeter,
-            Electricity = zone.Design.ElectricityCentsPerKwh,
-            Transport = zone.Design.TransportDollarsPerTon,
+            LaborHours = zone.Design.LaborHoursPerSquareMeter,
+            Additional = zone.Design.AdditionalPercent,
+            Down = zone.Design.DownPaymentPercent,
+            Mortgage = zone.Design.MortgagePercent,
+            Inflation = zone.Design.InflationPercent,
+            Garage = zone.Design.GarageM2,
         };
         File.WriteAllText(Path.Combine(directory, zone.Id + ".json"), JsonSerializer.Serialize(dto, JsonOptions));
     }
@@ -88,8 +92,10 @@ public static class ZoneStore
             || front < 0f || back < 0f || side < 0f
             || households < 1 || people <= 0f || dto.Living is < 0f || dto.PerPerson is < 0f
             || dto.Parking is < 0f
-            || dto.Wealth is < 0f || dto.Construction is < 0f || dto.Material is < 0f
-            || dto.Land is < 0f || dto.Electricity is < 0f || dto.Transport is < 0f)
+            || dto.Income is < 0f || dto.Wealth is < 0f || dto.Construction is < 0f || dto.Material is < 0f
+            || dto.Land is < 0f || dto.LaborHours is < 0f || dto.Additional is < 0f
+            || dto.Down is < 0f || dto.Down is > 100f
+            || dto.Mortgage is < 0f || dto.Inflation is < 0f || dto.Garage is < 0f)
             throw new InvalidDataException("Zone file has a value that cannot be read.");
         var use = (BuildingUse)dto.Use;
         if (use != BuildingUse.Residential)
@@ -109,12 +115,16 @@ public static class ZoneStore
             living,
             dto.Parking ?? 1f,
             depth,
-            dto.Wealth ?? 80_000f,
-            dto.Construction ?? 45f,
-            dto.Material ?? 120f,
-            dto.Land ?? 250f,
-            dto.Electricity ?? 18f,
-            dto.Transport ?? 30f);
+            dto.Income ?? dto.Wealth ?? 80_000f,
+            dto.Construction ?? 50f,
+            dto.Material ?? 220f,
+            dto.Land ?? 690f,
+            dto.LaborHours ?? 12.44f,
+            dto.Additional ?? 15f,
+            dto.Down ?? 25f,
+            dto.Mortgage ?? 10.13f,
+            dto.Inflation ?? 3f,
+            dto.Garage ?? 50f);
         return new SavedZone(dto.Id, dto.Name, design);
     }
 
@@ -135,12 +145,17 @@ public static class ZoneStore
         public float? People { get; set; }
         public float? PerPerson { get; set; }
         public float? Parking { get; set; }
+        public float? Income { get; set; }
         public float? Wealth { get; set; }
         public float? Construction { get; set; }
         public float? Material { get; set; }
         public float? Land { get; set; }
-        public float? Electricity { get; set; }
-        public float? Transport { get; set; }
+        public float? LaborHours { get; set; }
+        public float? Additional { get; set; }
+        public float? Down { get; set; }
+        public float? Mortgage { get; set; }
+        public float? Inflation { get; set; }
+        public float? Garage { get; set; }
         public float? Living { get; set; }
     }
 

@@ -1,0 +1,23 @@
+{
+  "id": "0f089742040345d3b0487b2a10d34da9",
+  "name": "Single family",
+  "use": 1,
+  "floors": 1,
+  "lotWidth": 15,
+  "depth": 38,
+  "coverage": 0.6,
+  "front": 3,
+  "back": 4.5,
+  "side": 1.5,
+  "households": 1,
+  "people": 3,
+  "perPerson": 53,
+  "parking": 1,
+  "income": 80000,
+  "construction": 50,
+  "material": 220,
+  "land": 690,
+  "electricity": 26.5,
+  "transport": 22,
+  "garage": 50
+}

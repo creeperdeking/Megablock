@@ -13,6 +13,7 @@ config_version=5
 config/name="Megablock"
 config/description="Design standardised megablocks on a grid and stamp them into a city."
 run/main_scene="res://scenes/Main.tscn"
+run/max_fps=30
 config/features=PackedStringArray("4.7", "C#", "Forward Plus")
 config/icon="res://icon.svg"
 

@@ -20,26 +20,58 @@ public partial class ZoneEditor : Control
     private SpinBox _people = null!;
     private SpinBox _living = null!;
     private SpinBox _parking = null!;
-    private HSlider _wealth = null!;
+    private SpinBox _garage = null!;
+    private HSlider _income = null!;
     private HSlider _construction = null!;
     private HSlider _material = null!;
     private HSlider _land = null!;
-    private HSlider _electricity = null!;
-    private HSlider _transport = null!;
-    private Label _wealthValue = null!;
+    private HSlider _laborHours = null!;
+    private HSlider _additional = null!;
+    private HSlider _down = null!;
+    private HSlider _mortgage = null!;
+    private HSlider _inflation = null!;
+    private Label _incomeValue = null!;
     private Label _constructionValue = null!;
     private Label _materialValue = null!;
     private Label _landValue = null!;
-    private Label _electricityValue = null!;
-    private Label _transportValue = null!;
+    private Label _laborHoursValue = null!;
+    private Label _additionalValue = null!;
+    private Label _downValue = null!;
+    private Label _mortgageValue = null!;
+    private Label _inflationValue = null!;
     private LineEdit _name = null!;
     private GridContainer _grid = null!;
     private Label _readout = null!;
     private Label _wall = null!;
     private Label _footprint = null!;
+    private Label _gross = null!;
     private Label _floor = null!;
+    private Label _livableFloor = null!;
     private Label _free = null!;
     private Label _lot = null!;
+    private Label _costLand = null!;
+    private Label _costLandDetail = null!;
+    private Label _costMaterials = null!;
+    private Label _costMaterialsDetail = null!;
+    private Label _costLabor = null!;
+    private Label _costLaborDetail = null!;
+    private Label _costBuilding = null!;
+    private Label _costBuildingDetail = null!;
+    private Label _costAdditional = null!;
+    private Label _costAdditionalDetail = null!;
+    private Label _costTotal = null!;
+    private Label _costDown = null!;
+    private Label _costDownDetail = null!;
+    private Label _costLoan = null!;
+    private Label _costLoanDetail = null!;
+    private Label _costMonthly = null!;
+    private Label _costMonthlyDetail = null!;
+    private Label _costAnnual = null!;
+    private Label _costAnnualDetail = null!;
+    private Label _costReal = null!;
+    private Label _costRealDetail = null!;
+    private Label _costDebt = null!;
+    private Label _costDebtDetail = null!;
     private Label _note = null!;
     private int _selected = -1;
     private bool _loading;
@@ -104,6 +136,9 @@ public partial class ZoneEditor : Control
         _living = Spin(1, 200, _design.LivingSpacePerPersonM2, 1, true);
         _living.Suffix = " m²";
         _parking = Spin(0, 8, _design.ParkingPerHousehold, 0.1, false);
+        _garage = Spin(0, 2000, _design.GarageM2, 1, true);
+        _garage.Suffix = " m²";
+        _garage.TooltipText = "Taken out of the livable floor area.";
         _floors = Spin(1, SimConstants.MaxBuildingFloors, _design.MaxFloors, 1, true);
         _lotWidth = Spin(6, 120, _design.LotWidthMeters, 1, true);
         _lotWidth.Suffix = " m";
@@ -119,6 +154,7 @@ public partial class ZoneEditor : Control
         right.AddChild(Field("People per household", _people));
         right.AddChild(Field("Living space per person", _living));
         right.AddChild(Field("Parking per household", _parking));
+        right.AddChild(Field("Garage", _garage));
         right.AddChild(Field("Max floors", _floors));
         right.AddChild(Field("Lot width", _lotWidth));
         right.AddChild(Field("Lot depth", _lotDepth));
@@ -142,6 +178,7 @@ public partial class ZoneEditor : Control
         _people.ValueChanged += _ => OnEdited();
         _living.ValueChanged += _ => OnEdited();
         _parking.ValueChanged += _ => OnEdited();
+        _garage.ValueChanged += _ => OnEdited();
         _floors.ValueChanged += _ => OnEdited();
         _lotWidth.ValueChanged += _ => OnEdited();
         _lotDepth.ValueChanged += _ => OnEdited();
@@ -159,23 +196,40 @@ public partial class ZoneEditor : Control
         panel.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         panel.SizeFlagsVertical = SizeFlags.ExpandFill;
         panel.AddThemeStyleboxOverride("panel", UiKit.PanelStyle());
+        var scroll = new ScrollContainer
+        {
+            HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            SizeFlagsVertical = SizeFlags.ExpandFill,
+        };
+        panel.AddChild(scroll);
         var box = new VBoxContainer();
         box.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         box.AddThemeConstantOverride("separation", 10);
-        panel.AddChild(box);
+        scroll.AddChild(box);
         box.AddChild(UiKit.Body("Costs"));
-        _wealth = CostSlider(box, "Household wealth", 0, 500_000, 1_000, _design.HouseholdWealth, out _wealthValue);
-        _construction = CostSlider(box, "Construction", 0, 200, 1, _design.ConstructionDollarsPerHour, out _constructionValue);
+        _income = CostSlider(box, "Household income", 0, 500_000, 1_000, _design.HouseholdIncome, out _incomeValue);
         _material = CostSlider(box, "Materials", 0, 1_000, 1, _design.MaterialDollarsPerCubicMeter, out _materialValue);
+        _construction = CostSlider(box, "Labor", 0, 200, 1, _design.ConstructionDollarsPerHour, out _constructionValue);
+        _laborHours = CostSlider(box, "Labor intensity", 0, 40, 0.01, _design.LaborHoursPerSquareMeter, out _laborHoursValue);
         _land = CostSlider(box, "Land", 0, 5_000, 5, _design.LandDollarsPerSquareMeter, out _landValue);
-        _electricity = CostSlider(box, "Electricity", 0, 80, 0.5, _design.ElectricityCentsPerKwh, out _electricityValue);
-        _transport = CostSlider(box, "Transportation", 0, 500, 1, _design.TransportDollarsPerTon, out _transportValue);
-        _wealth.ValueChanged += _ => OnEdited();
+        _additional = CostSlider(box, "Additional costs", 0, 100, 1, _design.AdditionalPercent, out _additionalValue);
+        _down = CostSlider(box, "Down payment", 0, 100, 1, _design.DownPaymentPercent, out _downValue);
+        _mortgage = CostSlider(box, "Mortgage rate", 0, 20, 0.01, _design.MortgagePercent, out _mortgageValue);
+        _inflation = CostSlider(box, "Inflation", 0, 15, 0.1, _design.InflationPercent, out _inflationValue);
+        _material.TooltipText = "Cost per cubic metre of enclosed building volume.";
+        _laborHours.TooltipText = "Worker-hours per square metre of gross floor area.";
+        _mortgage.TooltipText = "Nominal annual interest rate on a 30-year mortgage.";
+        _inflation.TooltipText = "Annual inflation, used to state the payment in later years.";
+        _income.ValueChanged += _ => OnEdited();
         _construction.ValueChanged += _ => OnEdited();
         _material.ValueChanged += _ => OnEdited();
+        _laborHours.ValueChanged += _ => OnEdited();
         _land.ValueChanged += _ => OnEdited();
-        _electricity.ValueChanged += _ => OnEdited();
-        _transport.ValueChanged += _ => OnEdited();
+        _additional.ValueChanged += _ => OnEdited();
+        _down.ValueChanged += _ => OnEdited();
+        _mortgage.ValueChanged += _ => OnEdited();
+        _inflation.ValueChanged += _ => OnEdited();
         return panel;
     }
 
@@ -242,6 +296,7 @@ public partial class ZoneEditor : Control
             HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
             SizeFlagsVertical = SizeFlags.ExpandFill,
+            CustomMinimumSize = new Vector2(0, 160),
         };
         _grid = new GridContainer
         {
@@ -287,12 +342,16 @@ public partial class ZoneEditor : Control
             (float)_living.Value,
             (float)_parking.Value,
             (float)_lotDepth.Value,
-            (float)_wealth.Value,
+            (float)_income.Value,
             (float)_construction.Value,
             (float)_material.Value,
             (float)_land.Value,
-            (float)_electricity.Value,
-            (float)_transport.Value);
+            (float)_laborHours.Value,
+            (float)_additional.Value,
+            (float)_down.Value,
+            (float)_mortgage.Value,
+            (float)_inflation.Value,
+            (float)_garage.Value);
         Refresh();
     }
 
@@ -301,18 +360,52 @@ public partial class ZoneEditor : Control
         _view.Design = _design;
         _view.QueueRedraw();
         var house = _design.House();
+        var building = _design.Building();
+        var totalFloor = building.HasBuilding
+            ? ZoneDesign.InhabitableFloor(building.Width, building.Depth, building.Floors)
+            : 0f;
+        var bill = _design.Cost();
         _wall.Text = Area(house.Wall);
         _footprint.Text = Area(house.Footprint);
-        _floor.Text = Area(house.Floor);
+        _gross.Text = Area(bill.GrossFloorArea);
+        _floor.Text = Area(totalFloor);
+        _livableFloor.Text = Area(house.Floor);
         _free.Text = Area(house.Free);
         _lot.Text = Area(_design.LotAreaM2);
-        _wealthValue.Text = $"${_design.HouseholdWealth:#,0}";
-        _constructionValue.Text = $"${_design.ConstructionDollarsPerHour:0}/h/worker";
+        _incomeValue.Text = $"${_design.HouseholdIncome:#,0}";
         _materialValue.Text = $"${_design.MaterialDollarsPerCubicMeter:0}/m³";
+        _constructionValue.Text = $"${_design.ConstructionDollarsPerHour:0}/h";
+        _laborHoursValue.Text = $"{_design.LaborHoursPerSquareMeter:0.00} h/m²";
         _landValue.Text = $"${_design.LandDollarsPerSquareMeter:0}/m²";
-        _electricityValue.Text = $"{_design.ElectricityCentsPerKwh:0.#} c/kWh";
-        _transportValue.Text = $"${_design.TransportDollarsPerTon:0}/ton";
-        var building = _design.Building();
+        _additionalValue.Text = $"{_design.AdditionalPercent:0}%";
+        _downValue.Text = $"{_design.DownPaymentPercent:0}%";
+        _mortgageValue.Text = $"{_design.MortgagePercent:0.00}%";
+        _inflationValue.Text = $"{_design.InflationPercent:0.0}%";
+        _costMaterials.Text = Dollars(bill.Materials);
+        _costMaterialsDetail.Text = $"{bill.GrossFloorArea:0.#} m² × {ZoneDesign.FloorHeightMeters:0.0} m × ${_design.MaterialDollarsPerCubicMeter:0}/m³";
+        _costLabor.Text = Dollars(bill.Labor);
+        _costLaborDetail.Text = $"{bill.GrossFloorArea:0.#} m² × {_design.LaborHoursPerSquareMeter:0.00} h/m² × ${_design.ConstructionDollarsPerHour:0}/h";
+        _costBuilding.Text = Dollars(bill.Building);
+        _costBuildingDetail.Text = "Materials + labor";
+        _costAdditional.Text = Dollars(bill.Additional);
+        _costAdditionalDetail.Text = $"{Dollars(bill.Building)} × {_design.AdditionalPercent:0}%";
+        _costLand.Text = Dollars(bill.Land);
+        _costLandDetail.Text = $"{bill.LotArea:0.#} m² × ${_design.LandDollarsPerSquareMeter:0}/m²";
+        _costTotal.Text = Dollars(bill.Total);
+        _costDown.Text = Dollars(bill.DownPayment);
+        _costDownDetail.Text = $"{_design.DownPaymentPercent:0}% of {Dollars(bill.Total)}";
+        _costLoan.Text = Dollars(bill.Loan);
+        _costLoanDetail.Text = "Property cost − down payment";
+        _costMonthly.Text = Dollars(bill.MonthlyPayment);
+        _costMonthlyDetail.Text = $"{_design.MortgagePercent:0.00}% nominal, {ZoneDesign.MortgageYears} years";
+        _costAnnual.Text = Dollars(bill.AnnualPayment);
+        _costAnnualDetail.Text = "12 × monthly payment";
+        _costReal.Text = Dollars(bill.RealAnnualPayment);
+        _costRealDetail.Text = $"Annual payment / (1 + {_design.InflationPercent:0.0}%)^{ZoneDesign.MortgageYears}";
+        _costDebt.Text = _design.HouseholdIncome > 0f ? $"{bill.DebtToIncome * 100f:0.0}%" : "—";
+        _costDebtDetail.Text = _design.HouseholdIncome > 0f
+            ? $"{Dollars(bill.AnnualPayment)} / ${_design.HouseholdIncome:#,0}"
+            : "No household income.";
         if (!building.HasBuilding)
         {
             _readout.Text = "These values leave no room for a building inside the setback.";
@@ -322,7 +415,7 @@ public partial class ZoneEditor : Control
         var floor = house.Floor;
         var needed = _design.RequestedFloorAreaMeters;
         _readout.Text =
-            $"Building {building.Width:0.0} m × {building.Depth:0.0} m, {building.Floors} floors, {building.Height:0.#} m tall, {floor:0} m² of floor. {_design.Households} households, {_design.PeoplePerHousehold:0.0} people each, {_design.ParkingPerHousehold:0.0} parking spaces each.";
+            $"Building {building.Width:0.0} m × {building.Depth:0.0} m, {building.Floors} floors, {building.Height:0.#} m tall, {floor:0} m² livable, garage {_design.GarageM2:0} m². {_design.Households} households, {_design.PeoplePerHousehold:0.0} people each, {_design.ParkingPerHousehold:0.0} parking spaces each.";
         if (floor + 0.5f < needed)
             _readout.Text += $" The lot holds {floor:0} m². These households need {needed:0} m².";
     }
@@ -373,6 +466,7 @@ public partial class ZoneEditor : Control
         _people.Value = saved.Design.PeoplePerHousehold;
         _living.Value = saved.Design.LivingSpacePerPersonM2;
         _parking.Value = saved.Design.ParkingPerHousehold;
+        _garage.Value = saved.Design.GarageM2;
         _floors.Value = saved.Design.MaxFloors;
         _lotWidth.Value = saved.Design.LotWidthMeters;
         _lotDepth.Value = saved.Design.LotDepthMeters;
@@ -380,12 +474,15 @@ public partial class ZoneEditor : Control
         _front.Value = saved.Design.FrontSetbackMeters;
         _back.Value = saved.Design.BackSetbackMeters;
         _side.Value = saved.Design.SideSetbackMeters;
-        _wealth.Value = saved.Design.HouseholdWealth;
+        _income.Value = saved.Design.HouseholdIncome;
         _construction.Value = saved.Design.ConstructionDollarsPerHour;
         _material.Value = saved.Design.MaterialDollarsPerCubicMeter;
         _land.Value = saved.Design.LandDollarsPerSquareMeter;
-        _electricity.Value = saved.Design.ElectricityCentsPerKwh;
-        _transport.Value = saved.Design.TransportDollarsPerTon;
+        _laborHours.Value = saved.Design.LaborHoursPerSquareMeter;
+        _additional.Value = saved.Design.AdditionalPercent;
+        _down.Value = saved.Design.DownPaymentPercent;
+        _mortgage.Value = saved.Design.MortgagePercent;
+        _inflation.Value = saved.Design.InflationPercent;
         _loading = false;
         SelectSaved(index);
         Refresh();
@@ -446,17 +543,39 @@ public partial class ZoneEditor : Control
         };
         panel.SizeFlagsVertical = SizeFlags.ExpandFill;
         panel.AddThemeStyleboxOverride("panel", UiKit.PanelStyle());
+        var scroll = new ScrollContainer
+        {
+            HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            SizeFlagsVertical = SizeFlags.ExpandFill,
+        };
+        panel.AddChild(scroll);
         var box = new VBoxContainer();
         box.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-        box.SizeFlagsVertical = SizeFlags.ExpandFill;
         box.AddThemeConstantOverride("separation", 8);
-        panel.AddChild(box);
+        scroll.AddChild(box);
         box.AddChild(UiKit.Body("House"));
         _wall = MeasureRow(box, "Wall area");
         _footprint = MeasureRow(box, "Building footprint");
+        _gross = MeasureRow(box, "Gross floor area");
         _floor = MeasureRow(box, "Total floor area");
+        _livableFloor = MeasureRow(box, "Livable floor");
         _free = MeasureRow(box, "Free space");
         _lot = MeasureRow(box, "Lot area");
+        box.AddChild(new HSeparator());
+        box.AddChild(UiKit.Body("Cost"));
+        _costMaterials = CostRow(box, "Materials", out _costMaterialsDetail);
+        _costLabor = CostRow(box, "Labor", out _costLaborDetail);
+        _costBuilding = CostRow(box, "Building", out _costBuildingDetail);
+        _costAdditional = CostRow(box, "Additional", out _costAdditionalDetail);
+        _costLand = CostRow(box, "Land", out _costLandDetail);
+        _costTotal = MeasureRow(box, "Property cost");
+        _costDown = CostRow(box, "Down payment", out _costDownDetail);
+        _costLoan = CostRow(box, "Loan", out _costLoanDetail);
+        _costMonthly = CostRow(box, "Monthly payment", out _costMonthlyDetail);
+        _costAnnual = CostRow(box, "Annual payment", out _costAnnualDetail);
+        _costReal = CostRow(box, "Real payment", out _costRealDetail);
+        _costDebt = CostRow(box, "Debt-to-income", out _costDebtDetail);
         box.AddChild(new HSeparator());
         box.AddChild(BuildLibrary());
         return panel;
@@ -487,6 +606,22 @@ public partial class ZoneEditor : Control
     }
 
     private static string Area(float meters) => $"{meters:0.#} m²";
+
+    private static string Dollars(float amount) => $"${amount:#,0}";
+
+    private static Label CostRow(VBoxContainer box, string caption, out Label detail)
+    {
+        var amount = MeasureRow(box, caption);
+        detail = new Label
+        {
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+        };
+        detail.AddThemeFontSizeOverride("font_size", 12);
+        detail.AddThemeColorOverride("font_color", UiKit.Muted);
+        box.AddChild(detail);
+        return amount;
+    }
 
     private static HBoxContainer Field(string label, Control control)
     {
@@ -612,10 +747,12 @@ public partial class ZonePreview : Control
         var font = ThemeDB.FallbackFont;
         DrawString(font, area.Position + new Vector2(16, 26), "Side", HorizontalAlignment.Left, -1, 18, UiKit.Text);
         var plot = new Rect2(area.Position.X + 16, area.Position.Y + 40, Math.Max(8, area.Size.X - 32), Math.Max(8, area.Size.Y - 64));
+        var drawing = new Rect2(plot.Position.X, plot.Position.Y + 36f, plot.Size.X, Math.Max(8f, plot.Size.Y - 36f));
         var building = Design.Building();
         var metersWide = RoadMeters + Design.DepthMeters;
-        var metersHigh = Math.Max(building.HasBuilding ? building.Height : ZoneDesign.FloorHeightMeters, 12f) + 4f;
-        if (!TryFit(plot, metersWide, metersHigh, out var origin, out var scale))
+        var roof = building.HasBuilding ? RoofRise(MathF.Min(building.Width, building.Depth)) : 0f;
+        var metersHigh = Math.Max(building.HasBuilding ? building.Height + roof : ZoneDesign.FloorHeightMeters, 12f) + 4f;
+        if (!TryFit(drawing, metersWide, metersHigh, out var origin, out var scale))
             return;
 
         var ground = origin.Y + metersHigh * scale;
@@ -636,9 +773,62 @@ public partial class ZonePreview : Control
                 var y = ground - floor * ZoneDesign.FloorHeightMeters * scale;
                 DrawLine(new Vector2(rect.Position.X, y), new Vector2(rect.End.X, y), line, 1f);
             }
+
+            var gable = building.Depth <= building.Width;
+            var peak = gable ? DrawGable(rect, roof * scale) : DrawEaves(rect, roof * scale);
+            DrawPriceTag(font, peak);
         }
 
         DrawString(font, new Vector2(plot.Position.X, area.End.Y - 8), $"{Design.DepthMeters:0.#} m deep", HorizontalAlignment.Left, plot.Size.X, 14, UiKit.Muted);
+    }
+
+    /// <summary>
+    /// The gable end, seen when the ridge runs across the width and the slope spans the depth.
+    /// </summary>
+    private Vector2 DrawGable(Rect2 walls, float rise)
+    {
+        var eaves = walls.Position.Y;
+        var left = new Vector2(walls.Position.X, eaves);
+        var right = new Vector2(walls.End.X, eaves);
+        var peak = new Vector2(walls.Position.X + walls.Size.X * 0.5f, eaves - rise);
+        var roof = new Color(0.22f, 0.45f, 0.28f);
+        DrawPolygon(new[] { left, peak, right }, new[] { roof, roof, roof });
+        DrawLine(left, peak, new Color(1, 1, 1, 0.55f), 1.5f);
+        DrawLine(peak, right, new Color(1, 1, 1, 0.55f), 1.5f);
+        return peak;
+    }
+
+    /// <summary>
+    /// The eaves side, seen when the ridge runs along the depth and the slope spans the width.
+    /// That rise is the lower one when the house is deeper than it is wide.
+    /// </summary>
+    private Vector2 DrawEaves(Rect2 walls, float rise)
+    {
+        var eaves = walls.Position.Y;
+        var roof = new Rect2(walls.Position.X, eaves - rise, walls.Size.X, rise);
+        DrawRect(roof, new Color(0.22f, 0.45f, 0.28f));
+        var edge = new Color(1, 1, 1, 0.55f);
+        DrawLine(new Vector2(roof.Position.X, roof.Position.Y), new Vector2(roof.End.X, roof.Position.Y), edge, 1.5f);
+        DrawLine(new Vector2(roof.Position.X, eaves), new Vector2(roof.Position.X, roof.Position.Y), edge, 1.5f);
+        DrawLine(new Vector2(roof.End.X, eaves), new Vector2(roof.End.X, roof.Position.Y), edge, 1.5f);
+        return new Vector2(roof.Position.X + roof.Size.X * 0.5f, roof.Position.Y);
+    }
+
+    private static float RoofRise(float span) => span * 0.5f * MathF.Tan(30f * MathF.PI / 180f);
+
+    private void DrawPriceTag(Font font, Vector2 peak)
+    {
+        var text = $"${Design.Cost().Total:#,0}";
+        const int size = 16;
+        var textSize = font.GetStringSize(text, HorizontalAlignment.Left, -1, size);
+        var width = textSize.X + 16f;
+        var height = 24f;
+        var x = peak.X - width * 0.5f;
+        var y = Math.Max(28f, peak.Y - height - 8f);
+        var tag = new Rect2(x, y, width, height);
+        DrawRect(tag, new Color(0.93f, 0.78f, 0.22f));
+        DrawString(font, new Vector2(tag.Position.X + 8f, tag.Position.Y + 17f), text, HorizontalAlignment.Left, -1, size, new Color(0.15f, 0.12f, 0.05f));
+        DrawLine(new Vector2(peak.X, tag.End.Y), peak, new Color(0.93f, 0.78f, 0.22f), 1.5f);
     }
 
     private void DrawBuildable(Rect2 parcel, float scale)
