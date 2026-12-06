@@ -1,10 +1,37 @@
+# Godot editor cache and imported copies. Keep .import and .uid files.
 .godot/
+.import/
+*.translation
+
+# Exported games. Presets stay; credentials do not.
+android/
+exports/
+export_credentials.cfg
+
+# .NET and Godot mono build output
+[Bb]in/
+[Oo]bj/
 .mono/
-bin/
-obj/
+mono_crash.*.json
 .vs/
 *.user
+*.userosscache
+*.suo
+*.userprefs
 *.csproj.old
 TestResults/
-*.translation
+
+# Throwaway road previews
+tools/**/out/
+
+# Editor and OS clutter
+.cursor/
+.idea/
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.tmp
+*~
+
+# The game uses this file to check that data/ can be written.
 data/.write_probe
