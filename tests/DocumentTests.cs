@@ -7,6 +7,15 @@ public class DocumentTests
     private static List<RoadLine> Drawn(BlockTemplate block) =>
         block.Roads.Where(road => !RoadGeometry.IsBorder(road, block.Width, block.Height)).ToList();
 
+    private static double JobsIn(TemplateStats stats, BuildingUse use) => use switch
+    {
+        BuildingUse.Office => stats.OfficeJobs,
+        BuildingUse.Commercial => stats.CommercialJobs,
+        BuildingUse.Industrial => stats.IndustrialJobs,
+        BuildingUse.Services => stats.ServicesJobs,
+        _ => 0,
+    };
+
     private static double RingCapacity(int width, int height) =>
         2d * (width + height) * 2d * SimConstants.RoadVehiclesPerHourPerCell;
 
@@ -231,6 +240,7 @@ public class DocumentTests
         Assert.Equal(36.0 / 20.0, block.Stats.Jobs - (36.0 / 40.0), 3);
         Assert.Equal(36.0 / 60.0, block.Stats.PopulationCapacity, 3);
         Assert.Equal(36.0 / 20.0 + 36.0 / 40.0, block.Stats.Jobs, 3);
+        Assert.Equal(36.0 / 20.0, JobsIn(block.Stats, employment), 3);
     }
 
     [Fact]
@@ -3005,6 +3015,43 @@ public class DocumentTests
         Assert.True(session.TryErasePoint(30, 30));
         Assert.Empty(block.Surveys);
         Assert.Equal(block.ZoneLayout.HitIndex(25, 30), block.ZoneLayout.HitIndex(35, 30));
+        Assert.False(block.ZoneCovers(25, 30));
+        Assert.False(block.ZoneCovers(35, 30));
+    }
+
+    [Fact]
+    public void Removing_a_surveyor_line_between_the_same_zone_fuses_the_two_sides()
+    {
+        var session = new EditorSession(new CityDocument(128, 128));
+        var block = new BlockTemplate("join", "Join", 80, 60);
+        session.AdoptLoaded(block, select: true);
+        session.SetTool(PaintTool.RoadOne);
+        Assert.True(session.TryRoadClick(0, 40));
+        Assert.True(session.TryRoadClick(50, 40));
+        Assert.True(session.TryRoadClick(0, 20));
+        Assert.True(session.TryRoadClick(50, 20));
+
+        session.SetTool(PaintTool.Survey);
+        Assert.True(session.TrySurveyClick(30, 40));
+        Assert.True(session.TrySurveyClick(30, 20));
+        var design = new ZoneDesign(BuildingUse.Residential, 3, 0.6f, 4, 2f, 30f);
+        session.UseBlockZone(new SavedZone("houses", "Houses", design));
+        Assert.True(session.TryFillZone(25, 30));
+        Assert.True(session.TryFillZone(35, 30));
+        Assert.Equal(2, block.FilledZones().Count);
+
+        session.SetTool(PaintTool.Empty);
+        Assert.True(session.TryErasePoint(30, 30));
+        Assert.Empty(block.Surveys);
+
+        Assert.True(block.ZoneCovers(25, 30));
+        Assert.True(block.ZoneCovers(35, 30));
+        var fused = Assert.Single(block.FilledZones());
+        Assert.Equal(BuildingUse.Residential, fused.Use);
+        Assert.Equal("houses", fused.ZoneId);
+        Assert.Equal(design.PeoplePerSquareMeter, fused.PeoplePerSquareMeter);
+        Assert.True(fused.Face.Contains(25, 30));
+        Assert.True(fused.Face.Contains(35, 30));
     }
 
     [Fact]

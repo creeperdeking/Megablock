@@ -935,6 +935,93 @@
       "chain": 0
     }
   ],
+  "traffic": {
+    "employedResidentPercent": 45,
+    "workplaceAttendancePercent": 90,
+    "shoppingVisitsPercent": 30,
+    "workCarModePercent": 80,
+    "shoppingCarModePercent": 70,
+    "workOccupantsPerVehicle": 1.2,
+    "shoppingOccupantsPerVehicle": 1.5,
+    "toWork": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      1.9183168357068843,
+      15.594059228897095,
+      33.57054462487047,
+      33.57054462487047,
+      11.509901014241308,
+      3.8366336714137685,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "fromWork": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      2,
+      5,
+      15,
+      35,
+      28,
+      10,
+      5,
+      0,
+      0,
+      0
+    ],
+    "shopping": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      2,
+      4,
+      7,
+      9,
+      10,
+      8,
+      7,
+      9,
+      10,
+      12,
+      11,
+      7,
+      4,
+      0,
+      0,
+      0
+    ]
+  },
   "infrastructure": {
     "nodes": [
       {
@@ -1538,11 +1625,6 @@
         "y": 45696
       },
       {
-        "id": 120,
-        "x": 25728,
-        "y": 46464
-      },
-      {
         "id": 121,
         "x": 26496,
         "y": 47104
@@ -1946,6 +2028,11 @@
         "id": 201,
         "x": 38272,
         "y": 37888
+      },
+      {
+        "id": 202,
+        "x": 25728,
+        "y": 46848
       }
     ],
     "edges": [
@@ -2510,11 +2597,6 @@
         "kind": "Railway"
       },
       {
-        "from": 119,
-        "to": 120,
-        "kind": "Railway"
-      },
-      {
         "from": 121,
         "to": 94,
         "kind": "Highway"
@@ -2905,6 +2987,11 @@
         "from": 201,
         "to": 172,
         "kind": "Aqueduct"
+      },
+      {
+        "from": 119,
+        "to": 202,
+        "kind": "Railway"
       }
     ],
     "junctions": [

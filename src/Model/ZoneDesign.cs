@@ -38,7 +38,10 @@ public readonly record struct ZoneDesign(
     /// <summary>
     /// People per square metre of lot. The road drawn in front of the lot is not part of this area.
     /// </summary>
-    public float PeoplePerSquareMeter => LotAreaM2 <= 0f ? 0f : Population / LotAreaM2;
+    public bool CountsJobs =>
+        Use is BuildingUse.Office or BuildingUse.Commercial or BuildingUse.Industrial or BuildingUse.Services;
+
+    public float PeoplePerSquareMeter => CountsJobs || LotAreaM2 <= 0f ? 0f : Population / LotAreaM2;
 
     /// <summary>
     /// People per square kilometre on the lot. The road drawn in front of the lot is not part of this area.
@@ -58,7 +61,19 @@ public readonly record struct ZoneDesign(
     }
 
     /// <summary>Jobs per square kilometre of the lot.</summary>
-    public float JobDensityPerKm2 => LotAreaM2 <= 0f ? 0f : Jobs / LotAreaM2 * 1_000_000f;
+    public float JobDensityPerKm2 => JobsPerSquareMeter * 1_000_000f;
+
+    /// <summary>Jobs per square metre of the lot. Residential land has none.</summary>
+    public float JobsPerSquareMeter
+    {
+        get
+        {
+            var building = Building();
+            if (!CountsJobs || !building.HasBuilding || LotAreaM2 <= 0f || SquareMetersPerJob <= 0f)
+                return 0f;
+            return building.Width * building.Depth * building.Floors / SquareMetersPerJob / LotAreaM2;
+        }
+    }
 
     /// <summary>Footprint of the box, and the yard around it.</summary>
     public (float Footprint, float Free) House()

@@ -253,7 +253,11 @@ public partial class SidePanel : VBoxContainer
             $"{grid} · {SimConstants.CellSizeMeters:0} m cells\n" +
             $"Floor area  {stats.FloorAreaM2:N0} m²\n" +
             $"Population  {stats.PopulationCapacity:N1} · {Density(stats.PopulationCapacity)}\n" +
-            $"Jobs  {stats.Jobs:N1}\n" +
+            $"Jobs  {stats.Jobs:N1} · {Density(stats.Jobs)}\n" +
+            $"Office  {stats.OfficeJobs:N1} · {Density(stats.OfficeJobs)}\n" +
+            $"Commercial  {stats.CommercialJobs:N1} · {Density(stats.CommercialJobs)}\n" +
+            $"City services  {stats.ServicesJobs:N1} · {Density(stats.ServicesJobs)}\n" +
+            $"Industry  {stats.IndustrialJobs:N1} · {Density(stats.IndustrialJobs)}\n" +
             $"Road capacity  {stats.RoadCapacityPerHour:N0} veh/h";
 
         var lattice = _session.City.Lattice;
@@ -263,7 +267,7 @@ public partial class SidePanel : VBoxContainer
         _status.Text = _session.Status;
     }
 
-    /// <summary>Residents per square kilometre of the block's land. City view uses the placed blocks.</summary>
+    /// <summary>Count per square kilometre of the block's land. City view uses the placed blocks.</summary>
     private string Density(double population)
     {
         var land = LandAreaM2();

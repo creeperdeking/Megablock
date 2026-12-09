@@ -27,6 +27,7 @@ public sealed class CityDocument
     public List<HydroPlant> HydroPlants { get; } = new();
     public List<HydroVertex> HydroConduits { get; } = new();
     public HalfBlockAltitudes? HalfBlockAltitudes { get; set; }
+    public TrafficSettings Traffic { get; } = new();
     public IntersectionLattice Lattice { get; }
 
     public TemplateStats SumPlacements(TemplateLibrary library)

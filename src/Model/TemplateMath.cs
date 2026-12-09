@@ -4,10 +4,7 @@ public static class TemplateMath
 {
     public static void Recompute(BlockTemplate template, TemplateLibrary library)
     {
-        var floor = 0.0;
-        var population = 0.0;
-        var jobs = 0.0;
-        var road = 0.0;
+        var tally = new JobTally();
         var cellArea = SimConstants.CellSizeMeters * SimConstants.CellSizeMeters;
 
         foreach (var cell in template.Cells)
@@ -15,41 +12,42 @@ public static class TemplateMath
             if (cell.Kind == CellKind.Building)
             {
                 var area = cellArea * cell.Floors;
-                floor += area;
+                tally.Floor += area;
                 switch (cell.Use)
                 {
                     case BuildingUse.Office:
                     case BuildingUse.Commercial:
                     case BuildingUse.Industrial:
                     case BuildingUse.Services:
-                        jobs += area / SimConstants.SquareMetersPerJob;
+                        tally.AddJobs(cell.Use, area / SimConstants.SquareMetersPerJob);
                         break;
                     case BuildingUse.Mixed:
-                        population += area / (SimConstants.SquareMetersPerResident * 2.0);
-                        jobs += area / (SimConstants.SquareMetersPerJob * 2.0);
+                        tally.Population += area / (SimConstants.SquareMetersPerResident * 2.0);
+                        tally.AddJobs(BuildingUse.Mixed, area / (SimConstants.SquareMetersPerJob * 2.0));
                         break;
                     default:
-                        population += area / SimConstants.SquareMetersPerResident;
+                        tally.Population += area / SimConstants.SquareMetersPerResident;
                         break;
                 }
             }
             else if (cell.IsRoad)
             {
                 // A crossing is still road surface, so it keeps the per-cell capacity.
-                road += SimConstants.RoadVehiclesPerHourPerCell;
+                tally.Road += SimConstants.RoadVehiclesPerHourPerCell;
             }
         }
 
-        road += RoadGeometry.Capacity(template.Roads);
+        tally.Road += RoadGeometry.Capacity(template.Roads);
         foreach (var zone in template.FilledZones())
         {
             var area = zone.RealAreaM2 * zone.Floors;
-            floor += area;
+            tally.Floor += area;
+            if (zone.JobsPerSquareMeter > 0f)
+                tally.AddJobs(zone.Use, zone.RealAreaM2 * zone.JobsPerSquareMeter);
             if (zone.PeoplePerSquareMeter > 0f)
-            {
-                population += zone.RealAreaM2 * zone.PeoplePerSquareMeter;
+                tally.Population += zone.RealAreaM2 * zone.PeoplePerSquareMeter;
+            if (zone.JobsPerSquareMeter > 0f || zone.PeoplePerSquareMeter > 0f)
                 continue;
-            }
 
             switch (zone.Use)
             {
@@ -57,14 +55,14 @@ public static class TemplateMath
                 case BuildingUse.Commercial:
                 case BuildingUse.Industrial:
                 case BuildingUse.Services:
-                    jobs += area / SimConstants.SquareMetersPerJob;
+                    tally.AddJobs(zone.Use, area / SimConstants.SquareMetersPerJob);
                     break;
                 case BuildingUse.Mixed:
-                    population += area / (SimConstants.SquareMetersPerResident * 2.0);
-                    jobs += area / (SimConstants.SquareMetersPerJob * 2.0);
+                    tally.Population += area / (SimConstants.SquareMetersPerResident * 2.0);
+                    tally.AddJobs(BuildingUse.Mixed, area / (SimConstants.SquareMetersPerJob * 2.0));
                     break;
                 default:
-                    population += area / SimConstants.SquareMetersPerResident;
+                    tally.Population += area / SimConstants.SquareMetersPerResident;
                     break;
             }
         }
@@ -74,13 +72,57 @@ public static class TemplateMath
             var stamped = library.Find(child.TemplateId);
             if (stamped == null)
                 continue;
-            floor += stamped.Stats.FloorAreaM2;
-            population += stamped.Stats.PopulationCapacity;
-            jobs += stamped.Stats.Jobs;
-            road += stamped.Stats.RoadCapacityPerHour;
+            tally.Floor += stamped.Stats.FloorAreaM2;
+            tally.Population += stamped.Stats.PopulationCapacity;
+            tally.Jobs += stamped.Stats.Jobs;
+            tally.Office += stamped.Stats.OfficeJobs;
+            tally.Commercial += stamped.Stats.CommercialJobs;
+            tally.Industry += stamped.Stats.IndustrialJobs;
+            tally.Services += stamped.Stats.ServicesJobs;
+            tally.Road += stamped.Stats.RoadCapacityPerHour;
         }
 
-        template.ApplyStats(new TemplateStats(floor, population, jobs, road));
+        template.ApplyStats(new TemplateStats(
+            tally.Floor,
+            tally.Population,
+            tally.Jobs,
+            tally.Road,
+            tally.Office,
+            tally.Commercial,
+            tally.Industry,
+            tally.Services));
+    }
+
+    private struct JobTally
+    {
+        public double Floor;
+        public double Population;
+        public double Jobs;
+        public double Road;
+        public double Office;
+        public double Commercial;
+        public double Industry;
+        public double Services;
+
+        public void AddJobs(BuildingUse use, double amount)
+        {
+            Jobs += amount;
+            switch (use)
+            {
+                case BuildingUse.Office:
+                    Office += amount;
+                    break;
+                case BuildingUse.Commercial:
+                    Commercial += amount;
+                    break;
+                case BuildingUse.Industrial:
+                    Industry += amount;
+                    break;
+                case BuildingUse.Services:
+                    Services += amount;
+                    break;
+            }
+        }
     }
 
     public static void RecomputeAll(TemplateLibrary library)

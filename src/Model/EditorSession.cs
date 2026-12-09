@@ -125,6 +125,7 @@ public sealed class EditorSession
     public string? PlacingBlockZoneId { get; private set; }
     public string? PlacingBlockZoneName { get; private set; }
     public float PlacingBlockPeoplePerSquareMeter { get; private set; }
+    public float PlacingBlockJobsPerSquareMeter { get; private set; }
     public string Status { get; private set; } = "Paint roads and buildings.";
     public bool StrokeMutated { get; private set; }
 
@@ -1679,6 +1680,7 @@ public sealed class EditorSession
         PlacingBlockZoneId = zone.Id;
         PlacingBlockZoneName = zone.Name;
         PlacingBlockPeoplePerSquareMeter = zone.Design.PeoplePerSquareMeter;
+        PlacingBlockJobsPerSquareMeter = zone.Design.JobsPerSquareMeter;
         BuildingUse = zone.Design.Use;
         BuildingFloors = (byte)Math.Clamp(zone.Design.MaxFloors, 1, SimConstants.MaxBuildingFloors);
         if (Tool == PaintTool.Building)
@@ -2742,7 +2744,7 @@ public sealed class EditorSession
             return;
         if (!BlockSymmetry.Applies(Editing))
         {
-            Editing.AddZoneMark(x, y, BuildingUse, BuildingFloors, PlacingBlockZoneId, PlacingBlockPeoplePerSquareMeter);
+            Editing.AddZoneMark(x, y, BuildingUse, BuildingFloors, PlacingBlockZoneId, PlacingBlockPeoplePerSquareMeter, PlacingBlockJobsPerSquareMeter);
             return;
         }
 
@@ -2755,7 +2757,7 @@ public sealed class EditorSession
             if (index < 0 || !seen.Add(index))
                 continue;
             var sample = layout.Faces[index].Sample;
-            Editing.AddZoneMark(sample.X, sample.Y, BuildingUse, BuildingFloors, PlacingBlockZoneId, PlacingBlockPeoplePerSquareMeter);
+            Editing.AddZoneMark(sample.X, sample.Y, BuildingUse, BuildingFloors, PlacingBlockZoneId, PlacingBlockPeoplePerSquareMeter, PlacingBlockJobsPerSquareMeter);
         }
     }
 

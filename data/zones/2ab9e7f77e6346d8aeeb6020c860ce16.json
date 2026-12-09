@@ -2,16 +2,11 @@
   "id": "2ab9e7f77e6346d8aeeb6020c860ce16",
   "name": "industry",
   "use": 5,
-  "floors": 5,
-  "lotWidth": 18,
-  "depth": 48,
+  "floors": 2,
+  "lotWidth": 0,
   "coverage": 0.6,
-  "front": 3,
-  "back": 3,
-  "side": 3,
   "households": 8,
   "people": 2.5,
   "perPerson": 36,
-  "parking": 1,
-  "garage": 50
+  "perJob": 100
 }

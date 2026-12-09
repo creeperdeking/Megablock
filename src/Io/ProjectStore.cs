@@ -105,6 +105,7 @@ public static class ProjectStore
                     Y = vertex.Y,
                     Chain = vertex.Chain,
                 }).ToArray(),
+            Traffic = WriteTraffic(session.City.Traffic),
         };
         var cityJson = JsonSerializer.Serialize(cityDto, JsonOptions);
         var infrastructure = WriteInfrastructure(session.City.Infrastructure, session.City.HighwayJunctions);
@@ -336,7 +337,8 @@ public static class ProjectStore
                 (BuildingUse)zone.Use,
                 (byte)Math.Clamp(zone.Floors, 1, SimConstants.MaxBuildingFloors),
                 string.IsNullOrWhiteSpace(zone.ZoneId) ? null : zone.ZoneId,
-                zone.PeoplePerSquareMeter is float rate && float.IsFinite(rate) && rate > 0f ? rate : 0f))
+                zone.PeoplePerSquareMeter is float rate && float.IsFinite(rate) && rate > 0f ? rate : 0f,
+                zone.JobsPerSquareMeter is float jobs && float.IsFinite(jobs) && jobs > 0f ? jobs : 0f))
             .ToArray();
         var surveys = (dto.Surveys ?? Array.Empty<SurveyDto>())
             .Select(line => new SurveyLine(line.X0, line.Y0, line.X1, line.Y1))
@@ -418,6 +420,8 @@ public static class ProjectStore
 
             city.HydroConduits.Add(new HydroVertex(vertex.PlantX, vertex.PlantY, vertex.X, vertex.Y, Math.Max(0, vertex.Chain)));
         }
+
+        ReadTraffic(dto.Traffic, city.Traffic);
 
         using (var document = JsonDocument.Parse(json))
         {
@@ -726,6 +730,7 @@ public static class ProjectStore
                 Floors = mark.Floors,
                 ZoneId = mark.ZoneId,
                 PeoplePerSquareMeter = mark.PeoplePerSquareMeter > 0f ? mark.PeoplePerSquareMeter : null,
+                JobsPerSquareMeter = mark.JobsPerSquareMeter > 0f ? mark.JobsPerSquareMeter : null,
             };
             var index = layout.HitIndex(mark.X, mark.Y);
             if (index < 0)
@@ -791,6 +796,7 @@ public static class ProjectStore
         public int Floors { get; set; }
         public string? ZoneId { get; set; }
         public float? PeoplePerSquareMeter { get; set; }
+        public float? JobsPerSquareMeter { get; set; }
         public double? NodeArea { get; set; }
         public double? Area { get; set; }
         public int[]? Roads { get; set; }
@@ -896,6 +902,66 @@ public static class ProjectStore
         public CityZoneDto[]? Zones { get; set; }
         public HydroPlantDto[]? HydroPlants { get; set; }
         public HydroVertexDto[]? HydroConduits { get; set; }
+        public TrafficDto? Traffic { get; set; }
+    }
+
+    private static TrafficDto WriteTraffic(TrafficSettings traffic) => new()
+    {
+        EmployedResidentPercent = traffic.EmployedResidentPercent,
+        WorkplaceAttendancePercent = traffic.WorkplaceAttendancePercent,
+        ShoppingVisitsPercent = traffic.ShoppingVisitsPercent,
+        WorkCarModePercent = traffic.WorkCarModePercent,
+        ShoppingCarModePercent = traffic.ShoppingCarModePercent,
+        WorkOccupantsPerVehicle = traffic.WorkOccupantsPerVehicle,
+        ShoppingOccupantsPerVehicle = traffic.ShoppingOccupantsPerVehicle,
+        ToWork = traffic.ToWork.ToArray(),
+        FromWork = traffic.FromWork.ToArray(),
+        Shopping = traffic.Shopping.ToArray(),
+    };
+
+    private static void ReadTraffic(TrafficDto? dto, TrafficSettings traffic)
+    {
+        if (dto == null)
+            return;
+        traffic.EmployedResidentPercent = ClampPercent(dto.EmployedResidentPercent);
+        traffic.WorkplaceAttendancePercent = ClampPercent(dto.WorkplaceAttendancePercent);
+        traffic.ShoppingVisitsPercent = ClampPercent(dto.ShoppingVisitsPercent);
+        traffic.WorkCarModePercent = ClampPercent(dto.WorkCarModePercent);
+        traffic.ShoppingCarModePercent = ClampPercent(dto.ShoppingCarModePercent);
+        traffic.WorkOccupantsPerVehicle = Math.Clamp(dto.WorkOccupantsPerVehicle, 1d, 8d);
+        traffic.ShoppingOccupantsPerVehicle = Math.Clamp(dto.ShoppingOccupantsPerVehicle, 1d, 8d);
+        ReadCurve(traffic.ToWork, dto.ToWork);
+        ReadCurve(traffic.FromWork, dto.FromWork);
+        ReadCurve(traffic.Shopping, dto.Shopping);
+    }
+
+    private static double ClampPercent(double value) => Math.Clamp(value, 0d, 100d);
+
+    private static void ReadCurve(double[] target, double[]? source)
+    {
+        if (source == null || source.Length != TrafficSettings.Hours)
+            return;
+        var sum = 0d;
+        for (var hour = 0; hour < source.Length; hour++)
+            sum += Math.Max(0d, source[hour]);
+        if (sum <= 0d)
+            return;
+        for (var hour = 0; hour < target.Length; hour++)
+            target[hour] = Math.Max(0d, source[hour]) / sum * 100d;
+    }
+
+    private sealed class TrafficDto
+    {
+        public double EmployedResidentPercent { get; set; }
+        public double WorkplaceAttendancePercent { get; set; }
+        public double ShoppingVisitsPercent { get; set; }
+        public double WorkCarModePercent { get; set; }
+        public double ShoppingCarModePercent { get; set; }
+        public double WorkOccupantsPerVehicle { get; set; }
+        public double ShoppingOccupantsPerVehicle { get; set; }
+        public double[]? ToWork { get; set; }
+        public double[]? FromWork { get; set; }
+        public double[]? Shopping { get; set; }
     }
 
     private sealed class HydroPlantDto

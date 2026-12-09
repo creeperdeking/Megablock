@@ -1,0 +1,58 @@
+{
+  "id": "0954e6c976d44a68be5111526a291b89",
+  "name": "Boulevard",
+  "speed": 1,
+  "divider": 5,
+  "lanes": [
+    {
+      "kind": 5,
+      "paved": 3,
+      "grass": 0
+    },
+    {
+      "kind": 9,
+      "paved": 2.5,
+      "grass": 0
+    },
+    {
+      "kind": 0,
+      "paved": 3,
+      "grass": 0
+    },
+    {
+      "kind": 0,
+      "paved": 3,
+      "grass": 0
+    },
+    {
+      "kind": 0,
+      "paved": 3,
+      "grass": 0
+    },
+    {
+      "kind": 0,
+      "paved": 3,
+      "grass": 0
+    },
+    {
+      "kind": 0,
+      "paved": 3,
+      "grass": 0
+    },
+    {
+      "kind": 0,
+      "paved": 3,
+      "grass": 0
+    },
+    {
+      "kind": 9,
+      "paved": 2.5,
+      "grass": 0
+    },
+    {
+      "kind": 5,
+      "paved": 3,
+      "grass": 0
+    }
+  ]
+}

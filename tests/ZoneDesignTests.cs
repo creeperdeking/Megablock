@@ -137,6 +137,45 @@ public class ZoneDesignTests
     }
 
     [Fact]
+    public void A_job_zone_counts_its_job_density_across_the_filled_land()
+    {
+        var session = new EditorSession(new CityDocument(32, 32));
+        var block = new BlockTemplate("zoning", "Zoning", 8, 8);
+        session.AdoptLoaded(block, select: true);
+        var design = new ZoneDesign(BuildingUse.Office, 4, 0.6f, SquareMetersPerJob: 20f);
+        session.UseBlockZone(new SavedZone("office", "Office", design));
+        Assert.True(session.TryFillZone(4f, 4f));
+
+        var filled = Assert.Single(block.FilledZones());
+        Assert.Equal(design.JobsPerSquareMeter, filled.JobsPerSquareMeter);
+        Assert.Equal(0f, filled.PeoplePerSquareMeter);
+        Assert.Equal(0d, block.Stats.PopulationCapacity, 3);
+        Assert.Equal(filled.RealAreaM2 * design.JobsPerSquareMeter, block.Stats.Jobs, 3);
+        Assert.Equal(block.Stats.Jobs, block.Stats.OfficeJobs, 3);
+        Assert.Equal(0d, block.Stats.CommercialJobs, 3);
+        Assert.Equal(0d, block.Stats.ServicesJobs, 3);
+        Assert.Equal(0d, block.Stats.IndustrialJobs, 3);
+    }
+
+    [Fact]
+    public void An_old_job_fill_takes_the_saved_zone_density()
+    {
+        var library = new TemplateLibrary();
+        var block = new BlockTemplate("zoning", "Zoning", 8, 8);
+        block.AddZoneMark(4f, 4f, BuildingUse.Industrial, 4, peoplePerSquareMeter: 0.01f);
+        library.Add(block);
+        var design = new ZoneDesign(BuildingUse.Industrial, 4, 0.6f, SquareMetersPerJob: 25f);
+
+        Assert.True(ZonePopulation.Apply(library, new[] { new SavedZone("plant", "Plant", design) }));
+        TemplateMath.Recompute(block, library);
+
+        var filled = Assert.Single(block.FilledZones());
+        Assert.Equal(0f, filled.PeoplePerSquareMeter);
+        Assert.Equal(0d, block.Stats.PopulationCapacity, 3);
+        Assert.Equal(filled.RealAreaM2 * design.JobsPerSquareMeter, block.Stats.Jobs, 3);
+    }
+
+    [Fact]
     public void An_old_fill_takes_the_only_saved_zone_with_the_same_use_and_floors()
     {
         var library = new TemplateLibrary();

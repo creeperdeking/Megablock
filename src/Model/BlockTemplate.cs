@@ -194,17 +194,20 @@ public sealed class BlockTemplate
         return true;
     }
 
-    public void AddZoneMark(float x, float y, BuildingUse use, byte floors, string? zoneId = null, float peoplePerSquareMeter = 0f)
+    public void AddZoneMark(float x, float y, BuildingUse use, byte floors, string? zoneId = null, float peoplePerSquareMeter = 0f, float jobsPerSquareMeter = 0f)
     {
         if (!float.IsFinite(peoplePerSquareMeter) || peoplePerSquareMeter < 0f)
             peoplePerSquareMeter = 0f;
+        if (!float.IsFinite(jobsPerSquareMeter) || jobsPerSquareMeter < 0f)
+            jobsPerSquareMeter = 0f;
         _zones.Add(new ZoneMark(
             x,
             y,
             use,
             Math.Clamp(floors, (byte)1, (byte)SimConstants.MaxBuildingFloors),
             string.IsNullOrWhiteSpace(zoneId) ? null : zoneId,
-            peoplePerSquareMeter));
+            peoplePerSquareMeter,
+            jobsPerSquareMeter));
         Revision++;
     }
 
@@ -230,7 +233,8 @@ public sealed class BlockTemplate
                 design.Use,
                 (byte)Math.Clamp(design.MaxFloors, 1, SimConstants.MaxBuildingFloors),
                 id,
-                design.PeoplePerSquareMeter);
+                design.PeoplePerSquareMeter,
+                design.JobsPerSquareMeter);
             if (next == mark)
                 continue;
             _zones[i] = next;
@@ -279,7 +283,8 @@ public sealed class BlockTemplate
                 surface.Roads,
                 surface.Intersections,
                 pair.Value.ZoneId,
-                pair.Value.PeoplePerSquareMeter);
+                pair.Value.PeoplePerSquareMeter,
+                pair.Value.JobsPerSquareMeter);
         }).ToArray();
     }
 
@@ -317,8 +322,9 @@ public sealed class BlockTemplate
     }
 
     /// <summary>
-    /// A new face keeps a fill only when it stays inside that fill.
-    /// Land that was empty stays empty, so deleting the road between them cannot leave a fragment behind.
+    /// A new face keeps a fill when it stays inside fills of that same zone.
+    /// Removing a surveyor line between two of those fills joins them.
+    /// Land that was empty, or a different zone, stays empty, so deleting the road between them cannot leave a fragment behind.
     /// </summary>
     private void CarrySplitZones(ZoneLayout layout, ZoneLayout previous, FilledZone[] held)
     {
@@ -327,43 +333,50 @@ public sealed class BlockTemplate
         for (var i = 0; i < layout.Faces.Count; i++)
         {
             var face = layout.Faces[i];
-            var best = -1;
-            var bestArea = double.MaxValue;
+            var seed = -1;
             for (var old = 0; old < held.Length; old++)
             {
-                if (held[old].Face.Area >= bestArea || Spills(face, held[old].Face, previous))
+                if (!held[old].Face.Contains(face.Sample.X, face.Sample.Y))
                     continue;
-                best = old;
-                bestArea = held[old].Face.Area;
+                seed = old;
+                break;
             }
 
-            if (best < 0)
+            if (seed < 0 || Spills(face, held, seed, previous))
                 continue;
-            _zones.Add(new ZoneMark(face.Sample.X, face.Sample.Y, held[best].Use, held[best].Floors, held[best].ZoneId, held[best].PeoplePerSquareMeter));
+            var kept = held[seed];
+            _zones.Add(new ZoneMark(face.Sample.X, face.Sample.Y, kept.Use, kept.Floors, kept.ZoneId, kept.PeoplePerSquareMeter, kept.JobsPerSquareMeter));
         }
     }
 
-    private static bool Spills(ZoneFace face, ZoneFace filled, ZoneLayout previous)
+    private static bool SameZone(FilledZone a, FilledZone b) =>
+        a.Use == b.Use
+        && a.Floors == b.Floors
+        && string.Equals(a.ZoneId, b.ZoneId, StringComparison.Ordinal);
+
+    private static bool Spills(ZoneFace face, FilledZone[] held, int seed, ZoneLayout previous)
     {
-        if (!filled.Contains(face.Sample.X, face.Sample.Y))
-            return true;
         var outer = face.Outer;
         for (var i = 0; i < outer.Length; i++)
         {
             var next = outer[(i + 1) % outer.Length];
-            if (Spills(outer[i].X, outer[i].Y, filled, previous))
+            if (Spills(outer[i].X, outer[i].Y, held, seed, previous))
                 return true;
-            if (Spills((outer[i].X + next.X) * 0.5f, (outer[i].Y + next.Y) * 0.5f, filled, previous))
+            if (Spills((outer[i].X + next.X) * 0.5f, (outer[i].Y + next.Y) * 0.5f, held, seed, previous))
                 return true;
         }
 
         return false;
     }
 
-    private static bool Spills(float x, float y, ZoneFace filled, ZoneLayout previous)
+    private static bool Spills(float x, float y, FilledZone[] held, int seed, ZoneLayout previous)
     {
-        if (filled.Contains(x, y))
-            return false;
+        for (var i = 0; i < held.Length; i++)
+        {
+            if (held[i].Face.Contains(x, y) && (i == seed || SameZone(held[i], held[seed])))
+                return false;
+        }
+
         return previous.Hit(x, y) != null;
     }
 
@@ -383,7 +396,7 @@ public sealed class BlockTemplate
             if (index < 0 || !taken.Add(index))
                 continue;
             var sample = layout.Faces[index].Sample;
-            _zones.Add(new ZoneMark(sample.X, sample.Y, mark.Use, mark.Floors, mark.ZoneId, mark.PeoplePerSquareMeter));
+            _zones.Add(new ZoneMark(sample.X, sample.Y, mark.Use, mark.Floors, mark.ZoneId, mark.PeoplePerSquareMeter, mark.JobsPerSquareMeter));
         }
     }
 
@@ -396,7 +409,7 @@ public sealed class BlockTemplate
             if (index < 0)
                 continue;
             var sample = layout.Faces[index].Sample;
-            kept[index] = new ZoneMark(sample.X, sample.Y, mark.Use, mark.Floors, mark.ZoneId, mark.PeoplePerSquareMeter);
+            kept[index] = new ZoneMark(sample.X, sample.Y, mark.Use, mark.Floors, mark.ZoneId, mark.PeoplePerSquareMeter, mark.JobsPerSquareMeter);
         }
 
         _zones.Clear();

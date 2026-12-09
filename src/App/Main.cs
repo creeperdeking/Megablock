@@ -13,6 +13,9 @@ public partial class Main : Control
     private SubViewport _blockViewport = null!;
     private SubViewportContainer _mapHost = null!;
     private SubViewportContainer _blockHost = null!;
+    private SubViewport _trafficViewport = null!;
+    private SubViewportContainer _trafficHost = null!;
+    private int _trafficTab = -1;
     private Label _coords = null!;
     private PanelContainer _mapHover = null!;
     private Label _mapHoverText = null!;
@@ -343,6 +346,34 @@ public partial class Main : Control
         _tabs.SetTabTitle(3, "Zone editor");
         var zoneTab = zoneEditor.GetIndex();
 
+        var trafficPage = new HBoxContainer
+        {
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            SizeFlagsVertical = SizeFlags.ExpandFill,
+        };
+        trafficPage.AddThemeConstantOverride("separation", 8);
+        _tabs.AddChild(trafficPage);
+        _trafficTab = trafficPage.GetIndex();
+        _tabs.SetTabTitle(_trafficTab, "Traffic simulation");
+        var trafficPanel = new TrafficPanel();
+        trafficPanel.Bind(_session.City.Traffic, Persist);
+        trafficPage.AddChild(trafficPanel);
+        _trafficHost = new SubViewportContainer
+        {
+            Stretch = true,
+            MouseFilter = MouseFilterEnum.Stop,
+            FocusMode = FocusModeEnum.None,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            SizeFlagsVertical = SizeFlags.ExpandFill,
+        };
+        trafficPage.AddChild(_trafficHost);
+        _trafficViewport = new SubViewport
+        {
+            HandleInputLocally = false,
+            RenderTargetUpdateMode = SubViewport.UpdateMode.WhenParentVisible,
+        };
+        _trafficHost.AddChild(_trafficViewport);
+
         _canvas = new WorldCanvas
         {
             Session = _session,
@@ -419,8 +450,10 @@ public partial class Main : Control
             _tab = (int)tab;
             if (previous == zoneTab && _tab != zoneTab)
                 _session.RefreshZonePopulation(ZoneStore.ReadAll(Path.Combine(_dataDirectory, "zones")));
-            if (_tab <= 1)
-                ShowCanvas(_tab == 0);
+            if (_tab == 0 || _tab == _trafficTab)
+                ShowCanvas(true);
+            else if (_tab == 1)
+                ShowCanvas(false);
             else
                 _canvas.SetProcess(false);
             if (_tab != 2)
@@ -438,6 +471,7 @@ public partial class Main : Control
         }
         _mapHost.GuiInput += Forward;
         _blockHost.GuiInput += Forward;
+        _trafficHost.GuiInput += Forward;
         _canvas.HoverChanged += text =>
         {
             if (_coords != null)
@@ -461,7 +495,7 @@ public partial class Main : Control
         _session.Changed += OnSessionChanged;
         _panel.Apply(new SessionNotice(true, false, false, true));
         var tab = Math.Clamp(_view.Tab, 0, _tabs.GetTabCount() - 1);
-        if (tab == 0 && _view.HasMapCamera)
+        if ((tab == 0 || tab == _trafficTab) && _view.HasMapCamera)
             _canvas.RestoreMapView(new Vector2(_view.MapX!.Value, _view.MapY!.Value), _view.MapZoom!.Value);
         if (tab == 0)
             ShowCanvas(true);
@@ -477,7 +511,7 @@ public partial class Main : Control
         // so later scrolls go to that control and the map ignores them until the cursor moves.
         if (@event is InputEventMouseButton wheel
             && wheel.ButtonIndex is MouseButton.WheelUp or MouseButton.WheelDown
-            && _tab <= 1
+            && (_tab <= 1 || _tab == _trafficTab)
             && _canvas.ContainsScreenPoint(wheel.GlobalPosition)
             && !_canvas.PointerOverValue(wheel.GlobalPosition))
         {
@@ -666,14 +700,16 @@ public partial class Main : Control
 
     private void ShowCanvas(bool city)
     {
-        var viewport = city ? _mapViewport : _blockViewport;
+        var traffic = city && _tab == _trafficTab;
+        var viewport = !city ? _blockViewport : traffic ? _trafficViewport : _mapViewport;
+        var host = !city ? _blockHost : traffic ? _trafficHost : _mapHost;
         if (_canvas.GetParent() != viewport)
         {
             _canvas.GetParent()?.RemoveChild(_canvas);
             viewport.AddChild(_canvas);
         }
 
-        _canvas.Host = city ? _mapHost : _blockHost;
+        _canvas.Host = host;
         _canvas.SetProcess(true);
         _canvas.UseView(city);
     }
@@ -737,8 +773,8 @@ public partial class Main : Control
         if (!_rememberView)
             return;
         var layers = _canvas.Layers.ToMask();
-        var view = _tab == 0
-            ? new EditorView(0, _canvas.CameraPosition.X, _canvas.CameraPosition.Y, _canvas.CameraZoom, layers)
+        var view = _tab == 0 || _tab == _trafficTab
+            ? new EditorView(_tab, _canvas.CameraPosition.X, _canvas.CameraPosition.Y, _canvas.CameraZoom, layers)
             : new EditorView(_tab, null, null, null, layers);
         ProjectStore.SaveView(_dataDirectory, view);
     }

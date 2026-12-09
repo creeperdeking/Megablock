@@ -3,15 +3,10 @@
   "name": "Single family",
   "use": 1,
   "floors": 1,
-  "lotWidth": 15,
-  "depth": 38,
-  "coverage": 0.6,
-  "front": 3,
-  "back": 4.5,
-  "side": 1.5,
+  "lotWidth": 0,
+  "coverage": 0.4,
   "households": 1,
   "people": 3,
   "perPerson": 53,
-  "parking": 1,
-  "garage": 50
+  "perJob": 20
 }
