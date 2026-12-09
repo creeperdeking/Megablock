@@ -58,9 +58,6 @@ public partial class SidePanel : VBoxContainer
         AddChild(_stats);
         _lattice = UiKit.Body("", muted: true);
         AddChild(_lattice);
-        var note = UiKit.Body("A saved zone counts its own households. Other floor area still uses a fixed area per person or job. Traffic is not solved yet.", muted: true);
-        note.CustomMinimumSize = new Vector2(280, 0);
-        AddChild(note);
         AddChild(new HSeparator());
 
         _name = new LineEdit { PlaceholderText = "Block name" };

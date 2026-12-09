@@ -109,6 +109,7 @@ public partial class InfrastructurePanel : PanelContainer
             _waterMenu.Visible = !_waterMenu.Visible;
         if (_waterMenu.Visible)
             PlaceMenu(_waterMenu, _water);
+        SyncRiverWidth();
         var tracing = _session.Tool == PaintTool.Infrastructure;
         var water = tracing && (_session.PlacingInfrastructure == InfrastructureKind.Aqueduct || _session.PlacingInfrastructure == InfrastructureKind.Dam);
         _syncing = true;
@@ -142,7 +143,7 @@ public partial class InfrastructurePanel : PanelContainer
         var box = new VBoxContainer();
         box.AddThemeConstantOverride("separation", 4);
         _waterLine = MenuChoice("Aqueduct", ToolGlyph.Water, InfrastructureKind.Aqueduct, "Trace an aqueduct. It can start and end on a dam.", UseWater);
-        _damChoice = MenuChoice("Dam", ToolGlyph.Dam, InfrastructureKind.Dam, "Click a point on the terrain. A lake with no river through the dam is drawn checkered, unless an aqueduct feeds it from a higher dam.", UseWater);
+        _damChoice = MenuChoice("Dam", ToolGlyph.Dam, InfrastructureKind.Dam, "Click a point on the terrain. A lake with no river through the dam is drawn checkered, unless an aqueduct from a higher dam reaches this dam or its lake and an aqueduct carries the water out to a river below the dam.", UseWater);
         box.AddChild(_waterLine);
         box.AddChild(_damChoice);
         menu.AddChild(box);
@@ -345,8 +346,19 @@ public partial class InfrastructurePanel : PanelContainer
             _hydroPlant.QueueRedraw();
         }
         _syncing = false;
+        SyncRiverWidth();
         foreach (var button in new[] { _select, _railway, _highway, _water, _power, _deleteArea, _measure })
             button.QueueRedraw();
+    }
+
+    private void SyncRiverWidth()
+    {
+        if (_session == null)
+            return;
+        var tracing = _session.Tool == PaintTool.Infrastructure;
+        var water = tracing && _session.PlacingInfrastructure is InfrastructureKind.Aqueduct or InfrastructureKind.Dam;
+        var menu = _waterMenu != null && _waterMenu.Visible;
+        _session.SetWidenRivers(water || menu);
     }
 
     private enum ToolGlyph
@@ -562,8 +574,13 @@ public partial class InfrastructurePanel : PanelContainer
 public partial class MapLayersPanel : PanelContainer
 {
     private WorldCanvas _canvas = null!;
+    private MapLayers _layers = MapLayers.All;
 
-    public void Bind(WorldCanvas canvas) => _canvas = canvas;
+    public void Bind(WorldCanvas canvas, MapLayers layers)
+    {
+        _canvas = canvas;
+        _layers = layers;
+    }
 
     public override void _Ready()
     {
@@ -584,20 +601,21 @@ public partial class MapLayersPanel : PanelContainer
         title.AddThemeFontSizeOverride("font_size", 13);
         title.AddThemeColorOverride("font_color", UiKit.Muted);
         box.AddChild(title);
-        box.AddChild(Toggle("Altitude", MapLayer.Altitude, "Colour the land by height."));
-        box.AddChild(Toggle("Rivers", MapLayer.Rivers, "The larger rivers."));
-        box.AddChild(Toggle("Contours", MapLayer.Contours, "Every 10 m. Every 50 m is darker. Sea level is a thicker blue line."));
-        box.AddChild(Toggle("Blocks", MapLayer.Blocks, "Blocks placed on the map."));
-        box.AddChild(Toggle("Infrastructure", MapLayer.Infrastructure, "Rail, roads, aqueducts, power, and dams."));
+        box.AddChild(Toggle("Altitude", MapLayer.Altitude, "Colour the land by height.", _layers.Altitude));
+        box.AddChild(Toggle("Rivers", MapLayer.Rivers, "The larger rivers.", _layers.Rivers));
+        box.AddChild(Toggle("Contours", MapLayer.Contours, "Every 10 m. Every 50 m is darker. Every 100 m is darkest. Sea level is a thicker blue line.", _layers.Contours));
+        box.AddChild(Toggle("Elevations", MapLayer.Elevations, "The height written on every 100 m contour.", _layers.Elevations));
+        box.AddChild(Toggle("Blocks", MapLayer.Blocks, "Blocks placed on the map.", _layers.Blocks));
+        box.AddChild(Toggle("Infrastructure", MapLayer.Infrastructure, "Rail, roads, aqueducts, power, and dams.", _layers.Infrastructure));
     }
 
-    private CheckBox Toggle(string text, MapLayer layer, string tooltip)
+    private CheckBox Toggle(string text, MapLayer layer, string tooltip, bool visible)
     {
         var box = new CheckBox
         {
             Text = text,
             TooltipText = tooltip,
-            ButtonPressed = true,
+            ButtonPressed = visible,
             FocusMode = FocusModeEnum.None,
         };
         box.AddThemeFontSizeOverride("font_size", 14);
@@ -695,6 +713,73 @@ public partial class BlockPalette : PanelContainer
             if (child is SavedRoadCard card)
                 card.SetSelected(card.RoadId == armed);
         }
+    }
+}
+
+/// <summary>Camera zoom on the regional map. 100% draws one cell as 16 pixels.</summary>
+public partial class MapZoomLabel : PanelContainer
+{
+    private Label _label = null!;
+
+    public override void _Ready()
+    {
+        MouseFilter = MouseFilterEnum.Ignore;
+        TooltipText = "Camera zoom. 100% draws one cell as 16 pixels.";
+        var panel = UiKit.PanelStyle();
+        panel.ContentMarginLeft = 10;
+        panel.ContentMarginRight = 10;
+        panel.ContentMarginTop = 6;
+        panel.ContentMarginBottom = 6;
+        AddThemeStyleboxOverride("panel", panel);
+        _label = new Label { MouseFilter = MouseFilterEnum.Ignore };
+        _label.AddThemeFontSizeOverride("font_size", 14);
+        _label.AddThemeColorOverride("font_color", UiKit.Text);
+        AddChild(_label);
+        SetZoom(1f);
+    }
+
+    public void SetZoom(float zoom)
+    {
+        if (_label == null)
+            return;
+        var percent = Math.Max(zoom, 0f) * 100f;
+        var text = percent >= 10f
+            ? percent.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)
+            : percent.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
+        _label.Text = $"Zoom {text}%";
+    }
+}
+
+/// <summary>Frames drawn per second, shown on the regional map.</summary>
+public partial class MapFpsLabel : PanelContainer
+{
+    private Label _label = null!;
+
+    public override void _Ready()
+    {
+        MouseFilter = MouseFilterEnum.Ignore;
+        TooltipText = "Frames drawn per second.";
+        var panel = UiKit.PanelStyle();
+        panel.ContentMarginLeft = 10;
+        panel.ContentMarginRight = 10;
+        panel.ContentMarginTop = 6;
+        panel.ContentMarginBottom = 6;
+        AddThemeStyleboxOverride("panel", panel);
+        _label = new Label { MouseFilter = MouseFilterEnum.Ignore };
+        _label.AddThemeFontSizeOverride("font_size", 14);
+        _label.AddThemeColorOverride("font_color", UiKit.Text);
+        AddChild(_label);
+        ShowFps((int)Engine.GetFramesPerSecond());
+    }
+
+    public override void _Process(double delta) => ShowFps((int)Engine.GetFramesPerSecond());
+
+    private void ShowFps(int fps)
+    {
+        var text = $"{Math.Max(fps, 0)} fps";
+        if (_label.Text == text)
+            return;
+        _label.Text = text;
     }
 }
 

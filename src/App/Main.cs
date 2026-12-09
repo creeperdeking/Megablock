@@ -18,7 +18,9 @@ public partial class Main : Control
     private Label _mapHoverText = null!;
     private Control _mapView = null!;
     private Label _year = null!;
+    private Button _previousTurn = null!;
     private Label _population = null!;
+    private CityCensusPanel _census = null!;
     private Control _mirrorBar = null!;
     private Button _mirrorFour = null!;
     private Button _mirrorEight = null!;
@@ -119,6 +121,9 @@ public partial class Main : Control
         mapFrame.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         mapFrame.SizeFlagsVertical = SizeFlags.ExpandFill;
         mapFrame.AddThemeConstantOverride("separation", 8);
+        _census = new CityCensusPanel();
+        mapColumns.AddChild(_census);
+        _census.Bind(_session);
         mapColumns.AddChild(mapFrame);
 
         var mapHeader = new HBoxContainer();
@@ -166,12 +171,20 @@ public partial class Main : Control
         _year.AddThemeColorOverride("font_color", UiKit.Accent);
         trailing.AddChild(_year);
 
+        _previousTurn = UiKit.MakeButton("Previous turn");
+        _previousTurn.ClipText = false;
+        _previousTurn.CustomMinimumSize = new Vector2(148, 36);
+        _previousTurn.TooltipText = "Go back two years.";
+        _previousTurn.Pressed += () => StepYear(-2);
+        trailing.AddChild(_previousTurn);
+
         var nextTurn = UiKit.MakeButton("Next turn");
         nextTurn.ClipText = false;
         nextTurn.CustomMinimumSize = new Vector2(132, 36);
         nextTurn.TooltipText = "Advance the year by two.";
-        nextTurn.Pressed += AdvanceYear;
+        nextTurn.Pressed += () => StepYear(2);
         trailing.AddChild(nextTurn);
+        SyncTurnButtons();
 
         _mapView = new Control
         {
@@ -349,8 +362,9 @@ public partial class Main : Control
         _mapHost.AddChild(hydro);
         _canvas.HydroMenu = hydro;
         _mapViewport.AddChild(_canvas);
+        _canvas.ApplyLayers(_view.ShownLayers);
         var layers = new MapLayersPanel();
-        layers.Bind(_canvas);
+        layers.Bind(_canvas, _view.ShownLayers);
         layers.ZIndex = 6;
         _mapView.AddChild(layers);
         void PlaceLayers()
@@ -373,6 +387,32 @@ public partial class Main : Control
         _mapView.Resized += PlaceCompass;
         compass.Resized += PlaceCompass;
         PlaceCompass();
+        var zoomLabel = new MapZoomLabel { ZIndex = 6 };
+        _mapView.AddChild(zoomLabel);
+        void PlaceZoom()
+        {
+            var zoomSize = zoomLabel.GetCombinedMinimumSize();
+            zoomLabel.Size = zoomSize;
+            zoomLabel.Position = new Vector2(12f, Mathf.Max(12f, _mapView.Size.Y - zoomSize.Y - 12f));
+        }
+        _mapView.Resized += PlaceZoom;
+        zoomLabel.Resized += PlaceZoom;
+        PlaceZoom();
+        zoomLabel.SetZoom(_canvas.CameraZoom);
+        _canvas.ZoomChanged += zoomLabel.SetZoom;
+        var fpsLabel = new MapFpsLabel { ZIndex = 6 };
+        _mapView.AddChild(fpsLabel);
+        void PlaceFps()
+        {
+            var fpsSize = fpsLabel.GetCombinedMinimumSize();
+            fpsLabel.Size = fpsSize;
+            fpsLabel.Position = new Vector2(
+                Mathf.Max(12f, _mapView.Size.X - fpsSize.X - 12f),
+                Mathf.Max(12f, _mapView.Size.Y - fpsSize.Y - 12f));
+        }
+        _mapView.Resized += PlaceFps;
+        fpsLabel.Resized += PlaceFps;
+        PlaceFps();
         _tabs.TabChanged += tab =>
         {
             var previous = _tab;
@@ -635,7 +675,7 @@ public partial class Main : Control
 
         _canvas.Host = city ? _mapHost : _blockHost;
         _canvas.SetProcess(true);
-        _session.SetMode(city ? EditorMode.City : EditorMode.Block);
+        _canvas.UseView(city);
     }
 
     private void OnSessionChanged(SessionNotice notice)
@@ -648,8 +688,8 @@ public partial class Main : Control
             Persist();
     }
 
-    /// <summary>Three leading figures stay. The rest of the population is rounded.</summary>
-    private static string FormatPopulation(double value)
+    /// <summary>Three leading figures stay. The rest of the count is rounded.</summary>
+    internal static string FormatCount(double value)
     {
         if (double.IsNaN(value) || double.IsInfinity(value) || value == 0d)
             return "0";
@@ -669,15 +709,25 @@ public partial class Main : Control
     private void RefreshPopulation()
     {
         var population = _session.City.SumPlacements(_session.Library).PopulationCapacity;
-        _population.Text = $"pop: {FormatPopulation(population)}";
+        _population.Text = $"pop: {FormatCount(population)}";
+        _census?.Refresh();
     }
 
-    private void AdvanceYear()
+    private void StepYear(int delta)
     {
-        _session.City.Year += 2;
-        _year.Text = _session.City.Year.ToString();
+        var year = _session.City.Year + delta;
+        if (year < CityDocument.StartYear)
+            year = CityDocument.StartYear;
+        if (year == _session.City.Year)
+            return;
+        _session.City.Year = year;
+        _year.Text = year.ToString();
+        SyncTurnButtons();
+        _census.Refresh();
         Persist();
     }
+
+    private void SyncTurnButtons() => _previousTurn.Disabled = _session.City.Year <= CityDocument.StartYear;
 
     private void Persist()
     {
@@ -686,9 +736,10 @@ public partial class Main : Control
         ProjectStore.Save(_session, _dataDirectory);
         if (!_rememberView)
             return;
+        var layers = _canvas.Layers.ToMask();
         var view = _tab == 0
-            ? new EditorView(0, _canvas.CameraPosition.X, _canvas.CameraPosition.Y, _canvas.CameraZoom)
-            : new EditorView(_tab, null, null, null);
+            ? new EditorView(0, _canvas.CameraPosition.X, _canvas.CameraPosition.Y, _canvas.CameraZoom, layers)
+            : new EditorView(_tab, null, null, null, layers);
         ProjectStore.SaveView(_dataDirectory, view);
     }
 

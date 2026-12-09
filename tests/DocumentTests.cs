@@ -679,6 +679,15 @@ public class DocumentTests
             Assert.Equal(1200f, map.View.MapX);
             Assert.Equal(-40f, map.View.MapY);
             Assert.Equal(0.25f, map.View.MapZoom);
+            Assert.Equal(MapLayers.All, map.View.ShownLayers);
+
+            var hidden = new MapLayers(true, false, true, false, true, true);
+            ProjectStore.SaveView(directory, new EditorView(0, 1200f, -40f, 0.25f, hidden.ToMask()));
+            var layers = ProjectStore.Load(directory);
+            Assert.Equal(hidden, layers.View.ShownLayers);
+
+            File.WriteAllText(Path.Combine(directory, "view.json"), """{"tab":0,"mapX":1200,"mapY":-40,"mapZoom":0.25}""");
+            Assert.Equal(MapLayers.All, ProjectStore.Load(directory).View.ShownLayers);
 
             ProjectStore.SaveView(directory, new EditorView(1, 1200f, -40f, 0.25f));
             var block = ProjectStore.Load(directory);
@@ -807,6 +816,64 @@ public class DocumentTests
         var lines = ContourLines.Build(grid);
         Assert.Contains(lines, line => line.SeaLevel);
         Assert.DoesNotContain(lines, line => line.SeaLevel && line.Index);
+    }
+
+    [Fact]
+    public void Every_hundred_meters_is_written_on_the_contour()
+    {
+        var step = SimConstants.InfrastructureCells;
+        var grid = new HalfBlockAltitudes(step, 6, 2,
+        [
+            0f, 0f, 0f, 0f, 0f, 0f,
+            200f, 200f, 200f, 200f, 200f, 200f,
+        ]);
+        var lines = ContourLines.Build(grid);
+        Assert.Contains(lines, line => line.Level == 100 && line.Index);
+        Assert.Contains(lines, line => line.Level == 50 && line.Index);
+        Assert.Contains(lines, line => line.Level == 10 && !line.Index);
+
+        var labels = ContourLines.Labels(lines, spacingCells: 300f, grid);
+        Assert.Contains(labels, label => label.Meters == 100);
+        Assert.Contains(labels, label => label.Meters == 200);
+        Assert.DoesNotContain(labels, label => label.Meters == 50 || label.Meters == 10);
+        Assert.Equal(2, labels.Count(label => label.Meters == 100));
+        foreach (var label in labels)
+            Assert.True(-label.DirectionX > 0.5f, "the top of the number points toward the higher row");
+    }
+
+    [Fact]
+    public void Contour_numbers_face_the_higher_ground()
+    {
+        var step = SimConstants.InfrastructureCells;
+        var hill = new HalfBlockAltitudes(step, 3, 3,
+        [
+            0f, 0f, 0f,
+            0f, 400f, 0f,
+            0f, 0f, 0f,
+        ]);
+        var labels = ContourLines.Labels(ContourLines.Build(hill), spacingCells: 40f, hill);
+        Assert.Contains(labels, label => label.Meters == 100);
+        Assert.Contains(labels, label => label.Meters == 200);
+        var center = step;
+        foreach (var label in labels)
+        {
+            var towardPeak = label.DirectionY * (center - label.X) + -label.DirectionX * (center - label.Y);
+            Assert.True(towardPeak > 0f);
+        }
+
+        var bowl = new HalfBlockAltitudes(step, 3, 3,
+        [
+            400f, 400f, 400f,
+            400f, 0f, 400f,
+            400f, 400f, 400f,
+        ]);
+        var bowlLabels = ContourLines.Labels(ContourLines.Build(bowl), spacingCells: 40f, bowl);
+        Assert.NotEmpty(bowlLabels);
+        foreach (var label in bowlLabels)
+        {
+            var towardHole = label.DirectionY * (center - label.X) + -label.DirectionX * (center - label.Y);
+            Assert.True(towardHole < 0f);
+        }
     }
 
     private static bool Near(ContourSegment line, float x0, float y0, float x1, float y1) =>
@@ -1683,28 +1750,88 @@ public class DocumentTests
         var high = new InfrastructureStroke(InfrastructureKind.Dam, 0f, 256f, 128f, 256f);
         InfrastructureStroke[] dams = [low, high];
         var link = new InfrastructureStroke(InfrastructureKind.Aqueduct, 64f, 0f, 64f, 256f);
-        Assert.True(Reservoir.FedFromHigherDam(Shelf(10f, 30f), low, dams, [link]));
-        Assert.True(Reservoir.FedFromHigherDam(Shelf(10f, 15f), low, dams, [link]));
-        Assert.False(Reservoir.FedFromHigherDam(Shelf(10f, 14f), low, dams, [link]));
-        Assert.False(Reservoir.FedFromHigherDam(Shelf(10f, 30f), high, dams, [link]));
-        Assert.False(Reservoir.FedFromHigherDam(Shelf(10f, 30f), low, dams, []));
-        Assert.False(Reservoir.FedFromHigherDam(Shelf(10f, 30f), low, dams, [new InfrastructureStroke(InfrastructureKind.Aqueduct, 64f, 0f, 64f, 100f)]));
+        var drain = new InfrastructureStroke(InfrastructureKind.Aqueduct, 64f, 0f, 384f, 0f);
+        (float X, float Y)[][] outlet = [[(384f, 0f), (384f, 128f)]];
+        Assert.True(Reservoir.FedFromHigherDam(Shelf(10f, 30f), low, dams, [link, drain], outlet));
+        Assert.True(Reservoir.FedFromHigherDam(Shelf(10f, 15f), low, dams, [link, drain], outlet));
+        Assert.False(Reservoir.FedFromHigherDam(Shelf(10f, 14f), low, dams, [link, drain], outlet));
+        Assert.False(Reservoir.FedFromHigherDam(Shelf(10f, 30f), high, dams, [link, drain], outlet));
+        Assert.False(Reservoir.FedFromHigherDam(Shelf(10f, 30f), low, dams, [], outlet));
+        Assert.False(Reservoir.FedFromHigherDam(Shelf(10f, 30f), low, dams, [link, drain], []));
+        Assert.False(Reservoir.FedFromHigherDam(Shelf(10f, 30f), low, dams, [new InfrastructureStroke(InfrastructureKind.Aqueduct, 64f, 0f, 64f, 100f), drain], outlet));
+        var level = new InfrastructureStroke(InfrastructureKind.Aqueduct, 64f, 0f, 256f, 0f);
+        (float X, float Y)[][] sameHeight = [[(256f, 0f), (256f, 64f)]];
+        Assert.False(Reservoir.FedFromHigherDam(Shelf(10f, 30f), low, dams, [link, level], sameHeight));
+        (float X, float Y)[][] above = [[(256f, 128f), (320f, 128f)]];
+        Assert.False(Reservoir.FedFromHigherDam(Shelf(10f, 30f), low, dams, [link, new InfrastructureStroke(InfrastructureKind.Aqueduct, 64f, 0f, 256f, 128f)], above));
         InfrastructureStroke[] around =
         [
             new(InfrastructureKind.Aqueduct, 64f, 0f, 64f, 128f),
             new(InfrastructureKind.Aqueduct, 64f, 128f, 200f, 128f),
             new(InfrastructureKind.Aqueduct, 200f, 128f, 64f, 256f),
+            drain,
         ];
-        Assert.True(Reservoir.FedFromHigherDam(Shelf(10f, 30f), low, dams, around));
+        Assert.True(Reservoir.FedFromHigherDam(Shelf(10f, 30f), low, dams, around, outlet));
+
+        float[] slope =
+        [
+            200, 200, 200, 200, 200, 200, 200, 200,
+            200, 200, 60, 50, 200, 200, 200, 200,
+            200, 200, 180, 40, 180, 200, 200, 200,
+            80, 80, 70, 60, 70, 80, 80, 80,
+            50, 50, 40, 40, 40, 50, 50, 50,
+            30, 30, 30, 30, 30, 30, 30, 30,
+        ];
+        var valley = new HalfBlockAltitudes(10, 8, 6, slope);
+        var bowl = new InfrastructureStroke(InfrastructureKind.Dam, 20f, 20f, 40f, 20f);
+        var ridge = new InfrastructureStroke(InfrastructureKind.Dam, 0f, 0f, 70f, 0f);
+        Assert.True(Reservoir.Covers(Reservoir.Water(valley, bowl), 30f, 12f));
+        Assert.False(DamFace.Holds(bowl.X0, bowl.Y0, bowl.X1, bowl.Y1, 30f, 12f, 1f));
+        (float X, float Y)[][] lowRiver = [[(0f, 50f), (70f, 50f)]];
+        var intoLake = new InfrastructureStroke(InfrastructureKind.Aqueduct, 30f, 12f, 30f, 0f);
+        var outOfLake = new InfrastructureStroke(InfrastructureKind.Aqueduct, 30f, 12f, 10f, 12f);
+        var downToRiver = new InfrastructureStroke(InfrastructureKind.Aqueduct, 10f, 12f, 10f, 50f);
+        Assert.False(Reservoir.FedFromHigherDam(valley, bowl, [bowl, ridge], [intoLake], lowRiver));
+        Assert.True(Reservoir.FedFromHigherDam(valley, bowl, [bowl, ridge], [intoLake, outOfLake, downToRiver], lowRiver));
+        InfrastructureStroke[] acrossLake =
+        [
+            new(InfrastructureKind.Aqueduct, 0f, 12f, 70f, 12f),
+            new(InfrastructureKind.Aqueduct, 70f, 12f, 35f, 0f),
+            new(InfrastructureKind.Aqueduct, 70f, 12f, 70f, 50f),
+        ];
+        Assert.True(Reservoir.FedFromHigherDam(valley, bowl, [bowl, ridge], acrossLake, lowRiver));
+
+        var stacked = new float[8 * 12];
+        for (var row = 0; row < 6; row++)
+        {
+            for (var column = 0; column < 8; column++)
+            {
+                stacked[row * 8 + column] = slope[row * 8 + column] + 200f;
+                stacked[(row + 6) * 8 + column] = slope[row * 8 + column];
+            }
+        }
+
+        var both = new HalfBlockAltitudes(10, 8, 12, stacked);
+        var upper = new InfrastructureStroke(InfrastructureKind.Dam, 20f, 20f, 40f, 20f);
+        var lower = new InfrastructureStroke(InfrastructureKind.Dam, 20f, 80f, 40f, 80f);
+        Assert.True(Reservoir.Covers(Reservoir.Water(both, upper), 30f, 12f));
+        Assert.True(Reservoir.Covers(Reservoir.Water(both, lower), 30f, 72f));
+        Assert.False(DamFace.Holds(upper.X0, upper.Y0, upper.X1, upper.Y1, 30f, 12f, 1f));
+        Assert.False(DamFace.Holds(lower.X0, lower.Y0, lower.X1, lower.Y1, 30f, 72f, 1f));
+        var betweenLakes = new InfrastructureStroke(InfrastructureKind.Aqueduct, 30f, 12f, 30f, 72f);
+        var release = new InfrastructureStroke(InfrastructureKind.Aqueduct, 30f, 72f, 30f, 110f);
+        (float X, float Y)[][] bottom = [[(0f, 110f), (70f, 110f)]];
+        Assert.False(Reservoir.FedFromHigherDam(both, lower, [upper, lower], [betweenLakes], bottom));
+        Assert.True(Reservoir.FedFromHigherDam(both, lower, [upper, lower], [betweenLakes, release], bottom));
 
         static HalfBlockAltitudes Shelf(float lower, float upper)
         {
             var mid = (lower + upper) * 0.5f;
-            return new HalfBlockAltitudes(128, 3, 3,
+            return new HalfBlockAltitudes(128, 4, 3,
             [
-                lower, lower, lower,
-                mid, mid, mid,
-                upper, upper, upper,
+                lower, lower, lower, 0f,
+                mid, mid, mid, 0f,
+                upper, upper, upper, 0f,
             ]);
         }
     }

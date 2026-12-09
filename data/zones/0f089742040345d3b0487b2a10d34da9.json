@@ -13,11 +13,5 @@
   "people": 3,
   "perPerson": 53,
   "parking": 1,
-  "income": 80000,
-  "construction": 50,
-  "material": 220,
-  "land": 690,
-  "electricity": 26.5,
-  "transport": 22,
   "garage": 50
 }

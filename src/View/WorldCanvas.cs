@@ -7,6 +7,7 @@ public enum MapLayer
     Altitude,
     Rivers,
     Contours,
+    Elevations,
     Blocks,
     Infrastructure,
 }
@@ -28,12 +29,23 @@ public partial class WorldCanvas : Node2D
     private readonly Dictionary<(int X0, int Y0, int X1, int Y1), (float X, float Y)> _damBend = new();
     private readonly List<DamWater> _damWater = new();
     private Node2D _contours = null!;
+    private ViewLayer _contourLabels = null!;
+    private readonly List<ContourLabel[]> _contourLabelRuns = [];
+    private readonly List<Rect2> _contourLabelBounds = [];
+    private readonly Dictionary<int, string> _contourLabelText = [];
+    private readonly Dictionary<int, float> _contourLabelWidth = [];
+    private readonly List<ContourLabelCandidate> _contourLabelCandidates = [];
+    private readonly List<Rect2> _contourLabelOccupied = [];
+    private const float ContourLabelSpacingMeters = 250f;
+
+    private readonly record struct ContourLabelCandidate(ContourLabel Label, Vector2 World, float Width, int Rank, int Run, int Index);
     private readonly List<MeshInstance2D> _contourChunks = new();
     private readonly List<Rect2> _contourBounds = new();
     private const float ContourChunkPixels = 131072f;
     private MeshInstance2D _seaLevel = null!;
     private MeshInstance2D _rivers = null!;
     private bool _waterReady;
+    private bool _riverFlowWidths;
     private Vector2 _waterSize;
     private static readonly Color SeaLevelColor = new(0.10f, 0.40f, 0.82f, 0.95f);
     private static readonly Color RiverColor = new(0.114f, 0.435f, 0.561f);
@@ -42,6 +54,7 @@ public partial class WorldCanvas : Node2D
     private bool _showAltitude = true;
     private bool _showRivers = true;
     private bool _showContours = true;
+    private bool _showElevations = true;
     private bool _showBlocks = true;
     private bool _showInfrastructure = true;
     private ViewLayer _plate = null!;
@@ -63,6 +76,8 @@ public partial class WorldCanvas : Node2D
     private bool _initialized;
     private bool _framePending = true;
     private bool _autoFrame = true;
+    private bool _showCity;
+    private bool _blockFramed;
     private bool _coarse;
     private Vector2 _lastViewSize;
     private (Vector2 Position, float Zoom)? _restoreMap;
@@ -93,6 +108,10 @@ public partial class WorldCanvas : Node2D
     }
 
     public float CameraZoom => _camera == null ? 1f : _camera.Zoom.X;
+
+    public event Action<float>? ZoomChanged;
+
+    private float _reportedZoom = float.NaN;
 
     public Vector2 CameraPosition => _camera == null ? Vector2.Zero : _camera.Position;
 
@@ -143,6 +162,8 @@ public partial class WorldCanvas : Node2D
 
         _contours = new Node2D { Name = "Contours" };
         AddChild(_contours);
+        _contourLabels = new ViewLayer { Name = "ContourLabels", Host = this, Kind = ViewLayer.LayerKind.ContourLabels, ZIndex = 2 };
+        AddChild(_contourLabels);
         _seaLevel = new MeshInstance2D
         {
             Name = "SeaLevel",
@@ -196,6 +217,8 @@ public partial class WorldCanvas : Node2D
         if (Host == null)
             return;
 
+        Present();
+        EnsureWater();
         var local = Host.GetLocalMousePosition();
         var size = Host.Size;
         if (size.X > 10 && size.Y > 10 && _restoreMap is { } restore && Session.Mode == EditorMode.City)
@@ -274,13 +297,9 @@ public partial class WorldCanvas : Node2D
         EnsureReservoir();
         EnsureContours();
         EnsureWater();
-        ApplyCityLayers();
+        Present();
         if (Session.Mode != EditorMode.City || Session.Tool != PaintTool.Infrastructure || Session.PlacingInfrastructure != InfrastructureKind.Highway)
             CloseJunctionMenu();
-        var block = Session.Mode == EditorMode.Block;
-        _plate.Visible = block;
-        _guides.Visible = block && Session.Editing != null;
-        _roads.Visible = block && Session.Editing != null;
         _plate.QueueRedraw();
         _roads.QueueRedraw();
         _backdrop.QueueRedraw();
@@ -288,6 +307,21 @@ public partial class WorldCanvas : Node2D
         RefreshZoomLayers();
         _ghostValid = false;
         _overlay.QueueRedraw();
+    }
+
+    public MapLayers Layers => new(_showAltitude, _showRivers, _showContours, _showElevations, _showBlocks, _showInfrastructure);
+
+    public void ApplyLayers(MapLayers layers)
+    {
+        _showAltitude = layers.Altitude;
+        _showRivers = layers.Rivers;
+        _showContours = layers.Contours;
+        _showElevations = layers.Elevations;
+        _showBlocks = layers.Blocks;
+        _showInfrastructure = layers.Infrastructure;
+        _backdrop.QueueRedraw();
+        _network.QueueRedraw();
+        Present();
     }
 
     public void SetMapLayer(MapLayer layer, bool visible)
@@ -304,6 +338,9 @@ public partial class WorldCanvas : Node2D
             case MapLayer.Contours:
                 _showContours = visible;
                 break;
+            case MapLayer.Elevations:
+                _showElevations = visible;
+                break;
             case MapLayer.Blocks:
                 _showBlocks = visible;
                 break;
@@ -313,28 +350,73 @@ public partial class WorldCanvas : Node2D
                 break;
         }
 
-        ApplyCityLayers();
+        Present();
     }
 
-    private void ApplyCityLayers()
+    public void UseView(bool city)
     {
-        var city = Session.Mode == EditorMode.City;
-        _terrain.Visible = city && _showAltitude;
-        _reservoir.Visible = city;
-        _dryReservoir.Visible = city;
-        _backdrop.Visible = city;
-        _contours.Visible = city && _showContours;
-        _seaLevel.Visible = city && _showContours;
-        _rivers.Visible = city && _showRivers;
-        _cityRoot.Visible = city && _showBlocks;
-        _network.Visible = city;
+        var frameBlock = !city && (_showCity || !_blockFramed || BlockCameraIsLost());
+        _showCity = city;
+        var mode = city ? EditorMode.City : EditorMode.Block;
+        if (Session.Mode != mode)
+            Session.SetMode(mode);
+        Present();
+        if (!frameBlock)
+            return;
+        _autoFrame = true;
+        _framePending = true;
+    }
+
+    private bool BlockCameraIsLost()
+    {
+        if (_camera == null || Session.Editing == null)
+            return true;
+        var view = Host?.Size ?? Vector2.Zero;
+        if (view.X < 10 || view.Y < 10)
+            return !_blockFramed;
+        var blockPixels = Math.Max(Session.Editing.Width, Session.Editing.Height) * ViewScale.CellPixels;
+        var shown = Math.Min(view.X, view.Y) / Math.Max(_camera.Zoom.X, 0.0001f);
+        return shown > blockPixels * 2.5f;
+    }
+
+    private void Present()
+    {
+        var city = _showCity;
+        SetVisible(_terrain, city && _showAltitude);
+        SetVisible(_reservoir, city);
+        SetVisible(_dryReservoir, city);
+        SetVisible(_backdrop, city);
+        SetVisible(_contours, city && _showContours);
+        SetVisible(_contourLabels, city && _showContours && _showElevations);
+        SetVisible(_seaLevel, city && _showContours);
+        SetVisible(_rivers, city && _showRivers);
+        SetVisible(_cityRoot, city && _showBlocks);
+        SetVisible(_network, city);
+        var block = !city;
+        SetVisible(_plate, block);
+        SetVisible(_guides, block && Session.Editing != null);
+        SetVisible(_roads, block && Session.Editing != null);
+    }
+
+    private static void SetVisible(CanvasItem item, bool visible)
+    {
+        if (item.Visible != visible)
+            item.Visible = visible;
     }
 
     private void EnsureTerrain()
     {
-        var grid = Session.Mode == EditorMode.City ? Session.City.HalfBlockAltitudes : null;
+        var grid = _showCity && Session.Mode == EditorMode.City ? Session.City.HalfBlockAltitudes : null;
         if (ReferenceEquals(grid, _terrainSource))
+        {
+            if (grid == null && _terrain.Mesh != null)
+            {
+                var leftover = _terrain.Mesh;
+                _terrain.Mesh = null;
+                leftover.Dispose();
+            }
             return;
+        }
         _terrainSource = grid;
         var previous = _terrain.Mesh;
         _terrain.Mesh = grid == null ? null : TerrainMesh.Build(grid, ViewScale.CellPixels);
@@ -360,16 +442,19 @@ public partial class WorldCanvas : Node2D
         _damWater.Clear();
         if (grid != null)
         {
-            foreach (var dam in dams)
+            var waters = new (InfrastructureStroke Dam, (float X, float Y)[][] Lakes)[dams.Length];
+            for (var index = 0; index < dams.Length; index++)
+                waters[index] = (dams[index], Reservoir.Water(grid, dams[index]));
+            foreach (var water in waters)
             {
-                var water = Reservoir.Water(grid, dam);
-                _damBend[BendKey(dam)] = DamArch.TowardWater(grid, dam, water);
-                var surface = _fillDam is InfrastructureStroke preview && SameDam(dam, preview) ? _fillLakes : water;
+                var dam = water.Dam;
+                _damBend[BendKey(dam)] = DamArch.TowardWater(grid, dam, water.Lakes);
+                var surface = _fillDam is InfrastructureStroke preview && SameDam(dam, preview) ? _fillLakes : water.Lakes;
                 if (surface.Length > 0)
                     _damWater.Add(new DamWater(dam, surface));
                 var unfed = Session.MapShowsRivers
                     && !Session.TryDamRiverFlow(dam.X0, dam.Y0, dam.X1, dam.Y1, out _, out _)
-                    && !Reservoir.FedFromHigherDam(grid, dam, dams, aqueducts);
+                    && !Reservoir.FedFromHigherDam(grid, dam, waters, aqueducts, RiverCells(Session.City.Width, Session.City.Height));
                 (unfed ? dry : fed).AddRange(surface);
             }
         }
@@ -391,6 +476,23 @@ public partial class WorldCanvas : Node2D
             (int)MathF.Round(dam.X1 * 10f),
             (int)MathF.Round(dam.Y1 * 10f));
 
+    /// <summary>River courses in cell positions. The stored graph uses fractions of the map.</summary>
+    private static (float X, float Y)[][] RiverCells(float width, float height)
+    {
+        var edges = RiverCourse.Graph.Edges;
+        var lines = new (float X, float Y)[edges.Count][];
+        for (var index = 0; index < edges.Count; index++)
+        {
+            var course = edges[index].Course;
+            var line = new (float X, float Y)[course.Length];
+            for (var point = 0; point < course.Length; point++)
+                line[point] = (course[point].X * width, course[point].Y * height);
+            lines[index] = line;
+        }
+
+        return lines;
+    }
+
     private static string ReservoirStamp(HalfBlockAltitudes? grid, InfrastructureStroke[] dams, InfrastructureStroke[] aqueducts)
     {
         var text = new System.Text.StringBuilder();
@@ -410,6 +512,8 @@ public partial class WorldCanvas : Node2D
             return;
         _contourSource = grid;
         var lines = grid == null ? [] : ContourLines.Build(grid);
+        BuildContourLabels(lines, grid);
+        _contourLabels.QueueRedraw();
         var pixels = ViewScale.CellPixels;
         var shore = new List<(Vector2 A, Vector2 B)>();
         foreach (var line in lines)
@@ -465,15 +569,17 @@ public partial class WorldCanvas : Node2D
             return;
         var pixels = ViewScale.CellPixels;
         var size = new Vector2(Session.City.Width * pixels, Session.City.Height * pixels);
-        if (_waterReady && _waterSize == size)
+        var flowWidths = Session.WidenRivers;
+        if (_waterReady && _waterSize == size && _riverFlowWidths == flowWidths)
             return;
         if (TerrainBackdrop.Texture == null)
             return;
 
         _waterReady = true;
         _waterSize = size;
-        var bounds = new Rect2(Vector2.Zero, size);
-        ReplaceMesh(_rivers, ScreenLineMesh.FromPolylines(PlaceLines(TerrainBackdrop.Rivers, bounds)));
+        _riverFlowWidths = flowWidths;
+        var lines = RiverLines(size, flowWidths, out var scales);
+        ReplaceMesh(_rivers, ScreenLineMesh.FromPolylines(lines, flowWidths ? scales : null));
     }
 
     private static void ReplaceMesh(MeshInstance2D node, ArrayMesh? mesh)
@@ -667,6 +773,8 @@ public partial class WorldCanvas : Node2D
 
     private void DrawBackdrop(CanvasItem item)
     {
+        if (!_showCity)
+            return;
         var pixels = ViewScale.CellPixels;
         var bounds = new Rect2(0, 0, Session.City.Width * pixels, Session.City.Height * pixels);
         var meshVisible = _showAltitude && _terrain.Mesh != null;
@@ -684,8 +792,206 @@ public partial class WorldCanvas : Node2D
         MapRulerState.Draw(item, _rulers, Session.City.Width, Session.City.Height, _camera.Zoom.X, constantScreenSize: true);
     }
 
+    private void BuildContourLabels(IReadOnlyList<ContourSegment> lines, HalfBlockAltitudes? grid)
+    {
+        _contourLabelRuns.Clear();
+        _contourLabelBounds.Clear();
+        _contourLabelText.Clear();
+        _contourLabelWidth.Clear();
+        if (lines.Count == 0)
+            return;
+        var placed = new List<ContourLabel>();
+        var spacing = ContourLabelSpacingMeters / SimConstants.CellSizeMeters;
+        var pixels = ViewScale.CellPixels;
+        foreach (var run in ContourLines.Runs(lines))
+        {
+            placed.Clear();
+            ContourLines.Place(run, spacing, placed, grid);
+            if (placed.Count == 0)
+                continue;
+            var minX = placed[0].X;
+            var minY = placed[0].Y;
+            var maxX = minX;
+            var maxY = minY;
+            foreach (var label in placed)
+            {
+                minX = MathF.Min(minX, label.X);
+                minY = MathF.Min(minY, label.Y);
+                maxX = MathF.Max(maxX, label.X);
+                maxY = MathF.Max(maxY, label.Y);
+            }
+
+            _contourLabelRuns.Add(placed.ToArray());
+            _contourLabelBounds.Add(new Rect2(minX * pixels, minY * pixels, MathF.Max((maxX - minX) * pixels, 1f), MathF.Max((maxY - minY) * pixels, 1f)));
+        }
+    }
+
+    private void DrawContourLabels(CanvasItem item)
+    {
+        if (!_showCity)
+            return;
+        if (!_showContours || !_showElevations || _contourLabelRuns.Count == 0 || _camera == null)
+            return;
+        var zoom = MathF.Max(_camera.Zoom.X, 0.0001f);
+        var pixels = ViewScale.CellPixels;
+        var metersPerPixel = SimConstants.CellSizeMeters / (pixels * zoom);
+        var spacingMeters = Math.Clamp(252f * metersPerPixel, ContourLabelSpacingMeters, 12000f);
+        var step = Math.Max(1, (int)MathF.Round(spacingMeters / ContourLabelSpacingMeters));
+        var half = ViewSize() * 0.5f / zoom;
+        var pad = 80f / zoom;
+        var view = new Rect2(_camera.Position - half - new Vector2(pad, pad), half * 2f + new Vector2(pad, pad) * 2f);
+        var font = ThemeDB.FallbackFont;
+        const int fontSize = 21;
+        var scale = new Vector2(1f / zoom, 1f / zoom);
+        var ink = new Color(0.16f, 0.11f, 0.07f, 0.95f);
+        var halo = new Color(0.94f, 0.91f, 0.82f, 0.92f);
+        var fullAscent = font.GetAscent(fontSize);
+        var ascent = fullAscent * 0.35f;
+        var top = ascent - fullAscent;
+        var bottom = ascent + font.GetDescent(fontSize);
+        _contourLabelCandidates.Clear();
+        for (var runIndex = 0; runIndex < _contourLabelRuns.Count; runIndex++)
+        {
+            if (!view.Intersects(_contourLabelBounds[runIndex]))
+                continue;
+            var labels = _contourLabelRuns[runIndex];
+            if (labels.Length <= step)
+                ConsiderContourLabel(labels, labels.Length / 2, runIndex, pixels, view, font, fontSize);
+            else
+            {
+                for (var index = step / 2; index < labels.Length; index += step)
+                    ConsiderContourLabel(labels, index, runIndex, pixels, view, font, fontSize);
+            }
+        }
+
+        _contourLabelCandidates.Sort(static (a, b) =>
+        {
+            var rank = a.Rank.CompareTo(b.Rank);
+            if (rank != 0)
+                return rank;
+            var meters = a.Label.Meters.CompareTo(b.Label.Meters);
+            if (meters != 0)
+                return meters;
+            var run = a.Run.CompareTo(b.Run);
+            return run != 0 ? run : a.Index.CompareTo(b.Index);
+        });
+        _contourLabelOccupied.Clear();
+        foreach (var candidate in _contourLabelCandidates)
+        {
+            var angle = MathF.Atan2(candidate.Label.DirectionY, candidate.Label.DirectionX);
+            var bounds = ContourLabelBounds(candidate.World, angle, candidate.Width, top, bottom, zoom);
+            if (ContourLabelBlocked(bounds))
+                continue;
+            _contourLabelOccupied.Add(bounds);
+            DrawContourLabel(item, font, fontSize, candidate.Label, candidate.World, scale, ascent, ink, halo);
+        }
+
+        item.DrawSetTransform(Vector2.Zero);
+    }
+
+    private void ConsiderContourLabel(ContourLabel[] labels, int index, int runIndex, float pixels, Rect2 view, Font font, int fontSize)
+    {
+        var label = labels[index];
+        var world = new Vector2(label.X, label.Y) * pixels;
+        if (!view.HasPoint(world))
+            return;
+        if (!_contourLabelText.TryGetValue(label.Meters, out var text))
+        {
+            text = label.Meters.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            _contourLabelText[label.Meters] = text;
+        }
+
+        if (!_contourLabelWidth.TryGetValue(label.Meters, out var width))
+        {
+            width = font.GetStringSize(text, HorizontalAlignment.Left, -1, fontSize).X;
+            _contourLabelWidth[label.Meters] = width;
+        }
+
+        _contourLabelCandidates.Add(new ContourLabelCandidate(label, world, width, ContourLabelRank(label.Meters), runIndex, index));
+    }
+
+    /// <summary>Thousand-meter contours keep their number first, then five-hundred, then the rest.</summary>
+    private static int ContourLabelRank(int meters)
+    {
+        var thousand = meters % 1000;
+        if (thousand < 0)
+            thousand += 1000;
+        if (thousand == 0)
+            return 0;
+        var fiveHundred = meters % 500;
+        if (fiveHundred < 0)
+            fiveHundred += 500;
+        return fiveHundred == 0 ? 1 : 2;
+    }
+
+    private static Rect2 ContourLabelBounds(Vector2 world, float angle, float width, float top, float bottom, float zoom)
+    {
+        var scale = 1f / zoom;
+        var left = -width * 0.5f;
+        var right = width * 0.5f;
+        var cos = MathF.Cos(angle);
+        var sin = MathF.Sin(angle);
+        var minX = float.PositiveInfinity;
+        var minY = float.PositiveInfinity;
+        var maxX = float.NegativeInfinity;
+        var maxY = float.NegativeInfinity;
+        Place(left, top);
+        Place(right, top);
+        Place(left, bottom);
+        Place(right, bottom);
+        var pad = 6f * scale;
+        return new Rect2(minX - pad, minY - pad, MathF.Max(maxX - minX, 0f) + pad * 2f, MathF.Max(maxY - minY, 0f) + pad * 2f);
+
+        void Place(float localX, float localY)
+        {
+            var x = world.X + (localX * cos - localY * sin) * scale;
+            var y = world.Y + (localX * sin + localY * cos) * scale;
+            minX = MathF.Min(minX, x);
+            minY = MathF.Min(minY, y);
+            maxX = MathF.Max(maxX, x);
+            maxY = MathF.Max(maxY, y);
+        }
+    }
+
+    private bool ContourLabelBlocked(Rect2 bounds)
+    {
+        foreach (var kept in _contourLabelOccupied)
+        {
+            if (kept.Intersects(bounds))
+                return true;
+        }
+
+        return false;
+    }
+
+    private void DrawContourLabel(CanvasItem item, Font font, int fontSize, ContourLabel label, Vector2 world, Vector2 scale, float ascent, Color ink, Color halo)
+    {
+        if (!_contourLabelText.TryGetValue(label.Meters, out var text))
+        {
+            text = label.Meters.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            _contourLabelText[label.Meters] = text;
+        }
+
+        if (!_contourLabelWidth.TryGetValue(label.Meters, out var width))
+        {
+            width = font.GetStringSize(text, HorizontalAlignment.Left, -1, fontSize).X;
+            _contourLabelWidth[label.Meters] = width;
+        }
+
+        var angle = MathF.Atan2(label.DirectionY, label.DirectionX);
+        item.DrawSetTransform(world, angle, scale);
+        var at = new Vector2(-width * 0.5f, ascent);
+        item.DrawString(font, at + new Vector2(-1f, 0f), text, HorizontalAlignment.Left, -1, fontSize, halo);
+        item.DrawString(font, at + new Vector2(1f, 0f), text, HorizontalAlignment.Left, -1, fontSize, halo);
+        item.DrawString(font, at + new Vector2(0f, -1f), text, HorizontalAlignment.Left, -1, fontSize, halo);
+        item.DrawString(font, at + new Vector2(0f, 1f), text, HorizontalAlignment.Left, -1, fontSize, halo);
+        item.DrawString(font, at, text, HorizontalAlignment.Left, -1, fontSize, ink);
+    }
+
     private void DrawNetwork(CanvasItem item)
     {
+        if (!_showCity)
+            return;
         if (_showInfrastructure)
             DrawInfrastructure(item);
     }
@@ -955,27 +1261,42 @@ public partial class WorldCanvas : Node2D
         _ => new Color(0.72f, 0.74f, 0.78f, 0.95f),
     };
 
-    private static Vector2[][] PlaceLines(IReadOnlyList<Vector2[]> lines, Rect2 bounds)
+    /// <summary>
+    /// River strokes in view pixels. With <paramref name="byFlow"/>, thin reaches are drawn first and each
+    /// reach is scaled by the square root of its flow divided by 1,000 L/s. Otherwise every reach is the same width.
+    /// </summary>
+    private static Vector2[][] RiverLines(Vector2 size, bool byFlow, out float[] scales)
     {
-        var placed = new Vector2[lines.Count][];
-        for (var lineIndex = 0; lineIndex < lines.Count; lineIndex++)
+        _ = TerrainBackdrop.Rivers;
+        var edges = RiverCourse.Graph.Edges;
+        var order = new int[edges.Count];
+        for (var index = 0; index < order.Length; index++)
+            order[index] = index;
+        if (byFlow)
+            Array.Sort(order, (left, right) => edges[left].LitersPerSecond.CompareTo(edges[right].LitersPerSecond));
+        var lines = new Vector2[edges.Count][];
+        scales = new float[edges.Count];
+        const float referenceLitersPerSecond = 1000f;
+        for (var index = 0; index < order.Length; index++)
         {
-            var line = lines[lineIndex];
-            var points = new Vector2[line.Length];
-            for (var index = 0; index < line.Length; index++)
-            {
-                var point = line[index];
-                points[index] = new Vector2(bounds.Position.X + point.X * bounds.Size.X, bounds.Position.Y + point.Y * bounds.Size.Y);
-            }
-
-            placed[lineIndex] = points;
+            var edge = edges[order[index]];
+            var course = edge.Course;
+            var points = new Vector2[course.Length];
+            for (var point = 0; point < course.Length; point++)
+                points[point] = new Vector2(course[point].X * size.X, course[point].Y * size.Y);
+            lines[index] = points;
+            scales[index] = byFlow
+                ? MathF.Sqrt(MathF.Max(edge.LitersPerSecond, 0f) / referenceLitersPerSecond)
+                : 1f;
         }
 
-        return placed;
+        return lines;
     }
 
     private void DrawPlate(CanvasItem item)
     {
+        if (_showCity)
+            return;
         if (Session.Editing == null)
         {
             item.DrawString(ThemeDB.FallbackFont, new Vector2(24, 48), "Create a block to start.", HorizontalAlignment.Left, -1, 20, Colors.White);
@@ -1015,9 +1336,22 @@ public partial class WorldCanvas : Node2D
         {
             _backdrop.QueueRedraw();
             _network.QueueRedraw();
+            _contourLabels?.QueueRedraw();
         }
         else
             _guides.QueueRedraw();
+        ReportZoom();
+    }
+
+    private void ReportZoom()
+    {
+        if (_camera == null)
+            return;
+        var zoom = _camera.Zoom.X;
+        if (Mathf.IsEqualApprox(zoom, _reportedZoom))
+            return;
+        _reportedZoom = zoom;
+        ZoomChanged?.Invoke(zoom);
     }
 
     public void DrawGhost(Node2D overlay)
@@ -1538,6 +1872,8 @@ public partial class WorldCanvas : Node2D
         var zoomY = view.Y / (framed.Y * pad);
         var zoom = Mathf.Clamp(Mathf.Min(zoomX, zoomY), ViewScale.MinZoom, ViewScale.MaxZoom);
         _camera.Zoom = new Vector2(zoom, zoom);
+        if (!_showCity)
+            _blockFramed = true;
         RefreshZoomLayers();
     }
 
@@ -2822,6 +3158,7 @@ public partial class WorldCanvas : Node2D
         if (Session.Mode != EditorMode.City)
             return;
         _backdrop.QueueRedraw();
+        _contourLabels?.QueueRedraw();
         if (ShowsRailway())
             _network.QueueRedraw();
     }
@@ -2897,6 +3234,7 @@ public partial class WorldCanvas : Node2D
         public enum LayerKind
         {
             Backdrop,
+            ContourLabels,
             Network,
             Plate,
             Guides,
@@ -2912,6 +3250,9 @@ public partial class WorldCanvas : Node2D
             {
                 case LayerKind.Backdrop:
                     Host.DrawBackdrop(this);
+                    break;
+                case LayerKind.ContourLabels:
+                    Host.DrawContourLabels(this);
                     break;
                 case LayerKind.Network:
                     Host.DrawNetwork(this);

@@ -8,71 +8,30 @@ public partial class ZoneEditor : Control
     private readonly List<SavedZone> _saved = new();
     private ZoneDesign _design = ZoneDesign.Residential();
     private ZonePreview _view = null!;
-    private OptionButton _use = null!;
+    private PopupPanel _prompt = null!;
+    private OptionButton _newUse = null!;
+    private LineEdit _newName = null!;
+    private Label _newNote = null!;
+    private Label _use = null!;
     private SpinBox _floors = null!;
-    private SpinBox _lotWidth = null!;
-    private SpinBox _lotDepth = null!;
+    private Label _floorsLabel = null!;
     private SpinBox _coverage = null!;
-    private SpinBox _front = null!;
-    private SpinBox _back = null!;
-    private SpinBox _side = null!;
     private SpinBox _households = null!;
     private SpinBox _people = null!;
     private SpinBox _living = null!;
-    private SpinBox _parking = null!;
-    private SpinBox _garage = null!;
-    private HSlider _income = null!;
-    private HSlider _construction = null!;
-    private HSlider _material = null!;
-    private HSlider _land = null!;
-    private HSlider _laborHours = null!;
-    private HSlider _additional = null!;
-    private HSlider _down = null!;
-    private HSlider _mortgage = null!;
-    private HSlider _inflation = null!;
-    private Label _incomeValue = null!;
-    private Label _constructionValue = null!;
-    private Label _materialValue = null!;
-    private Label _landValue = null!;
-    private Label _laborHoursValue = null!;
-    private Label _additionalValue = null!;
-    private Label _downValue = null!;
-    private Label _mortgageValue = null!;
-    private Label _inflationValue = null!;
+    private SpinBox _perJob = null!;
+    private readonly List<Control> _homeRows = [];
+    private Control _perJobRow = null!;
+    private const int MaxStories = 4;
     private LineEdit _name = null!;
     private GridContainer _grid = null!;
     private Label _readout = null!;
-    private Label _wall = null!;
     private Label _footprint = null!;
     private Label _gross = null!;
-    private Label _floor = null!;
-    private Label _livableFloor = null!;
     private Label _free = null!;
     private Label _lot = null!;
     private Label _density = null!;
-    private Label _costLand = null!;
-    private Label _costLandDetail = null!;
-    private Label _costMaterials = null!;
-    private Label _costMaterialsDetail = null!;
-    private Label _costLabor = null!;
-    private Label _costLaborDetail = null!;
-    private Label _costBuilding = null!;
-    private Label _costBuildingDetail = null!;
-    private Label _costAdditional = null!;
-    private Label _costAdditionalDetail = null!;
-    private Label _costTotal = null!;
-    private Label _costDown = null!;
-    private Label _costDownDetail = null!;
-    private Label _costLoan = null!;
-    private Label _costLoanDetail = null!;
-    private Label _costMonthly = null!;
-    private Label _costMonthlyDetail = null!;
-    private Label _costAnnual = null!;
-    private Label _costAnnualDetail = null!;
-    private Label _costReal = null!;
-    private Label _costRealDetail = null!;
-    private Label _costDebt = null!;
-    private Label _costDebtDetail = null!;
+    private Label _densityCaption = null!;
     private Label _note = null!;
     private int _selected = -1;
     private bool _loading;
@@ -111,7 +70,6 @@ public partial class ZoneEditor : Control
         _view.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         _view.SizeFlagsVertical = SizeFlags.ExpandFill;
         previewWrap.AddChild(_view);
-        left.AddChild(BuildCosts());
 
         var rightWrap = new PanelContainer
         {
@@ -127,50 +85,31 @@ public partial class ZoneEditor : Control
         rightWrap.AddChild(right);
         right.AddChild(UiKit.Body("The lot sits beside the road."));
 
-        _use = new OptionButton { SizeFlagsHorizontal = SizeFlags.ExpandFill };
-        _use.AddItem("Residential", (int)BuildingUse.Residential);
-        _use.Select(0);
-        right.AddChild(Field("Use", _use));
+        _use = UiKit.Body(UseName(_design.Use));
+        right.AddChild(Field("Use", _use, out _));
 
         _households = Spin(1, 400, _design.Households, 1, true);
         _people = Spin(0.1, 20, _design.PeoplePerHousehold, 0.1, false);
         _living = Spin(1, 200, _design.LivingSpacePerPersonM2, 1, true);
         _living.Suffix = " m²";
-        _parking = Spin(0, 8, _design.ParkingPerHousehold, 0.1, false);
-        _garage = Spin(0, 2000, _design.GarageM2, 1, true);
-        _garage.Suffix = " m²";
-        _garage.TooltipText = "Taken out of the livable floor area.";
         _floors = Spin(1, SimConstants.MaxBuildingFloors, _design.MaxFloors, 1, true);
-        _lotWidth = Spin(6, 120, _design.LotWidthMeters, 1, true);
-        _lotWidth.Suffix = " m";
-        _lotDepth = Spin(6, ZoneDesign.ParcelDepthMeters, _design.LotDepthMeters, 1, true);
-        _lotDepth.Suffix = " m";
-        _lotDepth.TooltipText = "How deep the lot is, up to 48 m.";
         _coverage = Spin(5, 100, _design.Coverage * 100f, 5, true);
         _coverage.Suffix = " %";
-        _front = SetbackSpin(_design.FrontSetbackMeters);
-        _back = SetbackSpin(_design.BackSetbackMeters);
-        _side = SetbackSpin(_design.SideSetbackMeters);
-        right.AddChild(Field("Households", _households));
-        right.AddChild(Field("People per household", _people));
-        right.AddChild(Field("Living space per person", _living));
-        right.AddChild(Field("Parking per household", _parking));
-        right.AddChild(Field("Garage", _garage));
-        right.AddChild(Field("Max floors", _floors));
-        right.AddChild(Field("Lot width", _lotWidth));
-        right.AddChild(Field("Lot depth", _lotDepth));
-        right.AddChild(Field("Parcel coverage", _coverage));
-        right.AddChild(Field("Front setback", _front));
-        right.AddChild(Field("Back setback", _back));
-        right.AddChild(Field("Side setback", _side));
+        _coverage.TooltipText = "Share of the parcel the building covers. The parcel is drawn 48 m deep, and its width is the land that coverage requires.";
+        _perJob = Spin(1, 500, _design.SquareMetersPerJob, 1, true);
+        _perJob.Suffix = " m²";
+        _perJob.TooltipText = "Floor area that one job occupies.";
+        AddHome(right, "Households", _households);
+        AddHome(right, "People per household", _people);
+        AddHome(right, "Living space per person", _living);
+        right.AddChild(Field("Max floors", _floors, out _floorsLabel));
+        right.AddChild(Field("Parcel coverage", _coverage, out _));
+        _perJobRow = Field("m² per job", _perJob, out _);
+        right.AddChild(_perJobRow);
         _households.TooltipText = "How many households live in the building.";
         _people.TooltipText = "Average number of people in one household.";
-        _living.TooltipText = "Square metres of floor for one person. The ground floor is sized so every person fits when the building has its maximum number of floors. Each floor is 2.8 m tall.";
-        _parking.TooltipText = "Parking spaces required for each household.";
-        _coverage.TooltipText = "The most of the lot the ground floor may cover.";
-        _front.TooltipText = "How far the building stays from the road.";
-        _back.TooltipText = "How far the building stays from the edge opposite the road.";
-        _side.TooltipText = "How far the building stays from each side of the lot.";
+        _living.TooltipText = "Square metres of floor for one person. The parcel is 48 m deep. Its width is the land needed so the building, at this coverage, holds everyone on the maximum number of floors. Each floor is 2.8 m tall.";
+        _floors.TooltipText = "Residential buildings can use every story the game allows. Office, commercial, industrial, and services buildings stop at 4 stories.";
 
         _readout = UiKit.Body("", muted: true);
         right.AddChild(_readout);
@@ -178,93 +117,12 @@ public partial class ZoneEditor : Control
         _households.ValueChanged += _ => OnEdited();
         _people.ValueChanged += _ => OnEdited();
         _living.ValueChanged += _ => OnEdited();
-        _parking.ValueChanged += _ => OnEdited();
-        _garage.ValueChanged += _ => OnEdited();
         _floors.ValueChanged += _ => OnEdited();
-        _lotWidth.ValueChanged += _ => OnEdited();
-        _lotDepth.ValueChanged += _ => OnEdited();
         _coverage.ValueChanged += _ => OnEdited();
-        _front.ValueChanged += _ => OnEdited();
-        _back.ValueChanged += _ => OnEdited();
-        _side.ValueChanged += _ => OnEdited();
+        _perJob.ValueChanged += _ => OnEdited();
         Refresh();
         ReloadSaved(null);
-    }
-
-    private Control BuildCosts()
-    {
-        var panel = new PanelContainer();
-        panel.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-        panel.SizeFlagsVertical = SizeFlags.ExpandFill;
-        panel.AddThemeStyleboxOverride("panel", UiKit.PanelStyle());
-        var scroll = new ScrollContainer
-        {
-            HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
-            SizeFlagsHorizontal = SizeFlags.ExpandFill,
-            SizeFlagsVertical = SizeFlags.ExpandFill,
-        };
-        panel.AddChild(scroll);
-        var box = new VBoxContainer();
-        box.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-        box.AddThemeConstantOverride("separation", 10);
-        scroll.AddChild(box);
-        box.AddChild(UiKit.Body("Costs"));
-        _income = CostSlider(box, "Household income", 0, 500_000, 1_000, _design.HouseholdIncome, out _incomeValue);
-        _material = CostSlider(box, "Materials", 0, 1_000, 1, _design.MaterialDollarsPerCubicMeter, out _materialValue);
-        _construction = CostSlider(box, "Labor", 0, 200, 1, _design.ConstructionDollarsPerHour, out _constructionValue);
-        _laborHours = CostSlider(box, "Labor intensity", 0, 40, 0.01, _design.LaborHoursPerSquareMeter, out _laborHoursValue);
-        _land = CostSlider(box, "Land", 0, 5_000, 5, _design.LandDollarsPerSquareMeter, out _landValue);
-        _additional = CostSlider(box, "Additional costs", 0, 100, 1, _design.AdditionalPercent, out _additionalValue);
-        _down = CostSlider(box, "Down payment", 0, 100, 1, _design.DownPaymentPercent, out _downValue);
-        _mortgage = CostSlider(box, "Mortgage rate", 0, 20, 0.01, _design.MortgagePercent, out _mortgageValue);
-        _inflation = CostSlider(box, "Inflation", 0, 15, 0.1, _design.InflationPercent, out _inflationValue);
-        _material.TooltipText = "Cost per cubic metre of enclosed building volume.";
-        _laborHours.TooltipText = "Worker-hours per square metre of gross floor area.";
-        _mortgage.TooltipText = "Nominal annual interest rate on a 30-year mortgage.";
-        _inflation.TooltipText = "Annual inflation, used to state the payment in later years.";
-        _income.ValueChanged += _ => OnEdited();
-        _construction.ValueChanged += _ => OnEdited();
-        _material.ValueChanged += _ => OnEdited();
-        _laborHours.ValueChanged += _ => OnEdited();
-        _land.ValueChanged += _ => OnEdited();
-        _additional.ValueChanged += _ => OnEdited();
-        _down.ValueChanged += _ => OnEdited();
-        _mortgage.ValueChanged += _ => OnEdited();
-        _inflation.ValueChanged += _ => OnEdited();
-        return panel;
-    }
-
-    private static HSlider CostSlider(VBoxContainer box, string caption, double min, double max, double step, double value, out Label readout)
-    {
-        var row = new HBoxContainer();
-        row.AddThemeConstantOverride("separation", 8);
-        var name = new Label
-        {
-            Text = caption,
-            SizeFlagsHorizontal = SizeFlags.ExpandFill,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        name.AddThemeColorOverride("font_color", UiKit.Text);
-        readout = new Label
-        {
-            HorizontalAlignment = HorizontalAlignment.Right,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        readout.AddThemeColorOverride("font_color", UiKit.Muted);
-        row.AddChild(name);
-        row.AddChild(readout);
-        box.AddChild(row);
-        var slider = new HSlider
-        {
-            MinValue = min,
-            MaxValue = max,
-            Step = step,
-            Value = value,
-            SizeFlagsHorizontal = SizeFlags.ExpandFill,
-            CustomMinimumSize = new Vector2(0, 24),
-        };
-        box.AddChild(slider);
-        return slider;
+        OpenLast();
     }
 
     private Control BuildLibrary()
@@ -274,6 +132,25 @@ public partial class ZoneEditor : Control
         box.SizeFlagsVertical = SizeFlags.ExpandFill;
         box.AddThemeConstantOverride("separation", 6);
         box.AddChild(UiKit.Body("Custom zones"));
+
+        var create = UiKit.MakeButton("New");
+        create.CustomMinimumSize = new Vector2(120, 44);
+        create.AddThemeFontSizeOverride("font_size", 18);
+        create.SizeFlagsHorizontal = SizeFlags.ShrinkBegin;
+        box.AddChild(create);
+        _prompt = BuildNewPrompt();
+        AddChild(_prompt);
+        create.Pressed += () =>
+        {
+            _newName.Text = "";
+            _newNote.Text = "";
+            _newUse.Select(0);
+            var origin = create.GetScreenPosition() + new Vector2(0, create.Size.Y);
+            _prompt.Position = new Vector2I((int)origin.X, (int)origin.Y);
+            _prompt.ResetSize();
+            _prompt.Popup();
+            _newName.GrabFocus();
+        };
 
         var nameRow = new HBoxContainer();
         nameRow.AddThemeConstantOverride("separation", 8);
@@ -297,7 +174,7 @@ public partial class ZoneEditor : Control
             HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
             SizeFlagsVertical = SizeFlags.ExpandFill,
-            CustomMinimumSize = new Vector2(0, 160),
+            CustomMinimumSize = new Vector2(0, 280),
         };
         _grid = new GridContainer
         {
@@ -330,97 +207,174 @@ public partial class ZoneEditor : Control
     {
         if (_loading)
             return;
-        _design = new ZoneDesign(
-            BuildingUse.Residential,
-            (int)_floors.Value,
-            (float)_lotWidth.Value,
-            (float)_coverage.Value / 100f,
-            (float)_front.Value,
-            (float)_back.Value,
-            (float)_side.Value,
-            (int)_households.Value,
-            (float)_people.Value,
-            (float)_living.Value,
-            (float)_parking.Value,
-            (float)_lotDepth.Value,
-            (float)_income.Value,
-            (float)_construction.Value,
-            (float)_material.Value,
-            (float)_land.Value,
-            (float)_laborHours.Value,
-            (float)_additional.Value,
-            (float)_down.Value,
-            (float)_mortgage.Value,
-            (float)_inflation.Value,
-            (float)_garage.Value);
+        if (IsWorkplace(_design.Use))
+        {
+            _design = _design with
+            {
+                MaxFloors = Math.Clamp((int)_floors.Value, 1, MaxStories),
+                Coverage = (float)_coverage.Value / 100f,
+                SquareMetersPerJob = MathF.Max(1f, (float)_perJob.Value),
+            };
+        }
+        else
+        {
+            _design = _design with
+            {
+                MaxFloors = Math.Clamp((int)_floors.Value, 1, SimConstants.MaxBuildingFloors),
+                Coverage = (float)_coverage.Value / 100f,
+                Households = (int)_households.Value,
+                PeoplePerHousehold = (float)_people.Value,
+                LivingSpacePerPersonM2 = (float)_living.Value,
+            };
+        }
         Refresh();
     }
 
     private void Refresh()
     {
+        ShowFields(_design.Use);
         _view.Design = _design;
         _view.QueueRedraw();
         var house = _design.House();
         var building = _design.Building();
-        var totalFloor = building.HasBuilding
-            ? ZoneDesign.InhabitableFloor(building.Width, building.Depth, building.Floors)
-            : 0f;
-        var bill = _design.Cost();
-        _wall.Text = Area(house.Wall);
+        var gross = building.HasBuilding ? house.Footprint * building.Floors : 0f;
         _footprint.Text = Area(house.Footprint);
-        _gross.Text = Area(bill.GrossFloorArea);
-        _floor.Text = Area(totalFloor);
-        _livableFloor.Text = Area(house.Floor);
+        _gross.Text = Area(gross);
         _free.Text = Area(house.Free);
         _lot.Text = Area(_design.LotAreaM2);
-        _density.Text = _design.LotAreaM2 <= 0f ? "—" : $"{_design.PopulationDensityPerKm2:N0} /km²";
-        _incomeValue.Text = $"${_design.HouseholdIncome:#,0}";
-        _materialValue.Text = $"${_design.MaterialDollarsPerCubicMeter:0}/m³";
-        _constructionValue.Text = $"${_design.ConstructionDollarsPerHour:0}/h";
-        _laborHoursValue.Text = $"{_design.LaborHoursPerSquareMeter:0.00} h/m²";
-        _landValue.Text = $"${_design.LandDollarsPerSquareMeter:0}/m²";
-        _additionalValue.Text = $"{_design.AdditionalPercent:0}%";
-        _downValue.Text = $"{_design.DownPaymentPercent:0}%";
-        _mortgageValue.Text = $"{_design.MortgagePercent:0.00}%";
-        _inflationValue.Text = $"{_design.InflationPercent:0.0}%";
-        _costMaterials.Text = Dollars(bill.Materials);
-        _costMaterialsDetail.Text = $"{bill.GrossFloorArea:0.#} m² × {ZoneDesign.FloorHeightMeters:0.0} m × ${_design.MaterialDollarsPerCubicMeter:0}/m³";
-        _costLabor.Text = Dollars(bill.Labor);
-        _costLaborDetail.Text = $"{bill.GrossFloorArea:0.#} m² × {_design.LaborHoursPerSquareMeter:0.00} h/m² × ${_design.ConstructionDollarsPerHour:0}/h";
-        _costBuilding.Text = Dollars(bill.Building);
-        _costBuildingDetail.Text = "Materials + labor";
-        _costAdditional.Text = Dollars(bill.Additional);
-        _costAdditionalDetail.Text = $"{Dollars(bill.Building)} × {_design.AdditionalPercent:0}%";
-        _costLand.Text = Dollars(bill.Land);
-        _costLandDetail.Text = $"{bill.LotArea:0.#} m² × ${_design.LandDollarsPerSquareMeter:0}/m²";
-        _costTotal.Text = Dollars(bill.Total);
-        _costDown.Text = Dollars(bill.DownPayment);
-        _costDownDetail.Text = $"{_design.DownPaymentPercent:0}% of {Dollars(bill.Total)}";
-        _costLoan.Text = Dollars(bill.Loan);
-        _costLoanDetail.Text = "Property cost − down payment";
-        _costMonthly.Text = Dollars(bill.MonthlyPayment);
-        _costMonthlyDetail.Text = $"{_design.MortgagePercent:0.00}% nominal, {ZoneDesign.MortgageYears} years";
-        _costAnnual.Text = Dollars(bill.AnnualPayment);
-        _costAnnualDetail.Text = "12 × monthly payment";
-        _costReal.Text = Dollars(bill.RealAnnualPayment);
-        _costRealDetail.Text = $"Annual payment / (1 + {_design.InflationPercent:0.0}%)^{ZoneDesign.MortgageYears}";
-        _costDebt.Text = _design.HouseholdIncome > 0f ? $"{bill.DebtToIncome * 100f:0.0}%" : "—";
-        _costDebtDetail.Text = _design.HouseholdIncome > 0f
-            ? $"{Dollars(bill.AnnualPayment)} / ${_design.HouseholdIncome:#,0}"
-            : "No household income.";
+        var workplace = IsWorkplace(_design.Use);
+        _densityCaption.Text = workplace ? "Job density" : "Population density";
+        var density = workplace ? _design.JobDensityPerKm2 : _design.PopulationDensityPerKm2;
+        _density.Text = _design.LotAreaM2 <= 0f ? "—" : $"{density:N0} /km²";
+        _use.Text = UseName(_design.Use);
         if (!building.HasBuilding)
         {
-            _readout.Text = "These values leave no room for a building inside the setback.";
+            _readout.Text = "These values leave no room for a building.";
             return;
         }
 
-        var floor = house.Floor;
-        var needed = _design.RequestedFloorAreaMeters;
+        if (IsWorkplace(_design.Use))
+        {
+            var jobs = _design.SquareMetersPerJob > 0f ? gross / _design.SquareMetersPerJob : 0f;
+            _readout.Text =
+                $"Building {building.Width:0.0} m × {building.Depth:0.0} m, {building.Floors} stories, {building.Height:0.#} m tall, {jobs:0} jobs at {_design.SquareMetersPerJob:0} m² each.";
+            return;
+        }
+
         _readout.Text =
-            $"Building {building.Width:0.0} m × {building.Depth:0.0} m, {building.Floors} floors, {building.Height:0.#} m tall, {floor:0} m² livable, garage {_design.GarageM2:0} m². {_design.Households} households, {_design.PeoplePerHousehold:0.0} people each, {_design.ParkingPerHousehold:0.0} parking spaces each.";
-        if (floor + 0.5f < needed)
-            _readout.Text += $" The lot holds {floor:0} m². These households need {needed:0} m².";
+            $"Building {building.Width:0.0} m × {building.Depth:0.0} m, {building.Floors} floors, {building.Height:0.#} m tall. {_design.Households} households, {_design.PeoplePerHousehold:0.0} people each.";
     }
+
+    private PopupPanel BuildNewPrompt()
+    {
+        var prompt = new PopupPanel();
+        prompt.AddThemeStyleboxOverride("panel", UiKit.PanelStyle());
+        var form = new VBoxContainer();
+        form.CustomMinimumSize = new Vector2(280, 0);
+        form.AddThemeConstantOverride("separation", 8);
+        _newUse = new OptionButton { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        foreach (var use in new[] { BuildingUse.Residential, BuildingUse.Office, BuildingUse.Commercial, BuildingUse.Industrial, BuildingUse.Services })
+            _newUse.AddItem(UseName(use), (int)use);
+        _newName = new LineEdit
+        {
+            PlaceholderText = "Zone name",
+            CustomMinimumSize = new Vector2(0, 44),
+        };
+        _newName.TextSubmitted += _ => ConfirmNew();
+        _newNote = UiKit.Body("", muted: true);
+        var confirm = UiKit.MakeButton("Create");
+        confirm.CustomMinimumSize = new Vector2(0, 44);
+        confirm.Pressed += ConfirmNew;
+        form.AddChild(UiKit.Body("Type"));
+        form.AddChild(_newUse);
+        form.AddChild(UiKit.Body("Name"));
+        form.AddChild(_newName);
+        form.AddChild(confirm);
+        form.AddChild(_newNote);
+        prompt.AddChild(form);
+        return prompt;
+    }
+
+    private void ConfirmNew()
+    {
+        var name = _newName.Text.Trim();
+        if (name.Length == 0)
+        {
+            _newNote.Text = "Name the zone.";
+            return;
+        }
+
+        if (_saved.Any(zone => string.Equals(zone.Name, name, StringComparison.OrdinalIgnoreCase)))
+        {
+            _newNote.Text = "A zone already has that name.";
+            return;
+        }
+
+        _prompt.Hide();
+        var use = (BuildingUse)_newUse.GetSelectedId();
+        _design = ZoneDesign.For(use);
+        if (IsWorkplace(use))
+            _design = _design with { MaxFloors = MaxStories };
+        _name.Text = name;
+        ApplyDesign(_design);
+        SelectSaved(-1);
+        Refresh();
+        SaveZone();
+    }
+
+    private void ApplyDesign(ZoneDesign design)
+    {
+        _loading = true;
+        ShowFields(design.Use);
+        _households.Value = design.Households;
+        _people.Value = design.PeoplePerHousehold;
+        _living.Value = design.LivingSpacePerPersonM2;
+        _floors.Value = IsWorkplace(design.Use)
+            ? Math.Clamp(design.MaxFloors, 1, MaxStories)
+            : design.MaxFloors;
+        _coverage.Value = design.Coverage * 100f;
+        _perJob.Value = Math.Max(1f, design.SquareMetersPerJob);
+        _loading = false;
+    }
+
+    private void AddHome(VBoxContainer parent, string label, Control control)
+    {
+        var row = Field(label, control, out _);
+        _homeRows.Add(row);
+        parent.AddChild(row);
+    }
+
+    private void ShowFields(BuildingUse use)
+    {
+        var workplace = IsWorkplace(use);
+        _perJobRow.Visible = workplace;
+        foreach (var row in _homeRows)
+            row.Visible = !workplace;
+        if (workplace)
+        {
+            _floorsLabel.Text = "Max height";
+            _floors.MaxValue = MaxStories;
+            _floors.Suffix = " stories";
+            return;
+        }
+
+        _floorsLabel.Text = "Max floors";
+        _floors.MaxValue = SimConstants.MaxBuildingFloors;
+        _floors.Suffix = "";
+    }
+
+    private static bool IsWorkplace(BuildingUse use) =>
+        use is BuildingUse.Office or BuildingUse.Commercial or BuildingUse.Industrial or BuildingUse.Services;
+
+    private static string UseName(BuildingUse use) => use switch
+    {
+        BuildingUse.Office => "Office",
+        BuildingUse.Commercial => "Commercial",
+        BuildingUse.Industrial => "Industrial",
+        BuildingUse.Services => "Services",
+        BuildingUse.Mixed => "Mixed",
+        _ => "Residential",
+    };
 
     private void SaveZone()
     {
@@ -434,6 +388,7 @@ public partial class ZoneEditor : Control
         var existing = _saved.FirstOrDefault(zone => string.Equals(zone.Name, name, StringComparison.OrdinalIgnoreCase));
         var id = existing?.Id ?? Guid.NewGuid().ToString("N");
         ZoneStore.Write(_directory, new SavedZone(id, name, _design));
+        ZoneStore.Remember(_directory, id);
         _ = WritePreview(id, _design, reload: true);
         _note.Text = existing == null ? "Saved." : "Updated.";
     }
@@ -456,46 +411,59 @@ public partial class ZoneEditor : Control
         }
     }
 
-    private void LoadZone(int index)
+    private void LoadZone(int index, bool announce = true)
     {
         if (index < 0 || index >= _saved.Count)
             return;
         var saved = _saved[index];
-        _design = saved.Design;
+        _design = IsWorkplace(saved.Design.Use)
+            ? saved.Design with { MaxFloors = Math.Clamp(saved.Design.MaxFloors, 1, MaxStories) }
+            : saved.Design;
         _name.Text = saved.Name;
-        _loading = true;
-        _households.Value = saved.Design.Households;
-        _people.Value = saved.Design.PeoplePerHousehold;
-        _living.Value = saved.Design.LivingSpacePerPersonM2;
-        _parking.Value = saved.Design.ParkingPerHousehold;
-        _garage.Value = saved.Design.GarageM2;
-        _floors.Value = saved.Design.MaxFloors;
-        _lotWidth.Value = saved.Design.LotWidthMeters;
-        _lotDepth.Value = saved.Design.LotDepthMeters;
-        _coverage.Value = saved.Design.Coverage * 100f;
-        _front.Value = saved.Design.FrontSetbackMeters;
-        _back.Value = saved.Design.BackSetbackMeters;
-        _side.Value = saved.Design.SideSetbackMeters;
-        _income.Value = saved.Design.HouseholdIncome;
-        _construction.Value = saved.Design.ConstructionDollarsPerHour;
-        _material.Value = saved.Design.MaterialDollarsPerCubicMeter;
-        _land.Value = saved.Design.LandDollarsPerSquareMeter;
-        _laborHours.Value = saved.Design.LaborHoursPerSquareMeter;
-        _additional.Value = saved.Design.AdditionalPercent;
-        _down.Value = saved.Design.DownPaymentPercent;
-        _mortgage.Value = saved.Design.MortgagePercent;
-        _inflation.Value = saved.Design.InflationPercent;
-        _loading = false;
+        ApplyDesign(_design);
         SelectSaved(index);
         Refresh();
-        _note.Text = "Loaded.";
+        ZoneStore.Remember(_directory, saved.Id);
+        if (announce)
+            _note.Text = "Loaded.";
+    }
+
+    private void OpenLast()
+    {
+        var id = ZoneStore.LastId(_directory) ?? NewestZoneId();
+        if (id == null)
+            return;
+        var index = _saved.FindIndex(zone => zone.Id == id);
+        if (index >= 0)
+            LoadZone(index, announce: false);
+    }
+
+    private string? NewestZoneId()
+    {
+        string? id = null;
+        var newest = DateTime.MinValue;
+        foreach (var zone in _saved)
+        {
+            var path = Path.Combine(_directory, zone.Id + ".json");
+            if (!File.Exists(path))
+                continue;
+            var written = File.GetLastWriteTimeUtc(path);
+            if (written < newest)
+                continue;
+            newest = written;
+            id = zone.Id;
+        }
+
+        return id;
     }
 
     private void DeleteZone()
     {
         if (_selected < 0 || _selected >= _saved.Count)
             return;
-        ZoneStore.Delete(_directory, _saved[_selected].Id);
+        var id = _saved[_selected].Id;
+        ZoneStore.Delete(_directory, id);
+        ZoneStore.Forget(_directory, id);
         ReloadSaved(null);
         _note.Text = "Deleted.";
     }
@@ -545,50 +513,35 @@ public partial class ZoneEditor : Control
         };
         panel.SizeFlagsVertical = SizeFlags.ExpandFill;
         panel.AddThemeStyleboxOverride("panel", UiKit.PanelStyle());
-        var scroll = new ScrollContainer
-        {
-            HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
-            SizeFlagsHorizontal = SizeFlags.ExpandFill,
-            SizeFlagsVertical = SizeFlags.ExpandFill,
-        };
-        panel.AddChild(scroll);
-        var box = new VBoxContainer();
-        box.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-        box.AddThemeConstantOverride("separation", 8);
-        scroll.AddChild(box);
-        box.AddChild(UiKit.Body("House"));
-        _wall = MeasureRow(box, "Wall area");
-        _footprint = MeasureRow(box, "Building footprint");
-        _gross = MeasureRow(box, "Gross floor area");
-        _floor = MeasureRow(box, "Total floor area");
-        _livableFloor = MeasureRow(box, "Livable floor");
-        _free = MeasureRow(box, "Free space");
-        _lot = MeasureRow(box, "Lot area");
-        _density = MeasureRow(box, "Population density");
-        box.AddChild(new HSeparator());
-        box.AddChild(UiKit.Body("Cost"));
-        _costMaterials = CostRow(box, "Materials", out _costMaterialsDetail);
-        _costLabor = CostRow(box, "Labor", out _costLaborDetail);
-        _costBuilding = CostRow(box, "Building", out _costBuildingDetail);
-        _costAdditional = CostRow(box, "Additional", out _costAdditionalDetail);
-        _costLand = CostRow(box, "Land", out _costLandDetail);
-        _costTotal = MeasureRow(box, "Property cost");
-        _costDown = CostRow(box, "Down payment", out _costDownDetail);
-        _costLoan = CostRow(box, "Loan", out _costLoanDetail);
-        _costMonthly = CostRow(box, "Monthly payment", out _costMonthlyDetail);
-        _costAnnual = CostRow(box, "Annual payment", out _costAnnualDetail);
-        _costReal = CostRow(box, "Real payment", out _costRealDetail);
-        _costDebt = CostRow(box, "Debt-to-income", out _costDebtDetail);
-        box.AddChild(new HSeparator());
-        box.AddChild(BuildLibrary());
+        var column = new VBoxContainer();
+        column.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        column.SizeFlagsVertical = SizeFlags.ExpandFill;
+        column.AddThemeConstantOverride("separation", 8);
+        panel.AddChild(column);
+        var house = new VBoxContainer();
+        house.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        house.AddThemeConstantOverride("separation", 8);
+        column.AddChild(house);
+        house.AddChild(UiKit.Body("House"));
+        _footprint = MeasureRow(house, "Building footprint");
+        _gross = MeasureRow(house, "Gross floor area");
+        _free = MeasureRow(house, "Free space");
+        _lot = MeasureRow(house, "Lot area");
+        _density = MeasureRow(house, "Population density", out _densityCaption);
+        column.AddChild(new HSeparator());
+        var library = BuildLibrary();
+        library.SizeFlagsVertical = SizeFlags.ExpandFill;
+        column.AddChild(library);
         return panel;
     }
 
-    private static Label MeasureRow(VBoxContainer box, string caption)
+    private static Label MeasureRow(VBoxContainer box, string caption) => MeasureRow(box, caption, out _);
+
+    private static Label MeasureRow(VBoxContainer box, string caption, out Label name)
     {
         var row = new HBoxContainer();
         row.AddThemeConstantOverride("separation", 8);
-        var name = new Label
+        name = new Label
         {
             Text = caption,
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
@@ -610,27 +563,11 @@ public partial class ZoneEditor : Control
 
     private static string Area(float meters) => $"{meters:0.#} m²";
 
-    private static string Dollars(float amount) => $"${amount:#,0}";
-
-    private static Label CostRow(VBoxContainer box, string caption, out Label detail)
-    {
-        var amount = MeasureRow(box, caption);
-        detail = new Label
-        {
-            AutowrapMode = TextServer.AutowrapMode.WordSmart,
-            SizeFlagsHorizontal = SizeFlags.ExpandFill,
-        };
-        detail.AddThemeFontSizeOverride("font_size", 12);
-        detail.AddThemeColorOverride("font_color", UiKit.Muted);
-        box.AddChild(detail);
-        return amount;
-    }
-
-    private static HBoxContainer Field(string label, Control control)
+    private static HBoxContainer Field(string label, Control control, out Label caption)
     {
         var row = new HBoxContainer();
         row.AddThemeConstantOverride("separation", 8);
-        var caption = new Label
+        caption = new Label
         {
             Text = label,
             CustomMinimumSize = new Vector2(200, 0),
@@ -641,13 +578,6 @@ public partial class ZoneEditor : Control
         row.AddChild(caption);
         row.AddChild(control);
         return row;
-    }
-
-    private static SpinBox SetbackSpin(double value)
-    {
-        var spin = Spin(0, 20, value, 0.5, false);
-        spin.Suffix = " m";
-        return spin;
     }
 
     private static SpinBox Spin(double min, double max, double value, double step, bool rounded)
@@ -738,8 +668,7 @@ public partial class ZonePreview : Control
         var road = new Rect2(origin.X, origin.Y + Design.DepthMeters * scale, metersWide * scale, RoadMeters * scale);
         DrawRect(road, RoadPaint);
         var parcel = new Rect2(origin.X, origin.Y, metersWide * scale, Design.DepthMeters * scale);
-        DrawRect(parcel, Yard);
-        DrawBuildable(parcel, scale);
+        DrawRect(parcel, ZoneColors.Yard(Design.Use));
         DrawBuilding(parcel, building, scale);
         DrawRect(parcel, new Color(1, 1, 1, 0.35f), false, 1.5f);
         DrawString(font, new Vector2(parcel.Position.X, area.End.Y - 8), $"{Design.LotWidthMeters:0.#} m wide", HorizontalAlignment.Left, parcel.Size.X, 14, UiKit.Muted);
@@ -760,7 +689,7 @@ public partial class ZonePreview : Control
 
         var ground = origin.Y + metersHigh * scale;
         var road = new Rect2(origin.X, ground - 3f, RoadMeters * scale, 3f);
-        DrawRect(new Rect2(origin.X + RoadMeters * scale, ground - 3f, Design.DepthMeters * scale, 3f), Yard);
+        DrawRect(new Rect2(origin.X + RoadMeters * scale, ground - 3f, Design.DepthMeters * scale, 3f), ZoneColors.Yard(Design.Use));
         DrawRect(road, RoadPaint);
         DrawLine(new Vector2(origin.X, ground), new Vector2(origin.X + metersWide * scale, ground), new Color(0.85f, 0.86f, 0.88f), 1.5f);
         if (building.HasBuilding)
@@ -768,7 +697,7 @@ public partial class ZonePreview : Control
             var x = origin.X + (RoadMeters + building.Y) * scale;
             var height = building.Height * scale;
             var rect = new Rect2(x, ground - height, building.Depth * scale, height);
-            DrawRect(rect, Fill);
+            DrawRect(rect, ZoneColors.Fill(Design.Use));
             DrawRect(rect, new Color(1, 1, 1, 0.55f), false, 1.5f);
             var line = new Color(1, 1, 1, 0.28f);
             for (var floor = 1; floor < building.Floors; floor++)
@@ -777,9 +706,10 @@ public partial class ZonePreview : Control
                 DrawLine(new Vector2(rect.Position.X, y), new Vector2(rect.End.X, y), line, 1f);
             }
 
-            var gable = building.Depth <= building.Width;
-            var peak = gable ? DrawGable(rect, roof * scale) : DrawEaves(rect, roof * scale);
-            DrawPriceTag(font, peak);
+            if (building.Depth <= building.Width)
+                DrawGable(rect, roof * scale);
+            else
+                DrawEaves(rect, roof * scale);
         }
 
         DrawString(font, new Vector2(plot.Position.X, area.End.Y - 8), $"{Design.DepthMeters:0.#} m deep", HorizontalAlignment.Left, plot.Size.X, 14, UiKit.Muted);
@@ -794,7 +724,7 @@ public partial class ZonePreview : Control
         var left = new Vector2(walls.Position.X, eaves);
         var right = new Vector2(walls.End.X, eaves);
         var peak = new Vector2(walls.Position.X + walls.Size.X * 0.5f, eaves - rise);
-        var roof = new Color(0.22f, 0.45f, 0.28f);
+        var roof = ZoneColors.Roof(Design.Use);
         DrawPolygon(new[] { left, peak, right }, new[] { roof, roof, roof });
         DrawLine(left, peak, new Color(1, 1, 1, 0.55f), 1.5f);
         DrawLine(peak, right, new Color(1, 1, 1, 0.55f), 1.5f);
@@ -809,7 +739,7 @@ public partial class ZonePreview : Control
     {
         var eaves = walls.Position.Y;
         var roof = new Rect2(walls.Position.X, eaves - rise, walls.Size.X, rise);
-        DrawRect(roof, new Color(0.22f, 0.45f, 0.28f));
+        DrawRect(roof, ZoneColors.Roof(Design.Use));
         var edge = new Color(1, 1, 1, 0.55f);
         DrawLine(new Vector2(roof.Position.X, roof.Position.Y), new Vector2(roof.End.X, roof.Position.Y), edge, 1.5f);
         DrawLine(new Vector2(roof.Position.X, eaves), new Vector2(roof.Position.X, roof.Position.Y), edge, 1.5f);
@@ -818,38 +748,6 @@ public partial class ZonePreview : Control
     }
 
     private static float RoofRise(float span) => span * 0.5f * MathF.Tan(30f * MathF.PI / 180f);
-
-    private void DrawPriceTag(Font font, Vector2 peak)
-    {
-        var text = $"${Design.Cost().Total:#,0}";
-        const int size = 16;
-        var textSize = font.GetStringSize(text, HorizontalAlignment.Left, -1, size);
-        var width = textSize.X + 16f;
-        var height = 24f;
-        var x = peak.X - width * 0.5f;
-        var y = Math.Max(28f, peak.Y - height - 8f);
-        var tag = new Rect2(x, y, width, height);
-        DrawRect(tag, new Color(0.93f, 0.78f, 0.22f));
-        DrawString(font, new Vector2(tag.Position.X + 8f, tag.Position.Y + 17f), text, HorizontalAlignment.Left, -1, size, new Color(0.15f, 0.12f, 0.05f));
-        DrawLine(new Vector2(peak.X, tag.End.Y), peak, new Color(0.93f, 0.78f, 0.22f), 1.5f);
-    }
-
-    private void DrawBuildable(Rect2 parcel, float scale)
-    {
-        var side = Design.SideSetbackMeters * scale;
-        var front = Design.FrontSetbackMeters * scale;
-        var back = Design.BackSetbackMeters * scale;
-        if ((side < 1f && front < 1f && back < 1f)
-            || side * 2f >= parcel.Size.X - 1f
-            || front + back >= parcel.Size.Y - 1f)
-            return;
-        var inner = new Rect2(
-            parcel.Position.X + side,
-            parcel.Position.Y + back,
-            parcel.Size.X - side * 2f,
-            parcel.Size.Y - front - back);
-        DrawRect(inner, new Color(1, 1, 1, 0.28f), false, 1f);
-    }
 
     private void DrawBuilding(Rect2 parcel, ZoneBuilding building, float scale)
     {
@@ -860,7 +758,7 @@ public partial class ZonePreview : Control
             parcel.End.Y - (building.Y + building.Depth) * scale,
             building.Width * scale,
             building.Depth * scale);
-        DrawRect(rect, Fill);
+        DrawRect(rect, ZoneColors.Fill(Design.Use));
         DrawRect(rect, new Color(1, 1, 1, 0.7f), false, 1.5f);
     }
 
@@ -878,7 +776,27 @@ public partial class ZonePreview : Control
         return true;
     }
 
-    private static readonly Color Yard = new(0.23f, 0.32f, 0.22f);
     private static readonly Color RoadPaint = new(90f / 255f, 98f / 255f, 112f / 255f);
-    private static readonly Color Fill = new(86f / 255f, 168f / 255f, 96f / 255f);
+}
+
+internal static class ZoneColors
+{
+    public static Color Fill(BuildingUse use)
+    {
+        var rgba = CellPalette.For(Cell.Building(1, use));
+        return new Color(rgba.R / 255f, rgba.G / 255f, rgba.B / 255f);
+    }
+
+    public static Color Yard(BuildingUse use) => Shade(Fill(use), 0.45f);
+
+    public static Color Roof(BuildingUse use) => Shade(Fill(use), 0.28f);
+
+    private static Color Shade(Color color, float value)
+    {
+        var max = MathF.Max(color.R, MathF.Max(color.G, color.B));
+        if (max < 0.001f)
+            return new Color(value, value, value);
+        var scale = value / max;
+        return new Color(color.R * scale, color.G * scale, color.B * scale);
+    }
 }

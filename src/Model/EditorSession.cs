@@ -93,6 +93,11 @@ public sealed class EditorSession
     public int PlacingZoneHigh { get; private set; }
     public BuildingUse PlacingZoneUse { get; private set; }
     public InfrastructureKind PlacingInfrastructure { get; private set; } = InfrastructureKind.Railway;
+
+    /// <summary>River reaches use their flow for width while the water tool is selected.</summary>
+    public bool WidenRivers { get; private set; }
+
+    public void SetWidenRivers(bool widen) => WidenRivers = widen;
     public int? TraceOriginX { get; private set; }
     public float? DamOriginX { get; private set; }
     public float? DamOriginY { get; private set; }

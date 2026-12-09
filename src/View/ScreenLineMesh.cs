@@ -39,11 +39,17 @@ public static class ScreenLineMesh
         return material;
     }
 
-    public static ArrayMesh? FromPolylines(IReadOnlyList<Vector2[]> lines)
+    public static ArrayMesh? FromPolylines(IReadOnlyList<Vector2[]> lines) => FromPolylines(lines, null);
+
+    /// <summary>
+    /// <paramref name="widthScales"/> multiplies the material width per line. One means the uniform stroke.
+    /// </summary>
+    public static ArrayMesh? FromPolylines(IReadOnlyList<Vector2[]> lines, IReadOnlyList<float>? widthScales)
     {
         var count = 0;
-        foreach (var line in lines)
+        for (var lineIndex = 0; lineIndex < lines.Count; lineIndex++)
         {
+            var line = lines[lineIndex];
             for (var index = 1; index < line.Length; index++)
             {
                 if (line[index].DistanceSquaredTo(line[index - 1]) >= MinLengthSquared)
@@ -56,11 +62,13 @@ public static class ScreenLineMesh
 
         Allocate(count, out var vertices, out var uvs, out var indices);
         var quad = 0;
-        foreach (var line in lines)
+        for (var lineIndex = 0; lineIndex < lines.Count; lineIndex++)
         {
+            var line = lines[lineIndex];
+            var scale = widthScales != null && lineIndex < widthScales.Count ? widthScales[lineIndex] : 1f;
             for (var index = 1; index < line.Length; index++)
             {
-                if (WriteQuad(vertices, uvs, indices, quad, line[index - 1], line[index]))
+                if (WriteQuad(vertices, uvs, indices, quad, line[index - 1], line[index], scale))
                     quad++;
             }
         }
@@ -110,7 +118,7 @@ public static class ScreenLineMesh
     /// UV stores the extrusion: sideways by the unit perpendicular, and past each end by the same amount,
     /// so neighbouring segments overlap instead of leaving a gap.
     /// </summary>
-    private static bool WriteQuad(Vector2[] vertices, Vector2[] uvs, int[] indices, int quad, Vector2 a, Vector2 b)
+    private static bool WriteQuad(Vector2[] vertices, Vector2[] uvs, int[] indices, int quad, Vector2 a, Vector2 b, float widthScale = 1f)
     {
         var delta = b - a;
         var lengthSquared = delta.LengthSquared();
@@ -119,6 +127,11 @@ public static class ScreenLineMesh
 
         var along = delta / Mathf.Sqrt(lengthSquared);
         var perp = new Vector2(-along.Y, along.X);
+        if (widthScale != 1f)
+        {
+            along *= widthScale;
+            perp *= widthScale;
+        }
         var vertex = quad * 4;
         vertices[vertex] = a;
         vertices[vertex + 1] = a;

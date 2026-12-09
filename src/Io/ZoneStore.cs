@@ -40,32 +40,38 @@ public static class ZoneStore
             Name = zone.Name,
             Use = (int)zone.Design.Use,
             Floors = zone.Design.MaxFloors,
-            LotWidth = zone.Design.LotWidthMeters,
-            Depth = zone.Design.LotDepthMeters,
             Coverage = zone.Design.Coverage,
-            Front = zone.Design.FrontSetbackMeters,
-            Back = zone.Design.BackSetbackMeters,
-            Side = zone.Design.SideSetbackMeters,
             Households = zone.Design.Households,
             People = zone.Design.PeoplePerHousehold,
             PerPerson = zone.Design.LivingSpacePerPersonM2,
-            Parking = zone.Design.ParkingPerHousehold,
-            Income = zone.Design.HouseholdIncome,
-            Construction = zone.Design.ConstructionDollarsPerHour,
-            Material = zone.Design.MaterialDollarsPerCubicMeter,
-            Land = zone.Design.LandDollarsPerSquareMeter,
-            LaborHours = zone.Design.LaborHoursPerSquareMeter,
-            Additional = zone.Design.AdditionalPercent,
-            Down = zone.Design.DownPaymentPercent,
-            Mortgage = zone.Design.MortgagePercent,
-            Inflation = zone.Design.InflationPercent,
-            Garage = zone.Design.GarageM2,
+            PerJob = zone.Design.SquareMetersPerJob,
         };
         File.WriteAllText(Path.Combine(directory, zone.Id + ".json"), JsonSerializer.Serialize(dto, JsonOptions));
     }
 
     public static string PreviewPath(string directory, string id) =>
         Path.Combine(directory, id + ".png");
+
+    public static void Remember(string directory, string id)
+    {
+        Directory.CreateDirectory(directory);
+        File.WriteAllText(Path.Combine(directory, "last.txt"), id);
+    }
+
+    public static string? LastId(string directory)
+    {
+        var path = Path.Combine(directory, "last.txt");
+        if (!File.Exists(path))
+            return null;
+        var id = File.ReadAllText(path).Trim();
+        return id.Length == 0 ? null : id;
+    }
+
+    public static void Forget(string directory, string id)
+    {
+        if (LastId(directory) == id && File.Exists(Path.Combine(directory, "last.txt")))
+            File.Delete(Path.Combine(directory, "last.txt"));
+    }
 
     public static void Delete(string directory, string id)
     {
@@ -83,48 +89,27 @@ public static class ZoneStore
             ?? throw new InvalidDataException("Zone file is empty.");
         if (string.IsNullOrWhiteSpace(dto.Id) || string.IsNullOrWhiteSpace(dto.Name))
             throw new InvalidDataException("Zone file has no id or name.");
-        var (front, back, side) = Setbacks(dto);
         var households = dto.Households ?? 1;
         var people = dto.People ?? 2.5f;
-        var depth = dto.Depth ?? ZoneDesign.ParcelDepthMeters;
-        if (dto.LotWidth <= 0f || depth <= 0f || depth > ZoneDesign.ParcelDepthMeters
-            || dto.Coverage < 0f || dto.Coverage > 1f || dto.Floors < 1
-            || front < 0f || back < 0f || side < 0f
+        var depth = dto.Depth is > 0f and <= ZoneDesign.ParcelDepthMeters ? dto.Depth.Value : ZoneDesign.ParcelDepthMeters;
+        if (dto.Coverage < 0f || dto.Coverage > 1f || dto.Floors < 1
             || households < 1 || people <= 0f || dto.Living is < 0f || dto.PerPerson is < 0f
-            || dto.Parking is < 0f
-            || dto.Income is < 0f || dto.Wealth is < 0f || dto.Construction is < 0f || dto.Material is < 0f
-            || dto.Land is < 0f || dto.LaborHours is < 0f || dto.Additional is < 0f
-            || dto.Down is < 0f || dto.Down is > 100f
-            || dto.Mortgage is < 0f || dto.Inflation is < 0f || dto.Garage is < 0f)
+            || dto.PerJob is <= 0f
+            || (dto.PerPerson is null && dto.Living is null && dto.LotWidth <= 0f))
             throw new InvalidDataException("Zone file has a value that cannot be read.");
         var use = (BuildingUse)dto.Use;
-        if (use != BuildingUse.Residential)
+        if (use is not (BuildingUse.Residential or BuildingUse.Office or BuildingUse.Mixed or BuildingUse.Commercial or BuildingUse.Industrial or BuildingUse.Services))
             use = BuildingUse.Residential;
         var floors = Math.Clamp(dto.Floors, 1, SimConstants.MaxBuildingFloors);
-            var living = LivingPerPerson(dto, floors, households, people, depth);
+        var living = LivingPerPerson(dto, floors, households, people, depth);
         var design = new ZoneDesign(
             use,
             floors,
-            dto.LotWidth,
             dto.Coverage,
-            front,
-            back,
-            side,
             households,
             people,
             living,
-            dto.Parking ?? 1f,
-            depth,
-            dto.Income ?? dto.Wealth ?? 80_000f,
-            dto.Construction ?? 50f,
-            dto.Material ?? 220f,
-            dto.Land ?? 690f,
-            dto.LaborHours ?? 12.44f,
-            dto.Additional ?? 15f,
-            dto.Down ?? 25f,
-            dto.Mortgage ?? 10.13f,
-            dto.Inflation ?? 3f,
-            dto.Garage ?? 50f);
+            dto.PerJob ?? SimConstants.SquareMetersPerJob);
         return new SavedZone(dto.Id, dto.Name, design);
     }
 
@@ -137,25 +122,10 @@ public static class ZoneStore
         public float LotWidth { get; set; }
         public float? Depth { get; set; }
         public float Coverage { get; set; }
-        public float? Setback { get; set; }
-        public float? Front { get; set; }
-        public float? Back { get; set; }
-        public float? Side { get; set; }
         public int? Households { get; set; }
         public float? People { get; set; }
         public float? PerPerson { get; set; }
-        public float? Parking { get; set; }
-        public float? Income { get; set; }
-        public float? Wealth { get; set; }
-        public float? Construction { get; set; }
-        public float? Material { get; set; }
-        public float? Land { get; set; }
-        public float? LaborHours { get; set; }
-        public float? Additional { get; set; }
-        public float? Down { get; set; }
-        public float? Mortgage { get; set; }
-        public float? Inflation { get; set; }
-        public float? Garage { get; set; }
+        public float? PerJob { get; set; }
         public float? Living { get; set; }
     }
 
@@ -176,19 +146,5 @@ public static class ZoneStore
             return cubic / LegacyStoreyMeters / people;
         var footprint = Math.Clamp(dto.Coverage, 0f, 1f) * dto.LotWidth * depth;
         return footprint * floors / (households * people);
-    }
-
-    /// <summary>
-    /// Older files stored one setback. It applies to the front, the back, and both sides.
-    /// </summary>
-    private static (float Front, float Back, float Side) Setbacks(ZoneFile dto)
-    {
-        if (dto.Front is null && dto.Back is null && dto.Side is null)
-        {
-            var shared = dto.Setback ?? 0f;
-            return (shared, shared, shared);
-        }
-
-        return (dto.Front ?? 0f, dto.Back ?? 0f, dto.Side ?? 0f);
     }
 }

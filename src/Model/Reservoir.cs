@@ -38,12 +38,32 @@ public static class Reservoir
         Lakes(grid, dam).ToArray();
 
     /// <summary>
-    /// A dam with no river of its own is still supplied when an aqueduct joins it to a higher dam.
-    /// Its highest ground must sit at least <see cref="FreeboardMeters"/> below the other dam's lowest ground.
+    /// A dam with no river of its own holds a full lake when an aqueduct joins it to a higher dam
+    /// and another, or the same, aqueduct carries the water out to a river.
+    /// A line may meet either dam or that dam's lake. The outlet meets the river itself.
+    /// The dam's highest ground must sit at least <see cref="FreeboardMeters"/> below the other dam's lowest ground,
+    /// and the river meeting must sit below this dam's lowest ground.
+    /// River courses are cell positions.
     /// </summary>
-    public static bool FedFromHigherDam(HalfBlockAltitudes grid, InfrastructureStroke dam, IReadOnlyList<InfrastructureStroke> dams, IReadOnlyList<InfrastructureStroke> aqueducts)
+    public static bool FedFromHigherDam(HalfBlockAltitudes grid, InfrastructureStroke dam, IReadOnlyList<InfrastructureStroke> dams, IReadOnlyList<InfrastructureStroke> aqueducts, IReadOnlyList<(float X, float Y)[]> rivers)
     {
-        if (!TryGround(grid, dam, out _, out var highest) || aqueducts.Count == 0)
+        var waters = new (InfrastructureStroke Dam, (float X, float Y)[][] Lakes)[dams.Count];
+        for (var index = 0; index < dams.Count; index++)
+            waters[index] = (dams[index], Water(grid, dams[index]));
+        return FedFromHigherDam(grid, dam, waters, aqueducts, rivers);
+    }
+
+    /// <summary>
+    /// A dam with no river of its own holds a full lake when an aqueduct joins it to a higher dam
+    /// and another, or the same, aqueduct carries the water out to a river.
+    /// A line may meet either dam or that dam's lake. The outlet meets the river itself.
+    /// The dam's highest ground must sit at least <see cref="FreeboardMeters"/> below the other dam's lowest ground,
+    /// and the river meeting must sit below this dam's lowest ground.
+    /// River courses are cell positions.
+    /// </summary>
+    public static bool FedFromHigherDam(HalfBlockAltitudes grid, InfrastructureStroke dam, IReadOnlyList<(InfrastructureStroke Dam, (float X, float Y)[][] Lakes)> waters, IReadOnlyList<InfrastructureStroke> aqueducts, IReadOnlyList<(float X, float Y)[]> rivers)
+    {
+        if (!TryGround(grid, dam, out var lowestHere, out var highest) || aqueducts.Count == 0 || rivers.Count == 0)
             return false;
         var points = new List<(float X, float Y)>();
         var parent = new List<int>();
@@ -82,14 +102,18 @@ public static class Reservoir
         foreach (var span in aqueducts)
             Union(Index(span.X0, span.Y0), Index(span.X1, span.Y1));
 
-        var hits = new List<int>[dams.Count];
-        for (var index = 0; index < dams.Count; index++)
+        var hits = new List<int>[waters.Count];
+        for (var index = 0; index < waters.Count; index++)
         {
             hits[index] = new List<int>();
-            for (var point = 0; point < points.Count; point++)
+            var shore = waters[index].Dam;
+            foreach (var span in aqueducts)
             {
-                if (DamFace.Holds(dams[index].X0, dams[index].Y0, dams[index].X1, dams[index].Y1, points[point].X, points[point].Y, 1f))
-                    hits[index].Add(point);
+                var onDam = DamFace.Holds(shore.X0, shore.Y0, shore.X1, shore.Y1, span.X0, span.Y0, 1f)
+                    || DamFace.Holds(shore.X0, shore.Y0, shore.X1, shore.Y1, span.X1, span.Y1, 1f);
+                if (!onDam && !MeetsLake(waters[index].Lakes, span.X0, span.Y0, span.X1, span.Y1))
+                    continue;
+                hits[index].Add(Index(span.X0, span.Y0));
             }
 
             for (var extra = 1; extra < hits[index].Count; extra++)
@@ -97,9 +121,9 @@ public static class Reservoir
         }
 
         var self = -1;
-        for (var index = 0; index < dams.Count; index++)
+        for (var index = 0; index < waters.Count; index++)
         {
-            if (!SameDam(dams[index], dam))
+            if (!SameDam(waters[index].Dam, dam))
                 continue;
             self = index;
             break;
@@ -108,15 +132,102 @@ public static class Reservoir
         if (self < 0 || hits[self].Count == 0)
             return false;
         var component = Find(hits[self][0]);
-        for (var index = 0; index < dams.Count; index++)
+        var supplied = false;
+        for (var index = 0; index < waters.Count; index++)
         {
             if (index == self || hits[index].Count == 0 || Find(hits[index][0]) != component)
                 continue;
-            if (TryGround(grid, dams[index], out var lowest, out _) && highest + FreeboardMeters <= lowest + 0.05f)
-                return true;
+            if (TryGround(grid, waters[index].Dam, out var lowest, out _) && highest + FreeboardMeters <= lowest + 0.05f)
+            {
+                supplied = true;
+                break;
+            }
+        }
+
+        if (!supplied)
+            return false;
+
+        var spots = new List<(float X, float Y)>(4);
+        foreach (var span in aqueducts)
+        {
+            if (Find(Index(span.X0, span.Y0)) != component)
+                continue;
+            foreach (var course in rivers)
+            {
+                for (var index = 1; index < course.Length; index++)
+                {
+                    var from = course[index - 1];
+                    var to = course[index];
+                    spots.Clear();
+                    CollectRiverMeetings(span.X0, span.Y0, span.X1, span.Y1, from.X, from.Y, to.X, to.Y, spots);
+                    foreach (var spot in spots)
+                    {
+                        if (grid.TrySample(spot.X, spot.Y, out var altitude) && altitude + 0.05f < lowestHere)
+                            return true;
+                    }
+                }
+            }
         }
 
         return false;
+    }
+
+    /// <summary>Where an aqueduct meets a river reach: a crossing, an overlap, or an end within one cell.</summary>
+    private static void CollectRiverMeetings(float ax, float ay, float bx, float by, float cx, float cy, float dx, float dy, List<(float X, float Y)> spots)
+    {
+        var rx = bx - ax;
+        var ry = by - ay;
+        var sx = dx - cx;
+        var sy = dy - cy;
+        var den = rx * sy - ry * sx;
+        var qx = cx - ax;
+        var qy = cy - ay;
+        if (MathF.Abs(den) <= 1e-4f)
+        {
+            if (MathF.Abs(qx * ry - qy * rx) <= 1e-3f)
+            {
+                var span = rx * rx + ry * ry;
+                if (span > 1e-8f)
+                {
+                    var t0 = (qx * rx + qy * ry) / span;
+                    var t1 = ((dx - ax) * rx + (dy - ay) * ry) / span;
+                    if (t0 > t1)
+                        (t0, t1) = (t1, t0);
+                    var lo = MathF.Max(0f, t0);
+                    var hi = MathF.Min(1f, t1);
+                    if (hi >= lo - 1e-4f)
+                    {
+                        spots.Add((ax + rx * lo, ay + ry * lo));
+                        spots.Add((ax + rx * hi, ay + ry * hi));
+                    }
+                }
+            }
+        }
+        else
+        {
+            var t = (qx * sy - qy * sx) / den;
+            var u = (qx * ry - qy * rx) / den;
+            if (t is >= -1e-4f and <= 1f + 1e-4f && u is >= -1e-4f and <= 1f + 1e-4f)
+                spots.Add((ax + rx * Math.Clamp(t, 0f, 1f), ay + ry * Math.Clamp(t, 0f, 1f)));
+        }
+
+        if (NearestOnSegment(ax, ay, cx, cy, dx, dy, 1f, out var nearX, out var nearY))
+            spots.Add((nearX, nearY));
+        if (NearestOnSegment(bx, by, cx, cy, dx, dy, 1f, out nearX, out nearY))
+            spots.Add((nearX, nearY));
+    }
+
+    private static bool NearestOnSegment(float px, float py, float x0, float y0, float x1, float y1, float reach, out float x, out float y)
+    {
+        var dx = x1 - x0;
+        var dy = y1 - y0;
+        var span = dx * dx + dy * dy;
+        var t = span <= 1e-8f ? 0f : Math.Clamp(((px - x0) * dx + (py - y0) * dy) / span, 0f, 1f);
+        x = x0 + dx * t;
+        y = y0 + dy * t;
+        var ex = px - x;
+        var ey = py - y;
+        return ex * ex + ey * ey <= reach * reach;
     }
 
     /// <summary>Lowest and highest ground on the dam chord.</summary>
@@ -142,6 +253,54 @@ public static class Reservoir
         }
 
         return true;
+    }
+
+    private static bool MeetsLake((float X, float Y)[][] lakes, float x0, float y0, float x1, float y1)
+    {
+        foreach (var lake in lakes)
+        {
+            if (lake.Length < 3)
+                continue;
+            if (Contains(lake, x0, y0) || Contains(lake, x1, y1))
+                return true;
+            for (var index = 0; index < lake.Length; index++)
+            {
+                var from = lake[index];
+                var to = lake[(index + 1) % lake.Length];
+                if (SegmentsTouch(x0, y0, x1, y1, from.X, from.Y, to.X, to.Y))
+                    return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool SegmentsTouch(float ax, float ay, float bx, float by, float cx, float cy, float dx, float dy)
+    {
+        var rx = bx - ax;
+        var ry = by - ay;
+        var sx = dx - cx;
+        var sy = dy - cy;
+        var den = rx * sy - ry * sx;
+        var qx = cx - ax;
+        var qy = cy - ay;
+        if (MathF.Abs(den) <= 1e-4f)
+        {
+            if (MathF.Abs(qx * ry - qy * rx) > 1e-3f)
+                return false;
+            var span = rx * rx + ry * ry;
+            if (span <= 1e-8f)
+                return false;
+            var t0 = (qx * rx + qy * ry) / span;
+            var t1 = ((dx - ax) * rx + (dy - ay) * ry) / span;
+            if (t0 > t1)
+                (t0, t1) = (t1, t0);
+            return t1 >= -1e-4f && t0 <= 1f + 1e-4f;
+        }
+
+        var t = (qx * sy - qy * sx) / den;
+        var u = (qx * ry - qy * rx) / den;
+        return t is >= -1e-4f and <= 1f + 1e-4f && u is >= -1e-4f and <= 1f + 1e-4f;
     }
 
     private static bool SameDam(InfrastructureStroke dam, InfrastructureStroke other) =>

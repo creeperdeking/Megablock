@@ -4,9 +4,33 @@ using System.Text.Json.Serialization;
 
 namespace Megablock;
 
-public readonly record struct EditorView(int Tab, float? MapX, float? MapY, float? MapZoom)
+/// <summary>Which map layers are drawn. A missing saved value means every layer is on.</summary>
+public readonly record struct MapLayers(bool Altitude, bool Rivers, bool Contours, bool Elevations, bool Blocks, bool Infrastructure)
+{
+    public static MapLayers All => FromMask(63);
+
+    public int ToMask() =>
+        (Altitude ? 1 : 0)
+        | (Rivers ? 2 : 0)
+        | (Contours ? 4 : 0)
+        | (Elevations ? 8 : 0)
+        | (Blocks ? 16 : 0)
+        | (Infrastructure ? 32 : 0);
+
+    public static MapLayers FromMask(int mask) => new(
+        (mask & 1) != 0,
+        (mask & 2) != 0,
+        (mask & 4) != 0,
+        (mask & 8) != 0,
+        (mask & 16) != 0,
+        (mask & 32) != 0);
+}
+
+public readonly record struct EditorView(int Tab, float? MapX, float? MapY, float? MapZoom, int Layers = -1)
 {
     public static EditorView Default { get; } = new(0, null, null, null);
+
+    public MapLayers ShownLayers => Layers < 0 ? MapLayers.All : MapLayers.FromMask(Layers);
 
     public bool HasMapCamera =>
         MapX is float x && float.IsFinite(x)
@@ -127,6 +151,7 @@ public static class ProjectStore
             MapX = view.Tab == 0 ? view.MapX : null,
             MapY = view.Tab == 0 ? view.MapY : null,
             MapZoom = view.Tab == 0 ? view.MapZoom : null,
+            Layers = view.ShownLayers.ToMask(),
         };
         File.WriteAllText(Path.Combine(dataDirectory, "view.json"), JsonSerializer.Serialize(dto, JsonOptions));
     }
@@ -226,7 +251,7 @@ public static class ProjectStore
             var dto = JsonSerializer.Deserialize<ViewDto>(File.ReadAllText(path), JsonOptions);
             if (dto == null)
                 return EditorView.Default;
-            return new EditorView(Math.Max(0, dto.Tab), dto.MapX, dto.MapY, dto.MapZoom);
+            return new EditorView(Math.Max(0, dto.Tab), dto.MapX, dto.MapY, dto.MapZoom, dto.Layers ?? -1);
         }
         catch (Exception)
         {
@@ -939,5 +964,6 @@ public static class ProjectStore
         public float? MapX { get; set; }
         public float? MapY { get; set; }
         public float? MapZoom { get; set; }
+        public int? Layers { get; set; }
     }
 }
