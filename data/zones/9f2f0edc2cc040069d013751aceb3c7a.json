@@ -1,18 +1,1 @@
-{
-  "id": "9f2f0edc2cc040069d013751aceb3c7a",
-  "name": "office",
-  "use": 2,
-  "floors": 3,
-  "lotWidth": 18,
-  "depth": 48,
-  "coverage": 0.6,
-  "front": 3,
-  "back": 3,
-  "side": 3,
-  "households": 8,
-  "people": 2.5,
-  "perPerson": 36,
-  "parking": 1,
-  "garage": 50,
-  "perJob": 20
-}
+{"id":"9f2f0edc2cc040069d013751aceb3c7a","name":"office","use":2,"floors":3,"coverage":0.6,"households":8,"people":2.5,"perPerson":36,"perJob":20}

@@ -19,6 +19,10 @@ public partial class WorldCanvas : Node2D
     private Node2D _cityRoot = null!;
     private ViewLayer _backdrop = null!;
     private ViewLayer _network = null!;
+    private ViewLayer _networkDetail = null!;
+    private readonly List<Vector2[]> _railwayPaths = [];
+    private readonly Dictionary<(int X0, int Y0, int X1, int Y1, int SideX, int SideY), List<DamFace.Vertex[]>> _damFaces = new();
+    private HalfBlockAltitudes? _damFaceGrid;
     private MeshInstance2D _terrain = null!;
     private MeshInstance2D _reservoir = null!;
     private MeshInstance2D _dryReservoir = null!;
@@ -184,6 +188,8 @@ public partial class WorldCanvas : Node2D
 
         _network = new ViewLayer { Name = "Network", Host = this, Kind = ViewLayer.LayerKind.Network, ZIndex = 1 };
         AddChild(_network);
+        _networkDetail = new ViewLayer { Name = "NetworkDetail", Host = this, Kind = ViewLayer.LayerKind.NetworkDetail, ZIndex = 1 };
+        AddChild(_networkDetail);
 
         _plate = new ViewLayer { Name = "Plate", Host = this, Kind = ViewLayer.LayerKind.Plate };
         AddChild(_plate);
@@ -303,7 +309,10 @@ public partial class WorldCanvas : Node2D
         _plate.QueueRedraw();
         _roads.QueueRedraw();
         _backdrop.QueueRedraw();
+        _damFaces.Clear();
+        _damFaceGrid = null;
         _network.QueueRedraw();
+        _networkDetail.QueueRedraw();
         RefreshZoomLayers();
         _ghostValid = false;
         _overlay.QueueRedraw();
@@ -321,6 +330,7 @@ public partial class WorldCanvas : Node2D
         _showInfrastructure = layers.Infrastructure;
         _backdrop.QueueRedraw();
         _network.QueueRedraw();
+        _networkDetail.QueueRedraw();
         Present();
     }
 
@@ -347,6 +357,7 @@ public partial class WorldCanvas : Node2D
             case MapLayer.Infrastructure:
                 _showInfrastructure = visible;
                 _network.QueueRedraw();
+                _networkDetail.QueueRedraw();
                 break;
         }
 
@@ -392,6 +403,7 @@ public partial class WorldCanvas : Node2D
         SetVisible(_rivers, city && _showRivers);
         SetVisible(_cityRoot, city && _showBlocks);
         SetVisible(_network, city);
+        SetVisible(_networkDetail, city);
         var block = !city;
         SetVisible(_plate, block);
         SetVisible(_guides, block && Session.Editing != null);
@@ -996,6 +1008,22 @@ public partial class WorldCanvas : Node2D
             DrawInfrastructure(item);
     }
 
+    /// <summary>
+    /// Railway ties are clipped to the view, and the tool's nodes follow the cursor.
+    /// The rest of the network stays as it was drawn, so panning does not rebuild it.
+    /// </summary>
+    private void DrawNetworkDetail(CanvasItem item)
+    {
+        if (!_showCity || !_showInfrastructure)
+            return;
+        var pixels = ViewScale.CellPixels;
+        var zoom = Math.Max(_camera.Zoom.X, 0.001f);
+        foreach (var path in _railwayPaths)
+            DrawRailwayTies(item, path, zoom);
+        if (Session.Tool == PaintTool.Infrastructure)
+            DrawKindNodes(item, Session.PlacingInfrastructure, pixels, zoom);
+    }
+
     private void DrawCityZones(CanvasItem item)
     {
         var pixels = ViewScale.CellPixels;
@@ -1015,6 +1043,7 @@ public partial class WorldCanvas : Node2D
     {
         var pixels = ViewScale.CellPixels;
         var zoom = Math.Max(_camera.Zoom.X, 0.001f);
+        _railwayPaths.Clear();
         var links = VisibleInfrastructure();
         links.RemoveAll(link => link.Kind == InfrastructureKind.Dam);
         var precise = PreciseAqueducts();
@@ -1032,8 +1061,7 @@ public partial class WorldCanvas : Node2D
             DrawDamArc(item, Session.City.HalfBlockAltitudes, stroke.X0, stroke.Y0, stroke.X1, stroke.Y1, side, pixels, zoom, 1f, Session.City.Infrastructure.DamName(stroke.X0, stroke.Y0, stroke.X1, stroke.Y1));
         }
         DrawHydro(item, pixels, zoom);
-        if (Session.Tool == PaintTool.Infrastructure)
-            DrawKindNodes(item, Session.PlacingInfrastructure, pixels, zoom);
+        _networkDetail.QueueRedraw();
     }
 
     private void DrawHighwayJunctions(CanvasItem item, IReadOnlyList<InfrastructureLink> links, float pixels, float zoom)
@@ -1188,7 +1216,11 @@ public partial class WorldCanvas : Node2D
 
         if (link.Kind == InfrastructureKind.Railway)
         {
-            DrawRailway(item, points, zoom);
+            DrawRailwayRail(item, points, zoom);
+            if (item == _network)
+                _railwayPaths.Add(points);
+            else
+                DrawRailwayTies(item, points, zoom);
             return;
         }
 
@@ -1202,18 +1234,22 @@ public partial class WorldCanvas : Node2D
             item.DrawPolyline(points, color, width);
     }
 
-    private void DrawRailway(CanvasItem item, Vector2[] points, float zoom)
+    private static void DrawRailwayRail(CanvasItem item, Vector2[] points, float zoom)
+    {
+        if (points.Length < 2)
+            return;
+        item.DrawPolyline(points, new Color(0.04f, 0.04f, 0.04f, 0.95f), 1.6f / zoom, true);
+    }
+
+    private void DrawRailwayTies(CanvasItem item, Vector2[] points, float zoom)
     {
         if (points.Length < 2)
             return;
 
         var color = new Color(0.04f, 0.04f, 0.04f, 0.95f);
-        var rail = 1.6f / zoom;
         var tie = 2.8f / zoom;
         var tieHalf = 5f / zoom;
         var spacing = 9f / zoom;
-        item.DrawPolyline(points, color, rail, true);
-
         var cursor = spacing * 0.5f;
         for (var index = 0; index < points.Length - 1; index++)
         {
@@ -1336,6 +1372,7 @@ public partial class WorldCanvas : Node2D
         {
             _backdrop.QueueRedraw();
             _network.QueueRedraw();
+            _networkDetail.QueueRedraw();
             _contourLabels?.QueueRedraw();
         }
         else
@@ -2345,14 +2382,19 @@ public partial class WorldCanvas : Node2D
         DrawCursorNote(overlay, note);
     }
 
-    private static void DrawDamArc(CanvasItem item, HalfBlockAltitudes? grid, float x0, float y0, float x1, float y1, (float X, float Y) side, float pixels, float zoom, float alpha, string? name)
+    private void DrawDamArc(CanvasItem item, HalfBlockAltitudes? grid, float x0, float y0, float x1, float y1, (float X, float Y) side, float pixels, float zoom, float alpha, string? name)
     {
         var crest = 0f;
         var thalweg = 0f;
         var known = grid != null && Reservoir.TryElevations(grid, x0, y0, x1, y1, out crest, out thalweg);
 
         if (grid != null && known && crest > thalweg)
-            DrawDamFaces(item, DamFace.Polygons(grid, x0, y0, x1, y1, side.X, side.Y), pixels, thalweg, crest, alpha);
+        {
+            var faces = alpha >= 1f
+                ? DamFaces(grid, x0, y0, x1, y1, side)
+                : DamFace.Polygons(grid, x0, y0, x1, y1, side.X, side.Y);
+            DrawDamFaces(item, faces, pixels, thalweg, crest, alpha);
+        }
 
         var crestColor = DamShade(crest, thalweg, MathF.Max(crest, thalweg + 1f), alpha);
         var width = 2.4f / Math.Max(zoom, 0.001f);
@@ -2389,6 +2431,28 @@ public partial class WorldCanvas : Node2D
         item.DrawSetTransform(new Vector2(label.X, label.Y) * pixels, 0, new Vector2(1f / Math.Max(zoom, 0.001f), 1f / Math.Max(zoom, 0.001f)));
         item.DrawString(font, new Vector2(-textWidth * 0.5f, -14f), name, HorizontalAlignment.Left, -1, fontSize, new Color(0.97f, 0.94f, 0.84f, 0.95f));
         item.DrawSetTransform(Vector2.Zero);
+    }
+
+    private List<DamFace.Vertex[]> DamFaces(HalfBlockAltitudes grid, float x0, float y0, float x1, float y1, (float X, float Y) side)
+    {
+        if (!ReferenceEquals(grid, _damFaceGrid))
+        {
+            _damFaces.Clear();
+            _damFaceGrid = grid;
+        }
+
+        var key = (
+            (int)MathF.Round(x0 * 10f),
+            (int)MathF.Round(y0 * 10f),
+            (int)MathF.Round(x1 * 10f),
+            (int)MathF.Round(y1 * 10f),
+            (int)MathF.Round(side.X * 1000f),
+            (int)MathF.Round(side.Y * 1000f));
+        if (_damFaces.TryGetValue(key, out var faces))
+            return faces;
+        faces = DamFace.Polygons(grid, x0, y0, x1, y1, side.X, side.Y);
+        _damFaces[key] = faces;
+        return faces;
     }
 
     private static void DrawDamFaces(CanvasItem item, List<DamFace.Vertex[]> faces, float pixels, float thalweg, float crest, float alpha)
@@ -3159,21 +3223,8 @@ public partial class WorldCanvas : Node2D
             return;
         _backdrop.QueueRedraw();
         _contourLabels?.QueueRedraw();
-        if (ShowsRailway())
-            _network.QueueRedraw();
-    }
-
-    private bool ShowsRailway()
-    {
-        if (Session.Tool == PaintTool.Infrastructure && Session.PlacingInfrastructure == InfrastructureKind.Railway)
-            return true;
-        foreach (var edge in Session.City.Infrastructure.Edges)
-        {
-            if (edge.Kind == InfrastructureKind.Railway)
-                return true;
-        }
-
-        return false;
+        if (_railwayPaths.Count > 0 || Session.Tool == PaintTool.Infrastructure)
+            _networkDetail.QueueRedraw();
     }
 
     private void ClampCamera()
@@ -3236,6 +3287,7 @@ public partial class WorldCanvas : Node2D
             Backdrop,
             ContourLabels,
             Network,
+            NetworkDetail,
             Plate,
             Guides,
             Roads,
@@ -3256,6 +3308,9 @@ public partial class WorldCanvas : Node2D
                     break;
                 case LayerKind.Network:
                     Host.DrawNetwork(this);
+                    break;
+                case LayerKind.NetworkDetail:
+                    Host.DrawNetworkDetail(this);
                     break;
                 case LayerKind.Plate:
                     Host.DrawPlate(this);

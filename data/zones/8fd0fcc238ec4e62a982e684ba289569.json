@@ -1,18 +1,1 @@
-{
-  "id": "8fd0fcc238ec4e62a982e684ba289569",
-  "name": "public services",
-  "use": 6,
-  "floors": 5,
-  "lotWidth": 18,
-  "depth": 48,
-  "coverage": 0.6,
-  "front": 3,
-  "back": 3,
-  "side": 3,
-  "households": 8,
-  "people": 2.5,
-  "perPerson": 36,
-  "parking": 1,
-  "garage": 50,
-  "perJob": 20
-}
+{"id":"8fd0fcc238ec4e62a982e684ba289569","name":"public services","use":6,"floors":4,"coverage":0.6,"households":8,"people":2.5,"perPerson":36,"perJob":20}
