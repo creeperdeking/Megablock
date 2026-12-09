@@ -203,4 +203,84 @@ public class ZoneDesignTests
         Assert.Equal(10f * 48f * 690f, bare.Land, 0);
         Assert.Equal(bare.Land, bare.Total, 0);
     }
+
+    [Fact]
+    public void Population_density_is_people_per_square_kilometre_of_the_lot()
+    {
+        var design = new ZoneDesign(BuildingUse.Residential, 5, 18f, 0.6f, 3f, 3f, 3f, 8, 2.5f, 36f, LotDepthMeters: 30f);
+        Assert.Equal(20f, design.Population);
+        Assert.Equal(18f * 30f, design.LotAreaM2);
+        Assert.Equal(20f / (18f * 30f) * 1_000_000f, design.PopulationDensityPerKm2, 3);
+        Assert.Equal(0f, (design with { LotWidthMeters = 0f }).PopulationDensityPerKm2);
+    }
+
+    [Fact]
+    public void A_saved_zone_counts_its_households_across_the_filled_land()
+    {
+        var session = new EditorSession(new CityDocument(32, 32));
+        var block = new BlockTemplate("zoning", "Zoning", 8, 8);
+        session.AdoptLoaded(block, select: true);
+        var design = SingleFamily();
+        session.UseBlockZone(new SavedZone("single", "Single family", design));
+        Assert.True(session.TryFillZone(4f, 4f));
+
+        var filled = Assert.Single(block.FilledZones());
+        Assert.Equal("single", filled.ZoneId);
+        Assert.Equal(filled.RealAreaM2 * design.PeoplePerSquareMeter, block.Stats.PopulationCapacity, 3);
+        Assert.NotEqual(filled.RealAreaM2 / SimConstants.SquareMetersPerResident, block.Stats.PopulationCapacity, 1);
+    }
+
+    [Fact]
+    public void An_old_fill_takes_the_only_saved_zone_with_the_same_use_and_floors()
+    {
+        var library = new TemplateLibrary();
+        var block = new BlockTemplate("zoning", "Zoning", 8, 8);
+        block.AddZoneMark(4f, 4f, BuildingUse.Residential, 1);
+        library.Add(block);
+        var design = SingleFamily();
+
+        Assert.True(ZonePopulation.Apply(library, new[] { new SavedZone("single", "Single family", design) }));
+        TemplateMath.Recompute(block, library);
+
+        var filled = Assert.Single(block.FilledZones());
+        Assert.Equal("single", filled.ZoneId);
+        Assert.Equal(filled.RealAreaM2 * design.PeoplePerSquareMeter, block.Stats.PopulationCapacity, 3);
+    }
+
+    [Fact]
+    public void Two_saved_zones_with_the_same_floors_leave_an_old_fill_unchanged()
+    {
+        var library = new TemplateLibrary();
+        var block = new BlockTemplate("zoning", "Zoning", 8, 8);
+        block.AddZoneMark(4f, 4f, BuildingUse.Residential, 1);
+        library.Add(block);
+        var zones = new[]
+        {
+            new SavedZone("single", "Single family", SingleFamily()),
+            new SavedZone("other", "Other", SingleFamily()),
+        };
+
+        Assert.False(ZonePopulation.Apply(library, zones));
+        TemplateMath.Recompute(block, library);
+
+        var filled = Assert.Single(block.FilledZones());
+        Assert.Null(filled.ZoneId);
+        Assert.Equal(filled.RealAreaM2 / SimConstants.SquareMetersPerResident, block.Stats.PopulationCapacity, 3);
+    }
+
+    [Fact]
+    public void A_zone_fill_without_a_saved_design_still_uses_floor_area()
+    {
+        var library = new TemplateLibrary();
+        var block = new BlockTemplate("zoning", "Zoning", 8, 8);
+        block.AddZoneMark(4f, 4f, BuildingUse.Residential, 2);
+        library.Add(block);
+        TemplateMath.Recompute(block, library);
+
+        var filled = Assert.Single(block.FilledZones());
+        Assert.Equal(filled.RealAreaM2 * 2 / SimConstants.SquareMetersPerResident, block.Stats.PopulationCapacity, 3);
+    }
+
+    private static ZoneDesign SingleFamily() =>
+        new(BuildingUse.Residential, 1, 15f, 0.6f, 3f, 4.5f, 1.5f, 1, 3f, 53f, 1f, 38f);
 }

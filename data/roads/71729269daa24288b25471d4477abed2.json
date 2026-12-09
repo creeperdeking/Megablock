@@ -1,8 +1,8 @@
 {
-  "id": "8e28d530ba7a47ce820d77cbc16376e3",
-  "name": "2 lane road 2",
+  "id": "71729269daa24288b25471d4477abed2",
+  "name": "Residential Road",
   "speed": 1,
-  "divider": 3,
+  "divider": 4,
   "lanes": [
     {
       "kind": 5,
@@ -10,6 +10,12 @@
       "grass": 0
     },
     {
+      "kind": 13,
+      "paved": 0,
+      "grass": 3,
+      "forested": true
+    },
+    {
       "kind": 9,
       "paved": 2.5,
       "grass": 0
@@ -25,9 +31,10 @@
       "grass": 0
     },
     {
-      "kind": 9,
-      "paved": 2.5,
-      "grass": 0
+      "kind": 13,
+      "paved": 0,
+      "grass": 3,
+      "forested": true
     },
     {
       "kind": 5,

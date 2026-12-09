@@ -94,6 +94,8 @@ public partial class RoadEditor : Control
         {
             side.Dropped += OnDrop;
             side.Removed += OnRemove;
+            side.ForestedChanged += OnForested;
+            side.WidthChanged += OnWidth;
         }
 
         var speedRow = new HBoxContainer();
@@ -126,6 +128,7 @@ public partial class RoadEditor : Control
         types.AddChild(new LaneTypeButton(RoadLane.Dirt));
         types.AddChild(new LaneTypeButton(RoadLane.Gravel));
         types.AddChild(new LaneTypeButton(RoadLane.Shoulder));
+        types.AddChild(new LaneTypeButton(RoadLane.GrassPatch));
         types.AddChild(new LaneTypeButton(RoadLane.Median));
         types.AddChild(new LaneTypeButton(RoadLane.Railroad));
         types.AddChild(new LaneTypeButton(RoadLane.Walkway));
@@ -375,6 +378,20 @@ public partial class RoadEditor : Control
             ApplySpeed();
     }
 
+    private void OnForested(int index, bool forested)
+    {
+        if (_road.SetForested(index, forested))
+            _view.QueueRedraw();
+    }
+
+    private void OnWidth(int index, float meters)
+    {
+        if (!_road.SetSidewalkWidth(index, meters))
+            return;
+        _width.Text = LaneSpeed.Format(_road.TotalMeters) + " across.";
+        _view.QueueRedraw();
+    }
+
     private void ApplySpeed()
     {
         var choice = LaneSpeed.Choices[_speedIndex];
@@ -528,17 +545,6 @@ public partial class RoadTopView : Control
             LaneArt.Draw(this, new Rect2(x, top, width, bottom - top), Road.Lanes[i], forward, px, Plain);
             if (Road.IsOneWay && Road.Lanes[i].Kind == LaneKind.Travel)
                 DrawLaneArrows(new Rect2(x, top, width, bottom - top), forward, px, Plain);
-            if (!Plain && width >= 28f)
-            {
-                DrawString(
-                    font,
-                    new Vector2(x, bottom - 22f),
-                    LaneSpeed.Format(Road.Widths[i]),
-                    HorizontalAlignment.Center,
-                    width,
-                    14,
-                    new Color(0.93f, 0.94f, 0.95f, 0.8f));
-            }
 
             x += width;
             if (i + 1 >= Road.Count)
@@ -582,6 +588,37 @@ public partial class RoadTopView : Control
             }
         }
 
+        var treeX = left;
+        for (var i = 0; i < Road.Count; i++)
+        {
+            var width = Road.Widths[i] * px;
+            if (Road.Lanes[i].Forested)
+                LaneArt.DrawTrees(this, new Rect2(treeX, top, width, bottom - top), px, Plain);
+            treeX += width;
+        }
+
+        if (!Plain)
+        {
+            var labelX = left;
+            for (var i = 0; i < Road.Count; i++)
+            {
+                var width = Road.Widths[i] * px;
+                if (width >= 28f)
+                {
+                    DrawString(
+                        font,
+                        new Vector2(labelX, bottom - 22f),
+                        LaneSpeed.Format(Road.Widths[i]),
+                        HorizontalAlignment.Center,
+                        width,
+                        14,
+                        new Color(0.93f, 0.94f, 0.95f, 0.8f));
+                }
+
+                labelX += width;
+            }
+        }
+
         if (!Plain && sawToward)
             DrawString(font, new Vector2(towardLeft, bottom + 22f), "toward you", HorizontalAlignment.Center, towardRight - towardLeft, 15, UiKit.Muted);
         if (!Plain && sawForward)
@@ -620,6 +657,9 @@ public partial class RoadTopView : Control
 
 public partial class SavedRoadCard : PanelContainer
 {
+    /// <summary>Square crop shown on the card. The saved picture stays long enough to tile.</summary>
+    private const float Thumb = 136f;
+
     private readonly StyleBoxFlat _style;
     private readonly TextureRect _picture;
     private readonly Label _caption;
@@ -630,8 +670,10 @@ public partial class SavedRoadCard : PanelContainer
     {
         RoadId = id;
         SizeFlagsHorizontal = SizeFlags.ShrinkCenter;
-        SizeFlagsVertical = SizeFlags.ShrinkCenter;
+        SizeFlagsVertical = SizeFlags.ShrinkBegin;
         MouseDefaultCursorShape = CursorShape.PointingHand;
+        TooltipText = name;
+        CustomMinimumSize = new Vector2(Thumb + 16f, 0);
         _style = new StyleBoxFlat
         {
             BgColor = new Color(0.20f, 0.22f, 0.26f),
@@ -655,23 +697,41 @@ public partial class SavedRoadCard : PanelContainer
 
         _picture = new TextureRect
         {
-            CustomMinimumSize = new Vector2(72, 108),
+            CustomMinimumSize = new Vector2(Thumb, Thumb),
             SizeFlagsHorizontal = SizeFlags.ShrinkCenter,
             ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
             StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
             TextureFilter = TextureFilterEnum.Linear,
             MouseFilter = MouseFilterEnum.Ignore,
         };
+        var nameSlot = new Control
+        {
+            CustomMinimumSize = new Vector2(Thumb, 22),
+            MouseFilter = MouseFilterEnum.Ignore,
+            ClipContents = true,
+        };
         _caption = new Label
         {
             Text = name,
             HorizontalAlignment = HorizontalAlignment.Center,
-            AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            AutowrapMode = TextServer.AutowrapMode.Off,
+            TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis,
             MouseFilter = MouseFilterEnum.Ignore,
         };
+        _caption.SetAnchorsPreset(LayoutPreset.FullRect);
+        _caption.AddThemeFontSizeOverride("font_size", 16);
+        nameSlot.AddChild(_caption);
         SetImage(imagePath);
         box.AddChild(_picture);
-        box.AddChild(_caption);
+        box.AddChild(nameSlot);
+    }
+
+    public void SetTexture(Texture2D texture)
+    {
+        if (texture == null)
+            return;
+        _picture.Texture = texture;
+        _picture.CustomMinimumSize = new Vector2(Thumb, Thumb);
     }
 
     public void SetImage(string imagePath)
@@ -681,11 +741,14 @@ public partial class SavedRoadCard : PanelContainer
         var image = Image.LoadFromFile(imagePath);
         if (image == null || image.GetWidth() == 0 || image.GetHeight() == 0)
             return;
+        var side = image.GetWidth();
+        if (image.GetHeight() > side)
+        {
+            var y = (image.GetHeight() - side) / 2;
+            image = image.GetRegion(new Rect2I(0, y, side, side));
+        }
         _picture.Texture = ImageTexture.CreateFromImage(image);
-        const float height = 108f;
-        var width = height * image.GetWidth() / image.GetHeight();
-        _picture.CustomMinimumSize = new Vector2(width, height);
-        _caption.CustomMinimumSize = new Vector2(width, 0);
+        _picture.CustomMinimumSize = new Vector2(Thumb, Thumb);
     }
 
     public void SetSelected(bool selected)
@@ -711,6 +774,8 @@ public partial class LaneDropSide : PanelContainer
 
     public event Action<LaneSection, int, RoadLane, int, int>? Dropped;
     public event Action<int>? Removed;
+    public event Action<int, bool>? ForestedChanged;
+    public event Action<int, float>? WidthChanged;
 
     public LaneDropSide(LaneSection section, string title)
     {
@@ -770,7 +835,9 @@ public partial class LaneDropSide : PanelContainer
                 forward ? LaneWay.Forward : LaneWay.Toward,
                 index,
                 () => Removed?.Invoke(index),
-                (lane, from) => Dropped?.Invoke(_section, local, lane, from, local)));
+                (lane, from) => Dropped?.Invoke(_section, local, lane, from, local),
+                forested => ForestedChanged?.Invoke(index, forested),
+                meters => WidthChanged?.Invoke(index, meters)));
         }
     }
 
@@ -827,17 +894,18 @@ public partial class LaneCard : PanelContainer
 {
     private RoadLane _lane;
     private int _index;
+    private LaneSwatch _swatch = null!;
 
     private Action<RoadLane, int> _droppedOn = null!;
 
-    public static LaneCard Create(RoadLane lane, LaneWay way, int index, Action remove, Action<RoadLane, int> droppedOn)
+    public static LaneCard Create(RoadLane lane, LaneWay way, int index, Action remove, Action<RoadLane, int> droppedOn, Action<bool> forested, Action<float> width)
     {
         var card = new LaneCard
         {
             _lane = lane,
             _index = index,
             _droppedOn = droppedOn,
-            CustomMinimumSize = new Vector2(104, 148),
+            CustomMinimumSize = new Vector2(lane.Kind == LaneKind.Sidewalk ? 124 : 104, lane.Kind is LaneKind.Grass or LaneKind.Sidewalk ? 188 : 148),
             MouseDefaultCursorShape = CursorShape.Drag,
             TooltipText = "Drag within this section, or to the matching section on the other side.",
         };
@@ -858,7 +926,7 @@ public partial class LaneCard : PanelContainer
         box.AddThemeConstantOverride("separation", 4);
         card.AddChild(box);
 
-        box.AddChild(new LaneSwatch
+        card._swatch = new LaneSwatch
         {
             Lane = lane,
             Forward = way == LaneWay.Forward,
@@ -866,7 +934,8 @@ public partial class LaneCard : PanelContainer
             SizeFlagsHorizontal = SizeFlags.ShrinkCenter,
             SizeFlagsVertical = SizeFlags.ShrinkCenter,
             MouseFilter = MouseFilterEnum.Ignore,
-        });
+        };
+        box.AddChild(card._swatch);
         var label = new Label
         {
             Text = LaneCaption.Of(lane),
@@ -875,6 +944,53 @@ public partial class LaneCard : PanelContainer
             MouseFilter = MouseFilterEnum.Ignore,
         };
         box.AddChild(label);
+        if (lane.Kind == LaneKind.Grass)
+        {
+            var check = new CheckBox
+            {
+                Text = "Forested",
+                ButtonPressed = lane.Forested,
+                FocusMode = FocusModeEnum.None,
+            };
+            check.AddThemeFontSizeOverride("font_size", 15);
+            check.AddThemeColorOverride("font_color", UiKit.Text);
+            check.TooltipText = "Trees every 8 m.";
+            check.Toggled += pressed =>
+            {
+                forested(pressed);
+                card._lane = card._lane with { Forested = pressed };
+                card._swatch.Lane = card._lane;
+                card._swatch.QueueRedraw();
+            };
+            box.AddChild(check);
+        }
+
+        if (lane.Kind == LaneKind.Sidewalk)
+        {
+            var spin = new SpinBox
+            {
+                MinValue = 1,
+                MaxValue = 3,
+                Step = 0.5,
+                Value = lane.PavedMeters,
+                Rounded = false,
+                Suffix = " m",
+                FocusMode = FocusModeEnum.Click,
+                SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            };
+            spin.TooltipText = "Path width, from 1 m to 3 m.";
+            spin.ValueChanged += value =>
+            {
+                var meters = (float)value;
+                width(meters);
+                var snapped = Math.Clamp(MathF.Round(meters * 2f) / 2f, 1f, 3f);
+                card._lane = card._lane with { PavedMeters = snapped, GrassMeters = 0f };
+                card._swatch.Lane = card._lane;
+                card._swatch.QueueRedraw();
+            };
+            box.AddChild(spin);
+        }
+
         var removeButton = UiKit.MakeButton("Remove");
         removeButton.FocusMode = FocusModeEnum.None;
         removeButton.Pressed += remove;
@@ -932,6 +1048,8 @@ public partial class LaneSwatch : Control
         var laneWidth = Lane.WidthMeters * pixelsPerMeter;
         var rect = new Rect2(origin.X + (side - laneWidth) * 0.5f, origin.Y, laneWidth, side);
         LaneArt.Draw(this, rect, Lane, Forward, pixelsPerMeter);
+        if (Lane.Kind == LaneKind.Grass && Lane.Forested)
+            LaneArt.DrawTrees(this, rect, pixelsPerMeter, periodic: false);
         if (Lane.Kind != LaneKind.Travel)
             return;
         LaneMarks.Arrow(
@@ -976,6 +1094,8 @@ public partial class LaneTypeButton : PanelContainer
         {
             LaneKind.Dirt => "Drag onto a lane section. An earth road, 4 m wide, with wheel ruts.",
             LaneKind.Gravel => "Drag onto a lane section. A stone road, 3.50 m wide.",
+            LaneKind.Grass => "Drag onto an outer section. A grass strip, 3 m deep.",
+            LaneKind.Sidewalk => "Drag onto an outer section. Set its width from 1 m to 3 m.",
             LaneKind.Median => "Drop it in the center, between the two directions.",
             LaneKind.Shoulder => "Drag onto an outer section. It lands on the outer edge.",
             LaneKind.Barrier => "It always sits on the outer edge of the side you drop it on.",
@@ -1060,6 +1180,7 @@ public static class LaneCaption
         LaneKind.Barrier => "Noise barrier",
         LaneKind.Dirt => "Dirt road",
         LaneKind.Gravel => "Gravel road",
+        LaneKind.Grass => "Grass patch",
         LaneKind.Travel when lane.Tram => "Tramway / road",
         _ => LaneSpeed.Format(lane.WidthMeters),
     };
@@ -1073,7 +1194,7 @@ public static class LaneDetail
         LaneKind.Median => "6 m grass",
         LaneKind.Rail => "4.00 m",
         LaneKind.Walk => "2.50 m",
-        LaneKind.Sidewalk => "1.50 m",
+        LaneKind.Sidewalk => "1 m to 3 m",
         LaneKind.Bike => "1.75 m",
         LaneKind.Transit => LaneSpeed.Format(lane.WidthMeters),
         LaneKind.Tram => "3.50 m",
@@ -1081,6 +1202,7 @@ public static class LaneDetail
         LaneKind.Barrier => "0.50 m",
         LaneKind.Dirt => "4.00 m",
         LaneKind.Gravel => "3.50 m",
+        LaneKind.Grass => "3 m grass",
         LaneKind.Travel when lane.Tram => LaneSpeed.Format(lane.WidthMeters),
         _ => "Lane",
     };
@@ -1095,6 +1217,7 @@ public static class LaneDrag
             ["paved"] = lane.PavedMeters,
             ["grass"] = lane.GrassMeters,
             ["tram"] = lane.Tram,
+            ["forested"] = lane.Forested,
             ["from"] = fromIndex,
         };
 
@@ -1111,7 +1234,8 @@ public static class LaneDrag
         if (!dict.ContainsKey("kind"))
             return false;
         var tram = dict.ContainsKey("tram") && dict["tram"].AsBool();
-        lane = new RoadLane((LaneKind)dict["kind"].AsInt32(), dict["paved"].AsSingle(), dict["grass"].AsSingle(), tram);
+        var forested = dict.ContainsKey("forested") && dict["forested"].AsBool();
+        lane = new RoadLane((LaneKind)dict["kind"].AsInt32(), dict["paved"].AsSingle(), dict["grass"].AsSingle(), tram, forested);
         if (dict.ContainsKey("from"))
             fromIndex = dict["from"].AsInt32();
         return lane.WidthMeters > 0f;
@@ -1139,6 +1263,8 @@ public static class LanePaint
     public static readonly Color Gravel = new(0.62f, 0.58f, 0.50f);
     public static readonly Color GravelStone = new(0.78f, 0.75f, 0.66f);
     public static readonly Color GravelDark = new(0.42f, 0.39f, 0.34f);
+    public static readonly Color Canopy = new(0.14f, 0.34f, 0.12f, 0.78f);
+    public static readonly Color Trunk = new(0.36f, 0.24f, 0.12f, 0.9f);
 }
 
 /// <summary>Painted sizes in metres, matching the lane widths.</summary>
@@ -1162,6 +1288,9 @@ public static class RoadMark
     public const float RutTrack = 1.60f;
     public const float StoneEvery = 0.60f;
     public const float Stone = 0.12f;
+    public const float TreeEvery = 8f;
+    public const float TreeCanopy = 6f;
+    public const float TreeTrunk = 0.35f;
 }
 
 public static class RoadInk
@@ -1190,6 +1319,9 @@ public static class LaneArt
                 break;
             case LaneKind.Median:
                 item.DrawRect(rect, LanePaint.Median);
+                break;
+            case LaneKind.Grass:
+                item.DrawRect(rect, LanePaint.Grass);
                 break;
             case LaneKind.Walk:
                 item.DrawRect(rect, LanePaint.Walk);
@@ -1310,6 +1442,35 @@ public static class LaneArt
         var center = rect.GetCenter().X;
         item.DrawRect(new Rect2(center - track * 0.5f - rut * 0.5f, rect.Position.Y, rut, rect.Size.Y), LanePaint.DirtRut);
         item.DrawRect(new Rect2(center + track * 0.5f - rut * 0.5f, rect.Position.Y, rut, rect.Size.Y), LanePaint.DirtRut);
+    }
+
+    public static void DrawTrees(CanvasItem item, Rect2 rect, float pixelsPerMeter, bool periodic)
+    {
+        var spacing = RoadMark.TreeEvery * pixelsPerMeter;
+        if (spacing < 1f || rect.Size.Y < 1f)
+            return;
+        var canopy = RoadMark.TreeCanopy * 0.5f * pixelsPerMeter;
+        var trunk = RoadMark.TreeTrunk * 0.5f * pixelsPerMeter;
+        if (canopy < 0.6f)
+            return;
+        var x = rect.GetCenter().X;
+        if (periodic)
+        {
+            var slots = RoadInk.Slots(rect.Size.Y, spacing);
+            var step = rect.Size.Y / slots;
+            for (var i = 0; i < slots; i++)
+                DrawTree(item, new Vector2(x, rect.Position.Y + (i + 0.5f) * step), canopy, trunk);
+            return;
+        }
+
+        for (var y = rect.Position.Y + spacing * 0.5f; y < rect.End.Y; y += spacing)
+            DrawTree(item, new Vector2(x, y), canopy, trunk);
+    }
+
+    private static void DrawTree(CanvasItem item, Vector2 center, float canopy, float trunk)
+    {
+        item.DrawCircle(center, canopy, LanePaint.Canopy);
+        item.DrawCircle(center, trunk, LanePaint.Trunk);
     }
 
     private static void DrawGravel(CanvasItem item, Rect2 rect, float pixelsPerMeter, bool periodic)

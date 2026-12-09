@@ -49,6 +49,7 @@ public partial class ZoneEditor : Control
     private Label _livableFloor = null!;
     private Label _free = null!;
     private Label _lot = null!;
+    private Label _density = null!;
     private Label _costLand = null!;
     private Label _costLandDetail = null!;
     private Label _costMaterials = null!;
@@ -372,6 +373,7 @@ public partial class ZoneEditor : Control
         _livableFloor.Text = Area(house.Floor);
         _free.Text = Area(house.Free);
         _lot.Text = Area(_design.LotAreaM2);
+        _density.Text = _design.LotAreaM2 <= 0f ? "—" : $"{_design.PopulationDensityPerKm2:N0} /km²";
         _incomeValue.Text = $"${_design.HouseholdIncome:#,0}";
         _materialValue.Text = $"${_design.MaterialDollarsPerCubicMeter:0}/m³";
         _constructionValue.Text = $"${_design.ConstructionDollarsPerHour:0}/h";
@@ -562,6 +564,7 @@ public partial class ZoneEditor : Control
         _livableFloor = MeasureRow(box, "Livable floor");
         _free = MeasureRow(box, "Free space");
         _lot = MeasureRow(box, "Lot area");
+        _density = MeasureRow(box, "Population density");
         box.AddChild(new HSeparator());
         box.AddChild(UiKit.Body("Cost"));
         _costMaterials = CostRow(box, "Materials", out _costMaterialsDetail);

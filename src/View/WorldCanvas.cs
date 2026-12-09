@@ -2,17 +2,58 @@ using Godot;
 
 namespace Megablock;
 
+public enum MapLayer
+{
+    Altitude,
+    Rivers,
+    Contours,
+    Blocks,
+    Infrastructure,
+}
+
 public partial class WorldCanvas : Node2D
 {
     private readonly Dictionary<string, MeshInstance2D> _meshes = new();
     private Camera2D _camera = null!;
     private Node2D _cityRoot = null!;
     private ViewLayer _backdrop = null!;
+    private ViewLayer _network = null!;
+    private MeshInstance2D _terrain = null!;
+    private MeshInstance2D _reservoir = null!;
+    private string _reservoirStamp = "";
+    private InfrastructureStroke? _fillDam;
+    private (float X, float Y)[][] _fillLakes = [];
+    private float _fillLevel;
+    private readonly Dictionary<(int X0, int Y0, int X1, int Y1), (float X, float Y)> _damBend = new();
+    private readonly List<DamWater> _damWater = new();
+    private Node2D _contours = null!;
+    private readonly List<MeshInstance2D> _contourChunks = new();
+    private readonly List<Rect2> _contourBounds = new();
+    private const float ContourChunkPixels = 131072f;
+    private MeshInstance2D _seaLevel = null!;
+    private MeshInstance2D _rivers = null!;
+    private bool _waterReady;
+    private Vector2 _waterSize;
+    private static readonly Color SeaLevelColor = new(0.10f, 0.40f, 0.82f, 0.95f);
+    private static readonly Color RiverColor = new(0.114f, 0.435f, 0.561f);
+    private HalfBlockAltitudes? _terrainSource;
+    private HalfBlockAltitudes? _contourSource;
+    private bool _showAltitude = true;
+    private bool _showRivers = true;
+    private bool _showContours = true;
+    private bool _showBlocks = true;
+    private bool _showInfrastructure = true;
     private ViewLayer _plate = null!;
     private ViewLayer _guides = null!;
     private ViewLayer _roads = null!;
     private StampOverlay _overlay = null!;
-    private (int X, int Y, int Tool, int RoadX, int RoadY, int BuildX, int BuildY, int MeasureX, int MeasureY, int TapeX, int TapeY) _ghostKey;
+    public HighwayJunctionMenu? JunctionMenu { get; set; }
+    public InfrastructureInfo? Info { get; set; }
+    public HydroPlantMenu? HydroMenu { get; set; }
+    private bool _selectDown;
+    private bool _selectMoved;
+    private Vector2 _selectArm;
+    private (int X, int Y, int Tool, int RoadX, int RoadY, int BuildX, int BuildY, int MeasureX, int MeasureY, int TapeX, int TapeY, int TraceX, int TraceY, int AimX, int AimY, int DamX, int DamY) _ghostKey;
     private bool _ghostValid;
     private string _hover = "";
     private bool _painting;
@@ -23,6 +64,7 @@ public partial class WorldCanvas : Node2D
     private bool _autoFrame = true;
     private bool _coarse;
     private Vector2 _lastViewSize;
+    private (Vector2 Position, float Zoom)? _restoreMap;
     private Vector2 _localMouse;
     private Vector2I _lastCell = new(-9999, -9999);
     private GridCell? _buildingStart;
@@ -35,7 +77,6 @@ public partial class WorldCanvas : Node2D
     private int _rulerStartCell;
     private EditorMode _seenMode;
     private string _seenEditingId = "";
-
     public EditorSession Session { get; set; } = null!;
     public TemplateTextureCache Textures { get; set; } = null!;
     public RoadTextureCache RoadTextures { get; set; } = null!;
@@ -54,6 +95,11 @@ public partial class WorldCanvas : Node2D
 
     public Vector2 CameraPosition => _camera == null ? Vector2.Zero : _camera.Position;
 
+    public void RestoreMapView(Vector2 position, float zoom)
+    {
+        _restoreMap = (position, zoom);
+    }
+
     public Vector2 CameraViewSize => ViewSize();
 
     public override void _Ready()
@@ -71,11 +117,44 @@ public partial class WorldCanvas : Node2D
         AddChild(_camera);
         _camera.MakeCurrent();
 
+        var white = Image.CreateEmpty(1, 1, false, Image.Format.Rgba8);
+        white.SetPixel(0, 0, Colors.White);
+        _terrain = new MeshInstance2D { Name = "Terrain", Texture = ImageTexture.CreateFromImage(white) };
+        AddChild(_terrain);
+        _reservoir = new MeshInstance2D
+        {
+            Name = "Reservoir",
+            Texture = _terrain.Texture,
+            Material = new CanvasItemMaterial(),
+        };
+        AddChild(_reservoir);
+
         _backdrop = new ViewLayer { Name = "Backdrop", Host = this, Kind = ViewLayer.LayerKind.Backdrop };
+        _backdrop.TextureFilter = TextureFilterEnum.Nearest;
         AddChild(_backdrop);
+
+        _contours = new Node2D { Name = "Contours" };
+        AddChild(_contours);
+        _seaLevel = new MeshInstance2D
+        {
+            Name = "SeaLevel",
+            Material = ScreenLineMesh.Material(3.4f, SeaLevelColor),
+        };
+        AddChild(_seaLevel);
 
         _cityRoot = new Node2D { Name = "CityMeshes" };
         AddChild(_cityRoot);
+
+        _rivers = new MeshInstance2D
+        {
+            Name = "Rivers",
+            ZIndex = 1,
+            Material = ScreenLineMesh.Material(2.6f, RiverColor),
+        };
+        AddChild(_rivers);
+
+        _network = new ViewLayer { Name = "Network", Host = this, Kind = ViewLayer.LayerKind.Network, ZIndex = 1 };
+        AddChild(_network);
 
         _plate = new ViewLayer { Name = "Plate", Host = this, Kind = ViewLayer.LayerKind.Plate };
         AddChild(_plate);
@@ -96,6 +175,7 @@ public partial class WorldCanvas : Node2D
         _overlay = new StampOverlay { Name = "StampGhost", Canvas = this, ZIndex = 10 };
         _overlay.TextureFilter = TextureFilterEnum.Nearest;
         AddChild(_overlay);
+        _ = TerrainBackdrop.Texture;
         _rulers.Changed += () =>
         {
             _guides.QueueRedraw();
@@ -110,7 +190,18 @@ public partial class WorldCanvas : Node2D
 
         var local = Host.GetLocalMousePosition();
         var size = Host.Size;
-        if (size.X > 10 && size.Y > 10 && (_framePending || (_autoFrame && size != _lastViewSize)))
+        if (size.X > 10 && size.Y > 10 && _restoreMap is { } restore && Session.Mode == EditorMode.City)
+        {
+            _restoreMap = null;
+            _framePending = false;
+            _autoFrame = false;
+            _camera.Position = restore.Position;
+            var zoom = Mathf.Clamp(restore.Zoom, ViewScale.MinZoom, ViewScale.MaxZoom);
+            _camera.Zoom = new Vector2(zoom, zoom);
+            ClampCamera();
+            RefreshZoomLayers();
+        }
+        else if (size.X > 10 && size.Y > 10 && (_framePending || (_autoFrame && size != _lastViewSize)))
         {
             _framePending = false;
             FrameCurrent(size);
@@ -138,7 +229,7 @@ public partial class WorldCanvas : Node2D
             SlideRuler();
 
         RefreshGhost();
-
+        UpdateContourWindow();
         UpdateLod();
     }
 
@@ -146,29 +237,232 @@ public partial class WorldCanvas : Node2D
     {
         var editingId = Session.Editing?.Id ?? "";
         var contextChanged = !_initialized || _seenMode != Session.Mode || _seenEditingId != editingId;
+        if (_initialized && _seenMode == EditorMode.City && Session.Mode != EditorMode.City && _camera != null)
+            _restoreMap = (_camera.Position, _camera.Zoom.X);
+        var keepMap = contextChanged && Session.Mode == EditorMode.City && _restoreMap != null;
         _initialized = true;
         _seenMode = Session.Mode;
         _seenEditingId = editingId;
-        if (contextChanged)
+        if (keepMap)
+        {
+            _autoFrame = false;
+            _framePending = false;
+        }
+        else if (contextChanged)
         {
             _autoFrame = true;
             _framePending = true;
         }
         if (contextChanged || Session.Tool is not (PaintTool.Building or PaintTool.Empty))
             _buildingStart = null;
+        if (Session.Mode != EditorMode.City || Session.Tool != PaintTool.Select)
+        {
+            CloseInfo();
+            CloseHydroMenu();
+        }
         if (notice.RebuildCity || contextChanged)
             RebuildMeshes();
+        EnsureTerrain();
+        EnsureReservoir();
+        EnsureContours();
+        EnsureWater();
+        ApplyCityLayers();
+        if (Session.Mode != EditorMode.City || Session.Tool != PaintTool.Infrastructure || Session.PlacingInfrastructure != InfrastructureKind.Highway)
+            CloseJunctionMenu();
         var block = Session.Mode == EditorMode.Block;
-        _backdrop.Visible = !block;
-        _cityRoot.Visible = !block;
         _plate.Visible = block;
         _guides.Visible = block && Session.Editing != null;
         _roads.Visible = block && Session.Editing != null;
         _plate.QueueRedraw();
         _roads.QueueRedraw();
+        _backdrop.QueueRedraw();
+        _network.QueueRedraw();
         RefreshZoomLayers();
         _ghostValid = false;
         _overlay.QueueRedraw();
+    }
+
+    public void SetMapLayer(MapLayer layer, bool visible)
+    {
+        switch (layer)
+        {
+            case MapLayer.Altitude:
+                _showAltitude = visible;
+                _backdrop.QueueRedraw();
+                break;
+            case MapLayer.Rivers:
+                _showRivers = visible;
+                break;
+            case MapLayer.Contours:
+                _showContours = visible;
+                break;
+            case MapLayer.Blocks:
+                _showBlocks = visible;
+                break;
+            case MapLayer.Infrastructure:
+                _showInfrastructure = visible;
+                _network.QueueRedraw();
+                break;
+        }
+
+        ApplyCityLayers();
+    }
+
+    private void ApplyCityLayers()
+    {
+        var city = Session.Mode == EditorMode.City;
+        _terrain.Visible = city && _showAltitude;
+        _reservoir.Visible = city;
+        _backdrop.Visible = city;
+        _contours.Visible = city && _showContours;
+        _seaLevel.Visible = city && _showContours;
+        _rivers.Visible = city && _showRivers;
+        _cityRoot.Visible = city && _showBlocks;
+        _network.Visible = city;
+    }
+
+    private void EnsureTerrain()
+    {
+        var grid = Session.Mode == EditorMode.City ? Session.City.HalfBlockAltitudes : null;
+        if (ReferenceEquals(grid, _terrainSource))
+            return;
+        _terrainSource = grid;
+        var previous = _terrain.Mesh;
+        _terrain.Mesh = grid == null ? null : TerrainMesh.Build(grid, ViewScale.CellPixels);
+        previous?.Dispose();
+    }
+
+    private void EnsureReservoir()
+    {
+        if (Session.Mode != EditorMode.City)
+            return;
+        var grid = Session.City.HalfBlockAltitudes;
+        var dams = Session.City.Infrastructure.Strokes(InfrastructureKind.Dam);
+        var stamp = ReservoirStamp(grid, dams);
+        if (_fillDam is InfrastructureStroke shown)
+            stamp += System.FormattableString.Invariant($"|fill:{shown.X0:0.###},{shown.Y0:0.###},{shown.X1:0.###},{shown.Y1:0.###}:{_fillLevel:0.###}");
+        if (stamp == _reservoirStamp)
+            return;
+        _reservoirStamp = stamp;
+        var lakes = new List<(float X, float Y)[]>();
+        _damBend.Clear();
+        _damWater.Clear();
+        if (grid != null)
+        {
+            foreach (var dam in dams)
+            {
+                var water = Reservoir.Water(grid, dam);
+                _damBend[BendKey(dam)] = DamArch.TowardWater(grid, dam, water);
+                var surface = _fillDam is InfrastructureStroke preview && SameDam(dam, preview) ? _fillLakes : water;
+                if (surface.Length > 0)
+                    _damWater.Add(new DamWater(dam, surface));
+                lakes.AddRange(surface);
+            }
+        }
+
+        ReplaceMesh(_reservoir, ReservoirMesh.Build(lakes, ViewScale.CellPixels));
+    }
+
+    private static bool SameDam(InfrastructureStroke dam, InfrastructureStroke other) =>
+        NearDam(dam.X0, other.X0) && NearDam(dam.Y0, other.Y0) && NearDam(dam.X1, other.X1) && NearDam(dam.Y1, other.Y1)
+        || NearDam(dam.X0, other.X1) && NearDam(dam.Y0, other.Y1) && NearDam(dam.X1, other.X0) && NearDam(dam.Y1, other.Y0);
+
+    private static bool NearDam(float a, float b) => MathF.Abs(a - b) <= 0.001f;
+
+    private static (int X0, int Y0, int X1, int Y1) BendKey(InfrastructureStroke dam) =>
+        (
+            (int)MathF.Round(dam.X0 * 10f),
+            (int)MathF.Round(dam.Y0 * 10f),
+            (int)MathF.Round(dam.X1 * 10f),
+            (int)MathF.Round(dam.Y1 * 10f));
+
+    private static string ReservoirStamp(HalfBlockAltitudes? grid, InfrastructureStroke[] dams)
+    {
+        var text = new System.Text.StringBuilder();
+        text.Append(grid == null ? "none" : grid.Columns).Append('x').Append(grid?.Rows ?? 0).Append('|');
+        foreach (var dam in dams)
+            text.Append(System.FormattableString.Invariant($"{dam.X0:0.###},{dam.Y0:0.###},{dam.X1:0.###},{dam.Y1:0.###};"));
+        return text.ToString();
+    }
+
+    private void EnsureContours()
+    {
+        var grid = Session.Mode == EditorMode.City ? Session.City.HalfBlockAltitudes : null;
+        if (ReferenceEquals(grid, _contourSource))
+            return;
+        _contourSource = grid;
+        var lines = grid == null ? [] : ContourLines.Build(grid);
+        var pixels = ViewScale.CellPixels;
+        var shore = new List<(Vector2 A, Vector2 B)>();
+        foreach (var line in lines)
+        {
+            if (line.SeaLevel)
+                shore.Add((new Vector2(line.X0, line.Y0) * pixels, new Vector2(line.X1, line.Y1) * pixels));
+        }
+
+        ReplaceMesh(_seaLevel, ScreenLineMesh.FromSegments(shore));
+        ClearContourChunks();
+        if (grid == null)
+            return;
+        foreach (var chunk in ContourMesh.BuildChunks(lines, pixels, ContourChunkPixels))
+        {
+            var node = new MeshInstance2D { Name = "ContourChunk", Mesh = chunk.Mesh };
+            _contours.AddChild(node);
+            _contourChunks.Add(node);
+            _contourBounds.Add(chunk.Bounds);
+        }
+
+        UpdateContourWindow();
+    }
+
+    private void ClearContourChunks()
+    {
+        foreach (var node in _contourChunks)
+        {
+            var mesh = node.Mesh;
+            node.Mesh = null;
+            mesh?.Dispose();
+            node.QueueFree();
+        }
+
+        _contourChunks.Clear();
+        _contourBounds.Clear();
+    }
+
+    private void UpdateContourWindow()
+    {
+        if (_contourChunks.Count == 0 || _camera == null || Session.Mode != EditorMode.City)
+            return;
+        var zoom = Mathf.Max(_camera.Zoom.X, 0.0001f);
+        var half = ViewSize() * 0.5f / zoom;
+        var margin = new Vector2(256f, 256f);
+        var view = new Rect2(_camera.Position - half - margin, half * 2f + margin * 2f);
+        for (var index = 0; index < _contourChunks.Count; index++)
+            _contourChunks[index].Visible = view.Intersects(_contourBounds[index]);
+    }
+
+    private void EnsureWater()
+    {
+        if (Session.Mode != EditorMode.City)
+            return;
+        var pixels = ViewScale.CellPixels;
+        var size = new Vector2(Session.City.Width * pixels, Session.City.Height * pixels);
+        if (_waterReady && _waterSize == size)
+            return;
+        if (TerrainBackdrop.Texture == null)
+            return;
+
+        _waterReady = true;
+        _waterSize = size;
+        var bounds = new Rect2(Vector2.Zero, size);
+        ReplaceMesh(_rivers, ScreenLineMesh.FromPolylines(PlaceLines(TerrainBackdrop.Rivers, bounds)));
+    }
+
+    private static void ReplaceMesh(MeshInstance2D node, ArrayMesh? mesh)
+    {
+        var previous = node.Mesh;
+        node.Mesh = mesh;
+        previous?.Dispose();
     }
 
     public void HandleGuiInput(InputEvent @event)
@@ -176,29 +470,40 @@ public partial class WorldCanvas : Node2D
         if (Host != null)
             _localMouse = Host.GetLocalMousePosition();
 
+        if (@event is InputEventMouseButton && (Info?.ContainsLocal(_localMouse) == true || HydroMenu?.ContainsLocal(_localMouse) == true))
+            return;
+
+        if (@event is InputEventMouseMotion motion && _selectDown)
+        {
+            if (!_selectMoved && _localMouse.DistanceTo(_selectArm) >= 5f)
+                _selectMoved = true;
+            if (_selectMoved)
+                PanBy(motion.Relative);
+            return;
+        }
+
         if (@event is not InputEventMouseButton button)
             return;
 
-        if (button.ButtonIndex == MouseButton.WheelUp && button.Pressed)
+        if (button.ButtonIndex is MouseButton.WheelUp or MouseButton.WheelDown or MouseButton.Middle)
+            return;
+
+        if (button.ButtonIndex == MouseButton.Right && button.Pressed && Session.Mode == EditorMode.City)
         {
-            if (TryRuler(_localMouse, out var rulerHorizontal))
-                AdjustRulerSpacing(rulerHorizontal, -1);
-            else
-                ZoomBy(1.1f);
+            if (CloseJunctionMenu())
+                return;
+            if (Session.Tool == PaintTool.ZonePlace && TryCell(_localMouse, out var zoneX, out var zoneY))
+                Session.TryRemoveCityZone(zoneX, zoneY);
+            else if (Session.Tool == PaintTool.Infrastructure)
+                Session.UndoTraceNode();
+            else if (Session.Tool == PaintTool.AreaDelete)
+                Session.CancelArea();
+            else if (Session.Tool == PaintTool.Stamp && TryCell(_localMouse, out var blockX, out var blockY))
+                Session.TryRemoveCityBlock(blockX, blockY);
+            else if (Session.Tool == PaintTool.Measure)
+                Session.CancelMeasure();
             return;
         }
-
-        if (button.ButtonIndex == MouseButton.WheelDown && button.Pressed)
-        {
-            if (TryRuler(_localMouse, out var rulerHorizontal))
-                AdjustRulerSpacing(rulerHorizontal, 1);
-            else
-                ZoomBy(1f / 1.1f);
-            return;
-        }
-
-        if (button.ButtonIndex == MouseButton.Middle)
-            return;
 
         if (button.ButtonIndex == MouseButton.Left)
         {
@@ -208,6 +513,46 @@ public partial class WorldCanvas : Node2D
                 {
                     BeginRulerDrag(horizontal, _localMouse);
                     return;
+                }
+
+                if (Session.Mode == EditorMode.City && Session.Tool == PaintTool.Select)
+                {
+                    if (Info?.ContainsLocal(_localMouse) == true || HydroMenu?.ContainsLocal(_localMouse) == true)
+                        return;
+                    _selectDown = true;
+                    _selectMoved = false;
+                    _selectArm = _localMouse;
+                    return;
+                }
+
+                if (button.DoubleClick && Session.Tool == PaintTool.Infrastructure && Session.Mode == EditorMode.City
+                    && Session.PlacingInfrastructure != InfrastructureKind.Dam)
+                {
+                    CloseJunctionMenu();
+                    Session.FinishTrace();
+                    return;
+                }
+
+                if (button.DoubleClick && Session.Tool == PaintTool.AreaDelete && Session.Mode == EditorMode.City)
+                {
+                    if (TryMapPoint(_localMouse, out var hydroX, out var hydroY) && Session.TryDeleteHydro(hydroX, hydroY))
+                    {
+                        CloseHydroMenu();
+                        return;
+                    }
+
+                    if (TryMapPoint(_localMouse, out var damX, out var damY) && TryDamTarget(damX, damY, out var dam) && Session.TryDeleteDam(dam))
+                    {
+                        CloseInfo();
+                        return;
+                    }
+
+                    if (TryMeasureVertex(_localMouse, out var deleteX, out var deleteY))
+                    {
+                        if (!Session.TryDeleteRun(deleteX, deleteY))
+                            Session.TryCancelAreaAt(deleteX, deleteY);
+                        return;
+                    }
                 }
 
                 if (button.DoubleClick && Session.Tool == PaintTool.Empty)
@@ -263,8 +608,12 @@ public partial class WorldCanvas : Node2D
         if (screenDelta == Vector2.Zero)
             return;
         _autoFrame = false;
+        CloseJunctionMenu();
+        CloseInfo();
+        CloseHydroMenu();
         _camera.Position -= screenDelta / _camera.Zoom;
         ClampCamera();
+        RefreshPanLayers();
     }
 
     public void CancelBuildingArea()
@@ -279,7 +628,18 @@ public partial class WorldCanvas : Node2D
     public void ReleaseButton(MouseButton button)
     {
         if (button == MouseButton.Left)
+        {
+            if (_selectDown)
+            {
+                var moved = _selectMoved;
+                _selectDown = false;
+                _selectMoved = false;
+                if (!moved)
+                    InspectHere();
+            }
+
             ReleasePaint();
+        }
         else if (button == MouseButton.Right)
             _painting = false;
         else if (button == MouseButton.Middle)
@@ -289,9 +649,282 @@ public partial class WorldCanvas : Node2D
     private void DrawBackdrop(CanvasItem item)
     {
         var pixels = ViewScale.CellPixels;
-        item.DrawRect(new Rect2(0, 0, Session.City.Width * pixels, Session.City.Height * pixels), ToColor(CellPalette.Background), true);
-        DrawGrid(item, Session.City.Width, Session.City.Height, 16);
-        MapRulerState.Draw(item, _rulers, Session.City.Width, Session.City.Height);
+        var bounds = new Rect2(0, 0, Session.City.Width * pixels, Session.City.Height * pixels);
+        var meshVisible = _showAltitude && _terrain.Mesh != null;
+        if (!meshVisible)
+        {
+            var terrain = _showAltitude ? TerrainBackdrop.Texture : null;
+            if (terrain == null)
+                item.DrawRect(bounds, ToColor(CellPalette.Background), true);
+            else
+                item.DrawTextureRect(terrain, bounds, false);
+        }
+
+        DrawCityGrid(item, Session.City.Width, Session.City.Height);
+        DrawCityZones(item);
+        MapRulerState.Draw(item, _rulers, Session.City.Width, Session.City.Height, _camera.Zoom.X, constantScreenSize: true);
+    }
+
+    private void DrawNetwork(CanvasItem item)
+    {
+        if (_showInfrastructure)
+            DrawInfrastructure(item);
+    }
+
+    private void DrawCityZones(CanvasItem item)
+    {
+        var pixels = ViewScale.CellPixels;
+        foreach (var zone in Session.City.Zones)
+        {
+            var fill = ToColor(CellPalette.For(Cell.Building(1, zone.Use)));
+            fill.A = 0.55f;
+            var rect = new Rect2(zone.X * pixels, zone.Y * pixels, zone.CellsWide * pixels, zone.CellsHigh * pixels);
+            item.DrawRect(rect, fill, true);
+            var edge = fill;
+            edge.A = 0.95f;
+            item.DrawRect(rect, edge, false, 2f / Math.Max(_camera.Zoom.X, 0.001f));
+        }
+    }
+
+    private void DrawInfrastructure(CanvasItem item)
+    {
+        var pixels = ViewScale.CellPixels;
+        var zoom = Math.Max(_camera.Zoom.X, 0.001f);
+        var links = VisibleInfrastructure();
+        links.RemoveAll(link => link.Kind == InfrastructureKind.Dam);
+        DrawHighwayJunctions(item, Session.City.Infrastructure.Links(), pixels, zoom);
+        foreach (var link in links)
+            DrawOffset(item, link, links, pixels, zoom);
+        foreach (var stroke in Session.City.Infrastructure.Strokes(InfrastructureKind.Dam))
+        {
+            var side = _damBend.TryGetValue(BendKey(stroke), out var known)
+                ? known
+                : DamArch.Guess(Session.City.HalfBlockAltitudes, stroke.X0, stroke.Y0, stroke.X1, stroke.Y1);
+            DrawDamArc(item, Session.City.HalfBlockAltitudes, stroke.X0, stroke.Y0, stroke.X1, stroke.Y1, side, pixels, zoom, 1f, Session.City.Infrastructure.DamName(stroke.X0, stroke.Y0, stroke.X1, stroke.Y1));
+        }
+        DrawHydro(item, pixels, zoom);
+        if (Session.Tool == PaintTool.Infrastructure)
+            DrawKindNodes(item, Session.PlacingInfrastructure, pixels, zoom);
+    }
+
+    private void DrawHighwayJunctions(CanvasItem item, IReadOnlyList<InfrastructureLink> links, float pixels, float zoom)
+    {
+        var seen = new HashSet<(int X, int Y)>();
+        foreach (var node in Session.City.Infrastructure.Nodes)
+            DrawJunctionAt(item, links, seen, node.X, node.Y, pixels, zoom);
+    }
+
+    private void DrawJunctionAt(CanvasItem item, IReadOnlyList<InfrastructureLink> links, HashSet<(int X, int Y)> seen, int x, int y, float pixels, float zoom)
+    {
+        if (!seen.Add((x, y)))
+            return;
+        var legs = HighwayJunctions.Legs(links, x, y);
+        if (!HighwayJunctions.IsIntersection(legs) || !Session.TryJunction(x, y, out var stored))
+            return;
+        var kind = HighwayJunctions.Effective(stored, legs);
+        var side = HighwayJunctions.FootprintCells(kind);
+        var rect = new Rect2((x - side * 0.5f) * pixels, (y - side * 0.5f) * pixels, side * pixels, side * pixels);
+        var (fill, edge) = JunctionColors(kind);
+        item.DrawRect(rect, fill, true);
+        item.DrawRect(rect, edge, false, 2f / zoom);
+    }
+
+    private static (Color Fill, Color Edge) JunctionColors(HighwayJunctionKind kind) => kind switch
+    {
+        HighwayJunctionKind.Stack => (new Color(0.90f, 0.55f, 0.18f, 0.28f), new Color(0.95f, 0.62f, 0.22f, 0.95f)),
+        HighwayJunctionKind.Cloverleaf => (new Color(0.45f, 0.62f, 0.28f, 0.30f), new Color(0.62f, 0.78f, 0.38f, 0.95f)),
+        HighwayJunctionKind.Trumpet => (new Color(0.28f, 0.52f, 0.74f, 0.30f), new Color(0.45f, 0.72f, 0.90f, 0.95f)),
+        _ => (new Color(0.82f, 0.80f, 0.72f, 0.34f), new Color(0.94f, 0.92f, 0.84f, 0.95f)),
+    };
+
+    private void DrawKindNodes(CanvasItem item, InfrastructureKind kind, float pixels, float zoom)
+    {
+        if (kind == InfrastructureKind.Dam)
+        {
+            DrawDamNodes(item, pixels, zoom);
+            return;
+        }
+
+        var points = new HashSet<(int X, int Y)>();
+        foreach (var link in Session.City.Infrastructure.Links())
+        {
+            if (link.Kind != kind)
+                continue;
+            points.Add((link.X0, link.Y0));
+            points.Add((link.X1, link.Y1));
+        }
+
+        foreach (var span in Session.OpenTrace)
+        {
+            points.Add((span.X0, span.Y0));
+            points.Add((span.X1, span.Y1));
+        }
+
+        if (Session.TraceOriginX is int originX && Session.TraceOriginY is int originY)
+            points.Add((originX, originY));
+        if (kind == InfrastructureKind.Conduit)
+        {
+            foreach (var vertex in Session.City.HydroConduits)
+                points.Add(((int)MathF.Round(vertex.X), (int)MathF.Round(vertex.Y)));
+        }
+
+        var visible = VisibleCellRange(Session.City.Width, Session.City.Height, pixels, zoom);
+        var radius = 5.5f / zoom;
+        var ring = radius + 1.6f / zoom;
+        foreach (var (x, y) in points)
+        {
+            if (x < visible.X0 || y < visible.Y0 || x > visible.X1 || y > visible.Y1)
+                continue;
+            var at = new Vector2(x, y) * pixels;
+            item.DrawCircle(at, ring, new Color(0.15f, 0.12f, 0.05f, 0.95f));
+            item.DrawCircle(at, radius, new Color(1f, 0.86f, 0.18f, 1f));
+        }
+    }
+
+    private void DrawDamNodes(CanvasItem item, float pixels, float zoom)
+    {
+        var points = new List<Vector2>();
+        foreach (var stroke in Session.City.Infrastructure.Strokes(InfrastructureKind.Dam))
+        {
+            points.Add(new Vector2(stroke.X0, stroke.Y0));
+            points.Add(new Vector2(stroke.X1, stroke.Y1));
+        }
+
+        if (Session.DamOriginX is float originX && Session.DamOriginY is float originY)
+            points.Add(new Vector2(originX, originY));
+
+        var visible = VisibleCellRange(Session.City.Width, Session.City.Height, pixels, zoom);
+        var radius = 5.5f / zoom;
+        var ring = radius + 1.6f / zoom;
+        foreach (var point in points)
+        {
+            if (point.X < visible.X0 || point.Y < visible.Y0 || point.X > visible.X1 || point.Y > visible.Y1)
+                continue;
+            var at = point * pixels;
+            item.DrawCircle(at, ring, new Color(0.15f, 0.12f, 0.05f, 0.95f));
+            item.DrawCircle(at, radius, new Color(1f, 0.86f, 0.18f, 1f));
+        }
+    }
+
+    private List<InfrastructureLink> VisibleInfrastructure(InfrastructureLink? extra = null)
+    {
+        var links = new List<InfrastructureLink>(Session.City.Infrastructure.Links());
+        foreach (var span in Session.OpenTrace)
+            links.Add(new InfrastructureLink(span.Kind, span.X0, span.Y0, span.X1, span.Y1));
+        if (extra is { } more)
+            links.Add(more);
+        return links;
+    }
+
+    private void DrawOffset(CanvasItem item, InfrastructureLink link, IReadOnlyList<InfrastructureLink> all, float pixels, float zoom)
+    {
+        var pitch = 11f / (pixels * zoom);
+        var returning = 28f / (pixels * zoom);
+        var stroke = InfrastructureOffset.Stroke(link, all, pitch, returning);
+        Vector2[] points;
+        if (stroke.Count < 2)
+        {
+            points = [new Vector2(link.X0, link.Y0) * pixels, new Vector2(link.X1, link.Y1) * pixels];
+        }
+        else
+        {
+            points = new Vector2[stroke.Count];
+            for (var index = 0; index < stroke.Count; index++)
+                points[index] = new Vector2(stroke[index].X, stroke[index].Y) * pixels;
+        }
+
+        if (link.Kind == InfrastructureKind.Railway)
+        {
+            DrawRailway(item, points, zoom);
+            return;
+        }
+
+        var color = InfrastructureColor(link.Kind);
+        var width = InfrastructureWidth(link.Kind) / zoom;
+        if (points.Length < 2)
+            return;
+        if (points.Length == 2)
+            item.DrawLine(points[0], points[1], color, width);
+        else
+            item.DrawPolyline(points, color, width);
+    }
+
+    private void DrawRailway(CanvasItem item, Vector2[] points, float zoom)
+    {
+        if (points.Length < 2)
+            return;
+
+        var color = new Color(0.04f, 0.04f, 0.04f, 0.95f);
+        var rail = 1.6f / zoom;
+        var tie = 2.8f / zoom;
+        var tieHalf = 5f / zoom;
+        var spacing = 9f / zoom;
+        item.DrawPolyline(points, color, rail, true);
+
+        var cursor = spacing * 0.5f;
+        for (var index = 0; index < points.Length - 1; index++)
+        {
+            var start = points[index];
+            var delta = points[index + 1] - start;
+            var length = delta.Length();
+            if (length < 0.001f)
+                continue;
+            var direction = delta / length;
+            var perpendicular = new Vector2(-direction.Y, direction.X);
+            if (TryClipToView(start, points[index + 1], out var clippedFrom, out var clippedTo))
+            {
+                var enter = (clippedFrom - start).Dot(direction);
+                var exit = (clippedTo - start).Dot(direction);
+                if (cursor < enter)
+                    cursor += Mathf.Ceil((enter - cursor) / spacing) * spacing;
+                while (cursor <= exit)
+                {
+                    var at = start + direction * cursor;
+                    item.DrawLine(at - perpendicular * tieHalf, at + perpendicular * tieHalf, color, tie, true);
+                    cursor += spacing;
+                }
+            }
+
+            cursor -= length;
+        }
+    }
+
+    private static float InfrastructureWidth(InfrastructureKind kind) => kind switch
+    {
+        InfrastructureKind.Highway => 7f,
+        InfrastructureKind.Dam => 6f,
+        InfrastructureKind.Conduit => 5f,
+        _ => 4f,
+    };
+
+    private static Color InfrastructureColor(InfrastructureKind kind) => kind switch
+    {
+        InfrastructureKind.Aqueduct => new Color(0.25f, 0.62f, 0.78f, 0.95f),
+        InfrastructureKind.Highway => new Color(0.90f, 0.55f, 0.18f, 0.95f),
+        InfrastructureKind.PowerGrid => new Color(0.95f, 0.84f, 0.22f, 0.95f),
+        InfrastructureKind.Dam => new Color(0.78f, 0.64f, 0.42f, 0.95f),
+        InfrastructureKind.Conduit => new Color(0.35f, 0.78f, 0.95f, 0.95f),
+        InfrastructureKind.Railway => new Color(0.04f, 0.04f, 0.04f, 0.95f),
+        _ => new Color(0.72f, 0.74f, 0.78f, 0.95f),
+    };
+
+    private static Vector2[][] PlaceLines(IReadOnlyList<Vector2[]> lines, Rect2 bounds)
+    {
+        var placed = new Vector2[lines.Count][];
+        for (var lineIndex = 0; lineIndex < lines.Count; lineIndex++)
+        {
+            var line = lines[lineIndex];
+            var points = new Vector2[line.Length];
+            for (var index = 0; index < line.Length; index++)
+            {
+                var point = line[index];
+                points[index] = new Vector2(bounds.Position.X + point.X * bounds.Size.X, bounds.Position.Y + point.Y * bounds.Size.Y);
+            }
+
+            placed[lineIndex] = points;
+        }
+
+        return placed;
     }
 
     private void DrawPlate(CanvasItem item)
@@ -305,9 +938,6 @@ public partial class WorldCanvas : Node2D
         DrawBlock(item, Session.Editing);
     }
 
-    /// <summary>
-    /// Lines whose width is kept constant on screen. Zoom redraws only this layer.
-    /// </summary>
     private void DrawGuides(CanvasItem item)
     {
         var template = Session.Editing;
@@ -329,20 +959,25 @@ public partial class WorldCanvas : Node2D
         if (template == null)
             return;
         DrawRoads(item, template.Roads, ToColor(CellPalette.Road));
-        DrawJunctionMarks(item, template, ViewScale.CellPixels);
         DrawBorderLinks(item, template, ViewScale.CellPixels);
     }
 
     private void RefreshZoomLayers()
     {
         if (Session.Mode == EditorMode.City)
+        {
             _backdrop.QueueRedraw();
+            _network.QueueRedraw();
+        }
         else
             _guides.QueueRedraw();
     }
 
     public void DrawGhost(Node2D overlay)
     {
+        if (Session.Mode == EditorMode.City)
+            DrawCityPlanGhost(overlay);
+
         if (_hasMouse && Session.Editing != null && Session.Tool is PaintTool.Building or PaintTool.Empty)
         {
             var point = WorldPoint(_localMouse);
@@ -445,6 +1080,12 @@ public partial class WorldCanvas : Node2D
         if (stamp == null || !TryCell(_localMouse, out var x, out var y))
             return;
 
+        if (Session.Mode == EditorMode.City && Session.TryCityBlockOrigin(x, y, out var originX, out var originY))
+        {
+            x = originX;
+            y = originY;
+        }
+
         var legal = Session.Mode == EditorMode.City
             ? StampRules.CanPlaceIntoCity(Session.City, Session.Library, stamp.Id, x, y, out _)
             : Session.Editing != null && StampRules.CanPlaceIntoTemplate(Session.Editing, Session.Library, stamp.Id, x, y, Session.Mirror, out _);
@@ -526,8 +1167,18 @@ public partial class WorldCanvas : Node2D
         var flat = color;
         flat.A *= alpha;
         var tint = new Color(1f, 1f, 1f, flat.A);
+        var asphalt = ToColor(CellPalette.Road);
+        asphalt.A = flat.A;
+        var sidewalk = ToColor(CellPalette.Sidewalk);
+        sidewalk.A = flat.A;
         var filter = item.TextureFilter;
         item.TextureFilter = CanvasItem.TextureFilterEnum.LinearWithMipmaps;
+        var world = joined ?? roads;
+        var drawn = new bool[world.Count];
+        for (var i = 0; i < world.Count; i++)
+            drawn[i] = joined == null || RoadsMatch(roads, world[i]);
+        IntersectionLayout.Plan(world, Sidewalks(world), out var slices, out var openings, out var corners);
+
         foreach (var joint in RoadGeometry.Joints(roads, joined))
         {
             RoadLine? widest = null;
@@ -545,41 +1196,96 @@ public partial class WorldCanvas : Node2D
                 item.DrawCircle(new Vector2(joint.X, joint.Y) * ViewScale.CellPixels, joint.RadiusCells * ViewScale.CellPixels, flat);
         }
 
-        foreach (var line in roads)
+        foreach (var opening in openings)
         {
+            if (opening.Road < 0 || opening.Road >= drawn.Length || !drawn[opening.Road])
+                continue;
+            DrawPolygonOn(item, opening.Polygon, asphalt);
+        }
+
+        foreach (var slice in slices)
+        {
+            if (slice.Road < 0 || slice.Road >= drawn.Length || !drawn[slice.Road])
+                continue;
+            var line = world[slice.Road];
             if (RoadTextures.Texture(line.DesignId) is { } texture)
-                DrawRibbon(item, line, texture, tint);
+                DrawRibbon(item, line, texture, tint, slice.Along0, slice.Along1);
             else
-                DrawPolygonOn(item, RoadGeometry.Corners(line), flat);
+                DrawPolygonOn(item, RibbonCorners(line, slice.Along0, slice.Along1), flat);
+        }
+
+        foreach (var corner in corners)
+        {
+            var showA = corner.RoadA >= 0 && corner.RoadA < drawn.Length && drawn[corner.RoadA];
+            var showB = corner.RoadB >= 0 && corner.RoadB < drawn.Length && drawn[corner.RoadB];
+            if (showA || showB)
+                DrawPolygonOn(item, corner.Polygon, sidewalk);
         }
 
         item.TextureFilter = filter;
     }
 
-    private static void DrawRibbon(CanvasItem item, RoadLine line, Texture2D texture, Color tint)
+    private SidewalkDepth[] Sidewalks(IReadOnlyList<RoadLine> roads)
     {
-        if (!RoadPattern.TryAxes(line, out var length, out var ax, out var ay, out var px, out var py))
+        var dress = new SidewalkDepth[roads.Count];
+        for (var i = 0; i < roads.Count; i++)
+            dress[i] = RoadTextures.SidewalkOf(roads[i].DesignId);
+        return dress;
+    }
+
+    private static bool RoadsMatch(IReadOnlyList<RoadLine> roads, RoadLine line)
+    {
+        foreach (var road in roads)
+        {
+            if (road.X0 == line.X0 && road.Y0 == line.Y0 && road.X1 == line.X1 && road.Y1 == line.Y1
+                && road.DesignId == line.DesignId
+                && Math.Abs(road.ThicknessMeters - line.ThicknessMeters) < 0.01f)
+                return true;
+        }
+
+        return false;
+    }
+
+    private static (float X, float Y)[] RibbonCorners(RoadLine line, float along0, float along1)
+    {
+        if (!RoadPattern.TryAxes(line, out _, out var ax, out var ay, out var px, out var py))
+            return Array.Empty<(float, float)>();
+        var half = line.HalfWidthCells;
+        (float X, float Y) At(float along, float side) => (
+            line.X0 + ax * along + px * side,
+            line.Y0 + ay * along + py * side);
+        return new[] { At(along0, half), At(along1, half), At(along1, -half), At(along0, -half) };
+    }
+
+    private static void DrawRibbon(CanvasItem item, RoadLine line, Texture2D texture, Color tint, float along0, float along1)
+    {
+        if (!RoadPattern.TryAxes(line, out _, out var ax, out var ay, out var px, out var py))
+            return;
+        if (along1 - along0 < 1e-4f)
             return;
         var half = line.HalfWidthCells;
         var pixels = ViewScale.CellPixels;
         var periodCells = texture.GetHeight() / RoadPattern.PixelsPerMeter / SimConstants.CellSizeMeters;
         if (periodCells < 1e-3f)
-            periodCells = length;
-        var count = Math.Max(1, (int)Math.Ceiling(length / periodCells - 1e-4f));
-        for (var i = 0; i < count; i++)
+            periodCells = along1 - along0;
+        var along = along0;
+        while (along < along1 - 1e-4f)
         {
-            var a0 = Math.Min(i * periodCells, length);
-            var a1 = Math.Min((i + 1f) * periodCells, length);
-            if (a1 - a0 < 1e-4f)
-                continue;
-            var v1 = (a1 - a0) / periodCells;
-            Vector2 At(float along, float side) => new(
-                (line.X0 + ax * along + px * side) * pixels,
-                (line.Y0 + ay * along + py * side) * pixels);
-            var points = new[] { At(a0, half), At(a1, half), At(a1, -half), At(a0, -half) };
-            var uvs = new[] { new Vector2(0f, 0f), new Vector2(0f, v1), new Vector2(1f, v1), new Vector2(1f, 0f) };
+            var periodIndex = Math.Floor(along / periodCells);
+            var boundary = (periodIndex + 1d) * periodCells;
+            var next = (float)Math.Min(along1, boundary);
+            if (next - along < 1e-4f)
+                break;
+            var v0 = (float)(along / periodCells - periodIndex);
+            var v1 = v0 + (next - along) / periodCells;
+            Vector2 At(float distance, float side) => new(
+                (line.X0 + ax * distance + px * side) * pixels,
+                (line.Y0 + ay * distance + py * side) * pixels);
+            var points = new[] { At(along, half), At(next, half), At(next, -half), At(along, -half) };
+            var uvs = new[] { new Vector2(0f, v0), new Vector2(0f, v1), new Vector2(1f, v1), new Vector2(1f, v0) };
             var colors = new[] { tint, tint, tint, tint };
             item.DrawPolygon(points, colors, uvs, texture);
+            along = next;
         }
     }
 
@@ -638,19 +1344,6 @@ public partial class WorldCanvas : Node2D
         item.DrawPolygon(points, colors);
     }
 
-    private void DrawJunctionMarks(CanvasItem item, BlockTemplate template, float size)
-    {
-        if (size < 4)
-            return;
-        var inner = Mathf.Max(2f, size * 0.35f);
-        var color = ToColor(CellPalette.Intersection);
-        foreach (var (x, y) in RoadGeometry.Junctions(template.Roads))
-        {
-            var origin = new Vector2(x * size - inner / 2f, y * size - inner / 2f);
-            item.DrawRect(new Rect2(origin, new Vector2(inner, inner)), color, true);
-        }
-    }
-
     private void DrawBorderLinks(CanvasItem item, BlockTemplate template, float size)
     {
         var radius = Mathf.Max(3f, size * 0.32f);
@@ -659,15 +1352,71 @@ public partial class WorldCanvas : Node2D
             item.DrawCircle(new Vector2(x, y) * size, radius, color);
     }
 
-    private void DrawGrid(CanvasItem item, int cellsWide, int cellsHigh, int step)
+    private void DrawCityGrid(CanvasItem item, int cellsWide, int cellsHigh)
+    {
+        var zoom = Mathf.Max(_camera.Zoom.X, 0.0001f);
+        var pixels = ViewScale.CellPixels;
+        var step = SimConstants.BlockCells;
+        var gap = step * pixels * zoom;
+        var alpha = Mathf.Clamp((gap - 4f) / 18f, 0f, 1f) * 0.82f;
+        if (alpha < 0.03f)
+            return;
+
+        var ink = ToColor(CellPalette.Grid);
+        var color = new Color(ink.R, ink.G, ink.B, alpha);
+        var width = 1.15f / zoom;
+        var visible = VisibleCellRange(cellsWide, cellsHigh, pixels, zoom);
+        DrawBlockLines(item, visible.X0, visible.X1, step, cellsWide, cellsHigh, pixels, vertical: true, color, width);
+        DrawBlockLines(item, visible.Y0, visible.Y1, step, cellsWide, cellsHigh, pixels, vertical: false, color, width);
+    }
+
+    private (int X0, int Y0, int X1, int Y1) VisibleCellRange(int cellsWide, int cellsHigh, float pixels, float zoom)
+    {
+        var half = ViewSize() * 0.5f / zoom;
+        var margin = 8f / zoom;
+        var min = _camera.Position - half - new Vector2(margin, margin);
+        var max = _camera.Position + half + new Vector2(margin, margin);
+        return (
+            Mathf.Clamp(Mathf.FloorToInt(min.X / pixels), 0, cellsWide),
+            Mathf.Clamp(Mathf.FloorToInt(min.Y / pixels), 0, cellsHigh),
+            Mathf.Clamp(Mathf.CeilToInt(max.X / pixels), 0, cellsWide),
+            Mathf.Clamp(Mathf.CeilToInt(max.Y / pixels), 0, cellsHigh));
+    }
+
+    private void DrawBlockLines(
+        CanvasItem item,
+        int firstCell,
+        int lastCell,
+        int step,
+        int cellsWide,
+        int cellsHigh,
+        float pixels,
+        bool vertical,
+        Color color,
+        float width)
+    {
+        var start = firstCell - firstCell % step;
+        var length = (vertical ? cellsHigh : cellsWide) * pixels;
+        for (var cell = start; cell <= lastCell; cell += step)
+        {
+            var at = cell * pixels;
+            var from = vertical ? new Vector2(at, 0) : new Vector2(0, at);
+            var to = vertical ? new Vector2(at, length) : new Vector2(length, at);
+            if (!TryClipToView(from, to, out var clippedFrom, out var clippedTo))
+                continue;
+            item.DrawLine(clippedFrom, clippedTo, color, width);
+        }
+    }
+
+    private void DrawGrid(CanvasItem item, int cellsWide, int cellsHigh, int step, Color? color = null)
     {
         var pixels = ViewScale.CellPixels;
-        var color = ToColor(CellPalette.Grid);
+        var line = color ?? ToColor(CellPalette.Grid);
         var width = ScreenLineWidth(1f);
         for (var x = 0; x <= cellsWide; x += step)
-            item.DrawLine(new Vector2(x * pixels, 0), new Vector2(x * pixels, cellsHigh * pixels), color, width);
+            item.DrawLine(new Vector2(x * pixels, 0), new Vector2(x * pixels, cellsHigh * pixels), line, width);
         for (var y = 0; y <= cellsHigh; y += step)
-            item.DrawLine(new Vector2(0, y * pixels), new Vector2(cellsWide * pixels, y * pixels), color, width);
+            item.DrawLine(new Vector2(0, y * pixels), new Vector2(cellsWide * pixels, y * pixels), line, width);
     }
 
     private float ScreenLineWidth(float screenPixels) =>
@@ -737,11 +1486,44 @@ public partial class WorldCanvas : Node2D
         _camera.Position = world * 0.5f;
         var outside = (MapRulerState.OffsetCells + MapRulerState.ThicknessCells) * 2f * ViewScale.CellPixels;
         var framed = world + Vector2.One * outside;
-        var zoomX = view.X / (framed.X * 1.12f);
-        var zoomY = view.Y / (framed.Y * 1.12f);
+        var pad = Session.Mode == EditorMode.City ? 1.22f : 1.12f;
+        var zoomX = view.X / (framed.X * pad);
+        var zoomY = view.Y / (framed.Y * pad);
         var zoom = Mathf.Clamp(Mathf.Min(zoomX, zoomY), ViewScale.MinZoom, ViewScale.MaxZoom);
         _camera.Zoom = new Vector2(zoom, zoom);
         RefreshZoomLayers();
+    }
+
+    public bool PointerOverValue(Vector2 globalPosition) =>
+        OverValue(Info, globalPosition) || OverValue(HydroMenu, globalPosition);
+
+    private static bool OverValue(Control? control, Vector2 globalPosition)
+    {
+        if (control is not { Visible: true })
+            return false;
+        if (control is Slider or SpinBox or LineEdit)
+            return control.GetGlobalRect().HasPoint(globalPosition);
+        foreach (var child in control.GetChildren())
+        {
+            if (child is Control nested && OverValue(nested, globalPosition))
+                return true;
+        }
+
+        return false;
+    }
+
+    public void ZoomAt(Vector2 globalPosition, bool zoomIn)
+    {
+        if (Host == null)
+            return;
+        _localMouse = Host.GetGlobalTransformWithCanvas().AffineInverse() * globalPosition;
+        if (TryRuler(_localMouse, out var horizontal))
+        {
+            AdjustRulerSpacing(horizontal, zoomIn ? -1 : 1);
+            return;
+        }
+
+        ZoomBy(zoomIn ? 1.15f : 1f / 1.15f);
     }
 
     private void ZoomBy(float factor)
@@ -752,12 +1534,163 @@ public partial class WorldCanvas : Node2D
             return;
 
         _autoFrame = false;
+        CloseJunctionMenu();
         var before = ScreenToWorld(_localMouse, oldZoom);
         _camera.Zoom = new Vector2(newZoom, newZoom);
         var after = ScreenToWorld(_localMouse, newZoom);
         _camera.Position += before - after;
         ClampCamera();
         RefreshZoomLayers();
+    }
+
+    public bool CloseJunctionMenu()
+    {
+        if (JunctionMenu is not { Visible: true })
+            return false;
+        JunctionMenu.Close();
+        return true;
+    }
+
+    public bool CloseInfo()
+    {
+        ClearFillPreview();
+        if (Info is not { Visible: true })
+            return false;
+        Info.Close();
+        return true;
+    }
+
+    public bool CloseHydroMenu()
+    {
+        if (HydroMenu is not { Visible: true })
+            return false;
+        HydroMenu.Close();
+        return true;
+    }
+
+    private bool TryDamTarget(float x, float y, out InfrastructureStroke dam)
+    {
+        var zoom = Math.Max(_camera.Zoom.X, 0.001f);
+        var reach = 12f / (zoom * ViewScale.CellPixels);
+        var grid = Session.City.HalfBlockAltitudes;
+        var best = reach;
+        var found = false;
+        dam = default;
+        foreach (var candidate in Session.City.Infrastructure.Strokes(InfrastructureKind.Dam))
+        {
+            var side = _damBend.TryGetValue(BendKey(candidate), out var known)
+                ? known
+                : DamArch.Guess(grid, candidate.X0, candidate.Y0, candidate.X1, candidate.Y1);
+            if (!DamFace.TryHit(grid, candidate.X0, candidate.Y0, candidate.X1, candidate.Y1, side.X, side.Y, x, y, best, out var distance) || distance >= best && found)
+                continue;
+            best = distance;
+            dam = candidate;
+            found = true;
+        }
+
+        if (found)
+            return true;
+        return Reservoir.TryOwner(_damWater, x, y, out dam);
+    }
+
+    private void InspectHere()
+    {
+        if (!TryMapPoint(_localMouse, out var cellX, out var cellY))
+        {
+            CloseInfo();
+            CloseHydroMenu();
+            return;
+        }
+
+        if (Session.TryHydroAt(cellX, cellY, out var plant))
+        {
+            CloseInfo();
+            HydroMenu?.Open(plant, Session.HydroReport(plant), _localMouse, ViewSize());
+            return;
+        }
+
+        CloseHydroMenu();
+        var zoom = Math.Max(_camera.Zoom.X, 0.001f);
+        var reach = 12f / (zoom * ViewScale.CellPixels);
+        var inspected = Session.TryInspect(cellX, cellY, reach, out var title, out var lines, out var damFrom, out var damTo, out var damName);
+        if (!inspected && Reservoir.TryOwner(_damWater, cellX, cellY, out var lakeDam))
+            inspected = Session.TryInspectStroke(lakeDam, out title, out lines, out damFrom, out damTo, out damName);
+        if (!inspected)
+        {
+            CloseInfo();
+            return;
+        }
+
+        ClearFillPreview();
+        if (damFrom >= 0)
+        {
+            FillSlice[] slices = [];
+            var stroke = default(InfrastructureStroke);
+            if (Session.TryDamStroke(damFrom, damTo, out stroke) && Session.City.HalfBlockAltitudes is { } grid)
+            {
+                slices = Reservoir.Slices(grid, stroke);
+                Session.ApplyDamCapacity(damFrom, damTo, Reservoir.VolumeBelow(slices, 0), lines);
+            }
+            var shown = stroke;
+            Info?.Open(title, lines, _localMouse, ViewSize(), damName, name => Session.SetDamName(damFrom, damTo, name), slices, index => ShowFill(shown, slices, index));
+        }
+        else
+            Info?.Open(title, lines, _localMouse, ViewSize());
+    }
+
+    private void ShowFill(InfrastructureStroke dam, FillSlice[] slices, int index)
+    {
+        if ((uint)index >= (uint)slices.Length)
+            return;
+        _fillDam = dam;
+        _fillLakes = slices[index].Lakes;
+        _fillLevel = slices[index].LevelMeters;
+        _reservoirStamp = "";
+        EnsureReservoir();
+    }
+
+    private void ClearFillPreview()
+    {
+        if (_fillDam == null)
+            return;
+        _fillDam = null;
+        _fillLakes = [];
+        _fillLevel = 0f;
+        _reservoirStamp = "";
+        EnsureReservoir();
+    }
+
+    private bool TryHitHighwayJunction(Vector2 local, out int x, out int y, out int legs)
+    {
+        x = 0;
+        y = 0;
+        legs = 0;
+        var links = Session.City.Infrastructure.Links();
+        var best = 12f * 12f;
+        var hit = false;
+        foreach (var node in Session.City.Infrastructure.Nodes)
+        {
+            var count = HighwayJunctions.Legs(links, node.X, node.Y);
+            if (count < 3)
+                continue;
+            var delta = WorldToScreen(node.X, node.Y) - local;
+            if (delta.LengthSquared() > best)
+                continue;
+            best = delta.LengthSquared();
+            x = node.X;
+            y = node.Y;
+            legs = count;
+            hit = true;
+        }
+
+        return hit;
+    }
+
+    private Vector2 WorldToScreen(int cellX, int cellY)
+    {
+        var world = new Vector2(cellX, cellY) * ViewScale.CellPixels;
+        var zoom = Math.Max(_camera.Zoom.X, 0.001f);
+        return (world - _camera.Position) * zoom + ViewSize() * 0.5f;
     }
 
     private Vector2 ScreenToWorld(Vector2 localPixel, float zoom)
@@ -772,6 +1705,335 @@ public partial class WorldCanvas : Node2D
             return Host.Size;
         var size = GetViewportRect().Size;
         return size.X > 10 ? size : new Vector2(1100, 800);
+    }
+
+    private void DrawCityPlanGhost(Node2D overlay)
+    {
+        if (!_hasMouse)
+            return;
+
+        if (Session.Tool == PaintTool.ZonePlace && Session.PlacingZoneId != null && TryCell(_localMouse, out var x, out var y))
+        {
+            var legal = Session.ZoneFits(x, y, out _);
+            var fill = ToColor(CellPalette.For(Cell.Building(1, Session.PlacingZoneUse)));
+            fill.A = legal ? 0.4f : 0.28f;
+            if (!legal)
+                fill = new Color(0.86f, 0.32f, 0.28f, 0.35f);
+            var pixels = ViewScale.CellPixels;
+            var rect = new Rect2(x * pixels, y * pixels, Session.PlacingZoneWide * pixels, Session.PlacingZoneHigh * pixels);
+            overlay.DrawRect(rect, fill, true);
+            overlay.DrawRect(rect, legal ? new Color(fill.R, fill.G, fill.B, 0.9f) : new Color(0.92f, 0.45f, 0.4f, 0.9f), false, 2f / Math.Max(_camera.Zoom.X, 0.001f));
+            return;
+        }
+
+        if (Session.Tool == PaintTool.AreaDelete && TryMeasureVertex(_localMouse, out var areaX, out var areaY)
+            && Session.TryPreviewArea(areaX, areaY, out var left, out var top, out var right, out var bottom))
+        {
+            var pixels = ViewScale.CellPixels;
+            var rect = new Rect2(left * pixels, top * pixels, (right - left) * pixels, (bottom - top) * pixels);
+            overlay.DrawRect(rect, new Color(0.86f, 0.32f, 0.28f, 0.28f), true);
+            overlay.DrawRect(rect, new Color(0.92f, 0.45f, 0.4f, 0.95f), false, 2f / Math.Max(_camera.Zoom.X, 0.001f));
+            return;
+        }
+
+        if (Session.Tool == PaintTool.Infrastructure && Session.PlacingInfrastructure == InfrastructureKind.Dam)
+        {
+            if (TryMapPoint(_localMouse, out var aimX, out var aimY))
+                DrawDamGhost(overlay, aimX, aimY);
+            return;
+        }
+
+        if (Session.Tool == PaintTool.Infrastructure && Session.PlacingInfrastructure == InfrastructureKind.Conduit)
+        {
+            DrawHydroGhost(overlay);
+            return;
+        }
+
+        if (Session.Tool == PaintTool.Infrastructure && TryMeasureVertex(_localMouse, out var cornerX, out var cornerY)
+            && Session.TryPreviewTrace(cornerX, cornerY, out var span))
+        {
+            var pixels = ViewScale.CellPixels;
+            var preview = new InfrastructureLink(span.Kind, span.X0, span.Y0, span.X1, span.Y1);
+            DrawOffset(overlay, preview, VisibleInfrastructure(preview), pixels, Math.Max(_camera.Zoom.X, 0.001f));
+            if (TryStretchChange(span.X0, span.Y0, span.X1, span.Y1, out var change))
+                DrawElevationTip(overlay, change);
+        }
+    }
+
+    private void DrawHydroGhost(Node2D overlay)
+    {
+        var pixels = ViewScale.CellPixels;
+        var zoom = Math.Max(_camera.Zoom.X, 0.001f);
+        if (!Session.HasHydroOrigin && !Session.HasTraceOrigin && TryMapPoint(_localMouse, out var mapX, out var mapY)
+            && Session.TryHydroFootprint(mapX, mapY, out var originX, out var originY))
+            DrawHydroMark(overlay, originX, originY, pixels, zoom, 0.45f);
+
+        if (!TryMeasureVertex(_localMouse, out var cornerX, out var cornerY)
+            || !Session.TryPreviewConduit(cornerX, cornerY, out var span))
+            return;
+
+        var endX = (float)span.X1;
+        var endY = (float)span.Y1;
+        if (HydroRoute.TryClip([span], Session.City.Infrastructure.Strokes(InfrastructureKind.Dam), out var clipped))
+        {
+            endX = clipped[^1].X;
+            endY = clipped[^1].Y;
+        }
+
+        var color = InfrastructureColor(InfrastructureKind.Conduit);
+        overlay.DrawLine(
+            new Vector2(span.X0, span.Y0) * pixels,
+            new Vector2(endX, endY) * pixels,
+            new Color(color.R, color.G, color.B, 0.55f),
+            InfrastructureWidth(InfrastructureKind.Conduit) / zoom,
+            true);
+        if (TryStretchChange(span.X0, span.Y0, span.X1, span.Y1, out var change))
+            DrawElevationTip(overlay, change);
+    }
+
+    private void DrawHydro(CanvasItem item, float pixels, float zoom)
+    {
+        foreach (var plant in Session.City.HydroPlants)
+            DrawHydroMark(item, plant.X, plant.Y, pixels, zoom, 1f);
+
+        var color = InfrastructureColor(InfrastructureKind.Conduit);
+        var width = InfrastructureWidth(InfrastructureKind.Conduit) / zoom;
+        foreach (var chain in HydroCut.Chains(Session.City.HydroConduits))
+        {
+            if (chain.Length < 2)
+                continue;
+            var points = new Vector2[chain.Length];
+            for (var index = 0; index < chain.Length; index++)
+                points[index] = new Vector2(chain[index].X, chain[index].Y) * pixels;
+            item.DrawPolyline(points, color, width, true);
+        }
+    }
+
+    private static void DrawHydroMark(CanvasItem item, int originX, int originY, float pixels, float zoom, float alpha)
+    {
+        var size = SimConstants.InfrastructureCells * pixels;
+        var rect = new Rect2(originX * pixels, originY * pixels, size, size);
+        var fill = new Color(0.10f, 0.32f, 0.42f, 0.92f * alpha);
+        var edge = new Color(0.45f, 0.86f, 0.95f, 0.95f * alpha);
+        var turbine = new Color(0.72f, 0.93f, 0.96f, alpha);
+        var bolt = new Color(0.95f, 0.84f, 0.22f, alpha);
+        item.DrawRect(rect, fill, true);
+        item.DrawRect(rect, edge, false, Math.Max(1f, 2f / zoom));
+
+        var center = new Vector2(rect.Position.X + size * 0.40f, rect.Position.Y + size * 0.54f);
+        var radius = size * 0.22f;
+        var line = Math.Max(1f, 2f / zoom);
+        item.DrawArc(center, radius, 0f, MathF.Tau, 28, turbine, line, true);
+        item.DrawCircle(center, radius * 0.18f, turbine);
+        for (var blade = 0; blade < 6; blade++)
+        {
+            var angle = blade * MathF.Tau / 6f - 0.4f;
+            var inner = center + new Vector2(MathF.Cos(angle), MathF.Sin(angle)) * radius * 0.28f;
+            var outer = center + new Vector2(MathF.Cos(angle + 0.55f), MathF.Sin(angle + 0.55f)) * radius * 0.92f;
+            item.DrawLine(inner, outer, turbine, line, true);
+        }
+
+        var boltCenter = new Vector2(rect.Position.X + size * 0.74f, rect.Position.Y + size * 0.42f);
+        var boltScale = size * 0.16f;
+        Vector2[] shape =
+        [
+            new(0.05f, -1f),
+            new(-0.55f, 0.05f),
+            new(-0.08f, 0.05f),
+            new(-0.28f, 1f),
+            new(0.55f, -0.08f),
+            new(0.08f, -0.08f),
+        ];
+        var polygon = new Vector2[shape.Length];
+        for (var index = 0; index < shape.Length; index++)
+            polygon[index] = boltCenter + shape[index] * boltScale;
+        var colors = new Color[polygon.Length];
+        Array.Fill(colors, bolt);
+        item.DrawPolygon(polygon, colors);
+    }
+
+    private void DrawDamGhost(Node2D overlay, float aimX, float aimY)
+    {
+        if (Session.DamOriginX is not float originX || Session.DamOriginY is not float originY)
+            return;
+
+        var pixels = ViewScale.CellPixels;
+        var zoom = Math.Max(_camera.Zoom.X, 0.001f);
+        var origin = new Vector2(originX, originY) * pixels;
+        var color = InfrastructureColor(InfrastructureKind.Dam);
+        overlay.DrawArc(origin, 8f / zoom, 0f, MathF.Tau, 24, new Color(color.R, color.G, color.B, 0.8f), 2f / zoom, true);
+        if (!Session.TryPreviewDam(aimX, aimY, out var endX, out var endY))
+            return;
+
+        var side = DamArch.Guess(Session.City.HalfBlockAltitudes, originX, originY, endX, endY);
+        DrawDamArc(overlay, Session.City.HalfBlockAltitudes, originX, originY, endX, endY, side, pixels, zoom, 0.72f, null);
+        var cells = MathF.Sqrt((endX - originX) * (endX - originX) + (endY - originY) * (endY - originY));
+        var note = DamLength(cells * SimConstants.CellSizeMeters);
+        if (Session.City.HalfBlockAltitudes is { } altitudes)
+            note = $"{note} · {DamLength(Reservoir.MaximumHeight(altitudes, originX, originY, endX, endY))} high";
+        DrawCursorNote(overlay, note);
+    }
+
+    private static void DrawDamArc(CanvasItem item, HalfBlockAltitudes? grid, float x0, float y0, float x1, float y1, (float X, float Y) side, float pixels, float zoom, float alpha, string? name)
+    {
+        var crest = 0f;
+        var thalweg = 0f;
+        var known = grid != null && Reservoir.TryElevations(grid, x0, y0, x1, y1, out crest, out thalweg);
+
+        if (grid != null && known && crest > thalweg)
+            DrawDamFaces(item, DamFace.Polygons(grid, x0, y0, x1, y1, side.X, side.Y), pixels, thalweg, crest, alpha);
+
+        var crestColor = DamShade(crest, thalweg, MathF.Max(crest, thalweg + 1f), alpha);
+        var width = 2.4f / Math.Max(zoom, 0.001f);
+        var run = new List<Vector2>();
+        var steps = 48;
+        void Flush()
+        {
+            if (run.Count >= 2)
+                item.DrawPolyline(run.ToArray(), crestColor, width, true);
+            run.Clear();
+        }
+
+        for (var step = 0; step <= steps; step++)
+        {
+            var t = step / (float)steps;
+            var point = DamArch.At(x0, y0, x1, y1, side.X, side.Y, t);
+            var buried = grid != null && grid.TrySample(point.X, point.Y, out var ground) && crest <= ground;
+            if (buried)
+            {
+                Flush();
+                continue;
+            }
+
+            run.Add(new Vector2(point.X, point.Y) * pixels);
+        }
+
+        Flush();
+        if (string.IsNullOrWhiteSpace(name))
+            return;
+        var font = ThemeDB.FallbackFont;
+        const int fontSize = 18;
+        var textWidth = font.GetStringSize(name, HorizontalAlignment.Left, -1, fontSize).X;
+        var label = DamArch.At(x0, y0, x1, y1, side.X, side.Y, 0.5f);
+        item.DrawSetTransform(new Vector2(label.X, label.Y) * pixels, 0, new Vector2(1f / Math.Max(zoom, 0.001f), 1f / Math.Max(zoom, 0.001f)));
+        item.DrawString(font, new Vector2(-textWidth * 0.5f, -14f), name, HorizontalAlignment.Left, -1, fontSize, new Color(0.97f, 0.94f, 0.84f, 0.95f));
+        item.DrawSetTransform(Vector2.Zero);
+    }
+
+    private static void DrawDamFaces(CanvasItem item, List<DamFace.Vertex[]> faces, float pixels, float thalweg, float crest, float alpha)
+    {
+        if (faces.Count == 0)
+            return;
+
+        var points = new Vector2[faces.Count * 3];
+        var colors = new Color[faces.Count * 3];
+        var indices = new int[faces.Count * 3];
+        var vertex = 0;
+        foreach (var face in faces)
+        {
+            for (var corner = 0; corner < 3; corner++)
+            {
+                points[vertex] = new Vector2(face[corner].X, face[corner].Y) * pixels;
+                colors[vertex] = DamShade(face[corner].Altitude, thalweg, crest, alpha);
+                indices[vertex] = vertex;
+                vertex++;
+            }
+        }
+
+        // DrawPolygon triangulates again from absolute coordinates and rejects these thin triangles.
+        RenderingServer.CanvasItemAddTriangleArray(
+            item.GetCanvasItem(),
+            indices,
+            points,
+            colors,
+            Array.Empty<Vector2>(),
+            Array.Empty<int>(),
+            Array.Empty<float>(),
+            default,
+            -1);
+    }
+
+    private static Color DamShade(float altitude, float thalweg, float crest, float alpha)
+    {
+        var span = MathF.Max(crest - thalweg, 0.001f);
+        var lift = Math.Clamp((altitude - thalweg) / span, 0f, 1f);
+        var low = new Color(0.32f, 0.21f, 0.12f, alpha);
+        var high = new Color(0.90f, 0.74f, 0.44f, alpha);
+        return low.Lerp(high, lift);
+    }
+
+    private static string DamLength(float meters)
+    {
+        var whole = (int)MathF.Round(meters);
+        return whole >= 1000
+            ? string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{whole / 1000f:0.0} km")
+            : $"{whole} m";
+    }
+
+    private void DrawCursorNote(CanvasItem overlay, string text)
+    {
+        var zoom = Math.Max(_camera.Zoom.X, 0.001f);
+        const int fontSize = 22;
+        const float pad = 10f;
+        var font = ThemeDB.FallbackFont;
+        var textWidth = font.GetStringSize(text, HorizontalAlignment.Left, -1, fontSize).X;
+        var lineHeight = font.GetHeight(fontSize);
+        var cursor = ScreenToWorld(_localMouse, zoom);
+        overlay.DrawSetTransform(cursor, 0, new Vector2(1f / zoom, 1f / zoom));
+        var origin = new Vector2(18f, 22f);
+        var box = new Rect2(origin, new Vector2(textWidth + pad * 2f, lineHeight + pad * 2f));
+        overlay.DrawRect(box, new Color(0.08f, 0.09f, 0.11f, 0.92f), true);
+        overlay.DrawRect(box, new Color(0.86f, 0.87f, 0.84f, 0.85f), false, 1.5f);
+        overlay.DrawString(
+            font,
+            origin + new Vector2(pad, pad + font.GetAscent(fontSize)),
+            text,
+            HorizontalAlignment.Left,
+            -1,
+            fontSize,
+            new Color(0.97f, 0.96f, 0.9f));
+        overlay.DrawSetTransform(Vector2.Zero);
+    }
+
+    private bool TryStretchChange(int x0, int y0, int x1, int y1, out ElevationChange change)
+    {
+        var grid = Session.City.HalfBlockAltitudes;
+        if (grid != null && TerrainElevation.TryAlongGrid(grid, x0, y0, x1, y1, out change))
+            return true;
+        return TerrainBackdrop.TryStretchChange(x0, y0, x1, y1, out change);
+    }
+
+    private void DrawElevationTip(CanvasItem overlay, ElevationChange change)
+    {
+        var zoom = Math.Max(_camera.Zoom.X, 0.001f);
+        const int fontSize = 22;
+        const float pad = 10f;
+        var font = ThemeDB.FallbackFont;
+        var lines = new[] { change.TotalText, change.NetText };
+        var width = 0f;
+        foreach (var line in lines)
+            width = Math.Max(width, font.GetStringSize(line, HorizontalAlignment.Left, -1, fontSize).X);
+        var lineHeight = font.GetHeight(fontSize);
+        var cursor = ScreenToWorld(_localMouse, _camera.Zoom.X);
+        overlay.DrawSetTransform(cursor, 0, new Vector2(1f / zoom, 1f / zoom));
+        var origin = new Vector2(18f, 22f);
+        var box = new Rect2(origin, new Vector2(width + pad * 2f, lineHeight * lines.Length + pad * 2f));
+        overlay.DrawRect(box, new Color(0.08f, 0.09f, 0.11f, 0.92f), true);
+        overlay.DrawRect(box, new Color(0.86f, 0.87f, 0.84f, 0.85f), false, 1.5f);
+        var color = new Color(0.97f, 0.96f, 0.9f);
+        for (var index = 0; index < lines.Length; index++)
+        {
+            overlay.DrawString(
+                font,
+                origin + new Vector2(pad, pad + font.GetAscent(fontSize) + lineHeight * index),
+                lines[index],
+                HorizontalAlignment.Left,
+                -1,
+                fontSize,
+                color);
+        }
+
+        overlay.DrawSetTransform(Vector2.Zero);
     }
 
     private void DrawMeasure(Node2D overlay)
@@ -796,10 +2058,32 @@ public partial class WorldCanvas : Node2D
         overlay.DrawCircle(end, mark, color);
 
         var zoom = Math.Max(_camera.Zoom.X, 0.001f);
-        var fontSize = (int)Mathf.Clamp(15f / zoom, 8f, 48f);
-        var box = 96f / zoom;
-        var origin = (start + end) * 0.5f + new Vector2(-box * 0.5f, -8f / zoom);
-        overlay.DrawString(ThemeDB.FallbackFont, origin, segment.Label, HorizontalAlignment.Center, box, fontSize, color);
+        const int fontSize = 22;
+        const float pad = 8f;
+        var font = ThemeDB.FallbackFont;
+        var textWidth = font.GetStringSize(segment.Label, HorizontalAlignment.Left, -1, fontSize).X;
+        var lineHeight = font.GetHeight(fontSize);
+        var box = new Vector2(textWidth + pad * 2f, lineHeight + pad * 2f);
+        overlay.DrawSetTransform((start + end) * 0.5f, 0, new Vector2(1f / zoom, 1f / zoom));
+        var origin = new Vector2(-box.X * 0.5f, -box.Y - 12f);
+        overlay.DrawRect(new Rect2(origin, box), new Color(0.08f, 0.09f, 0.11f, 0.92f), true);
+        overlay.DrawString(
+            font,
+            origin + new Vector2(pad, pad + font.GetAscent(fontSize)),
+            segment.Label,
+            HorizontalAlignment.Left,
+            -1,
+            fontSize,
+            color);
+        overlay.DrawSetTransform(Vector2.Zero);
+    }
+
+    private bool TryMapPoint(Vector2 local, out float x, out float y)
+    {
+        var world = ScreenToWorld(local, _camera.Zoom.X) / ViewScale.CellPixels;
+        x = world.X;
+        y = world.Y;
+        return Session.Mode == EditorMode.City && x >= 0 && y >= 0 && x <= Session.City.Width && y <= Session.City.Height;
     }
 
     private bool TryMeasureVertex(Vector2 local, out int x, out int y)
@@ -816,6 +2100,74 @@ public partial class WorldCanvas : Node2D
         {
             if (TryMeasureVertex(local, out var measureX, out var measureY))
                 Session.TryMeasureClick(measureX, measureY);
+            return;
+        }
+
+        if (Session.Tool == PaintTool.Infrastructure)
+        {
+            if (Session.PlacingInfrastructure == InfrastructureKind.Dam)
+            {
+                if (JunctionMenu is { Visible: true })
+                    JunctionMenu.Close();
+                if (Session.Mode == EditorMode.City && TryMapPoint(local, out var damX, out var damY))
+                    Session.TryPlaceDam(damX, damY);
+                return;
+            }
+
+            if (Session.PlacingInfrastructure == InfrastructureKind.Conduit)
+            {
+                if (Session.Mode == EditorMode.City && TryMapPoint(local, out var hydroX, out var hydroY))
+                {
+                    var zoom = Math.Max(_camera.Zoom.X, 0.001f);
+                    var reach = (InfrastructureWidth(InfrastructureKind.Conduit) * 0.5f + 12f) / zoom / ViewScale.CellPixels;
+                    Session.TryHydroClick(hydroX, hydroY, reach);
+                }
+                return;
+            }
+
+            if (JunctionMenu != null && JunctionMenu.ContainsLocal(local))
+                return;
+
+            if (Session.Mode == EditorMode.City && Session.PlacingInfrastructure == InfrastructureKind.Highway && !Session.HasTraceOrigin
+                && TryHitHighwayJunction(local, out var junctionX, out var junctionY, out var legs))
+            {
+                if (JunctionMenu is { Visible: true } open && open.NodeX == junctionX && open.NodeY == junctionY)
+                {
+                    open.Close();
+                    return;
+                }
+
+                if (JunctionMenu is { Visible: true })
+                    JunctionMenu.Close();
+                var current = Session.TryJunction(junctionX, junctionY, out var stored)
+                    ? HighwayJunctions.Effective(stored, legs)
+                    : HighwayJunctionKind.GradeSeparated;
+                JunctionMenu?.Open(junctionX, junctionY, legs, current, WorldToScreen(junctionX, junctionY), ViewSize());
+                return;
+            }
+
+            if (JunctionMenu is { Visible: true })
+            {
+                JunctionMenu.Close();
+                return;
+            }
+
+            if (Session.Mode == EditorMode.City && TryMeasureVertex(local, out var traceX, out var traceY))
+                Session.TryTraceInfrastructure(traceX, traceY);
+            return;
+        }
+
+        if (Session.Tool == PaintTool.AreaDelete)
+        {
+            if (Session.Mode == EditorMode.City && TryMeasureVertex(local, out var areaX, out var areaY))
+                Session.TryDeleteArea(areaX, areaY);
+            return;
+        }
+
+        if (Session.Tool == PaintTool.ZonePlace)
+        {
+            if (Session.Mode == EditorMode.City && TryCell(local, out var zoneX, out var zoneY))
+                Session.TryPlaceZone(zoneX, zoneY);
             return;
         }
 
@@ -890,7 +2242,13 @@ public partial class WorldCanvas : Node2D
             return;
         }
 
-        var template = Session.Mode == EditorMode.Block ? Session.Editing : null;
+        if (Session.Mode == EditorMode.City)
+        {
+            SetHover(MapCursor.Describe(x, y, Session.City.Width, Session.City.Height, Session.City.HalfBlockAltitudes));
+            return;
+        }
+
+        var template = Session.Editing;
         if (template?.InMargin(x, y) == true)
         {
             SetHover(template.HasEntry(x, y) ? "Entry point" : "Block margin");
@@ -913,6 +2271,7 @@ public partial class WorldCanvas : Node2D
         var cell = !_hasMouse
             ? new GridCell(int.MinValue, int.MinValue)
             : Session.IsRoadTool || Session.Tool == PaintTool.Measure || Session.Tool == PaintTool.Survey
+                || Session.Tool == PaintTool.Infrastructure
                 ? WorldVertex(_localMouse)
                 : WorldCell(_localMouse);
         var tape = Session.MeasureLine;
@@ -929,12 +2288,26 @@ public partial class WorldCanvas : Node2D
             Session.MeasureOriginX ?? int.MinValue,
             Session.MeasureOriginY ?? int.MinValue,
             tape?.X1 ?? int.MinValue,
-            tape?.Y1 ?? int.MinValue);
+            tape?.Y1 ?? int.MinValue,
+            Session.TraceOriginX ?? int.MinValue,
+            Session.TraceOriginY ?? int.MinValue,
+            DamAim(_localMouse).X,
+            DamAim(_localMouse).Y,
+            Session.DamOriginX is float damX ? Mathf.RoundToInt(damX * 32f) : int.MinValue,
+            Session.DamOriginY is float damY ? Mathf.RoundToInt(damY * 32f) : int.MinValue);
         if (_ghostValid && key == _ghostKey)
             return;
         _ghostValid = true;
         _ghostKey = key;
         _overlay.QueueRedraw();
+    }
+
+    private Vector2I DamAim(Vector2 local)
+    {
+        if (!_hasMouse || Session.Tool != PaintTool.Infrastructure || Session.PlacingInfrastructure != InfrastructureKind.Dam || _camera == null)
+            return new Vector2I(int.MinValue, int.MinValue);
+        var world = ScreenToWorld(local, _camera.Zoom.X) / ViewScale.CellPixels;
+        return new Vector2I(Mathf.RoundToInt(world.X * 32f), Mathf.RoundToInt(world.Y * 32f));
     }
 
     private bool TryCell(Vector2 local, out int x, out int y, bool allowMargin = false)
@@ -1035,7 +2408,85 @@ public partial class WorldCanvas : Node2D
         var line = new Color(0.78f, 0.84f, 0.8f, 0.85f);
         var width = ScreenLineWidth(1.5f);
         foreach (var point in ring)
-            item.DrawLine(center, point, line, width);
+            DrawVisibleLine(item, center, point, line, width);
+    }
+
+    /// <summary>
+    /// A line across a 256 block is several thousand pixels. Godot drops the whole stroke
+    /// when one end is far outside the view, so only the visible part is drawn, in short pieces.
+    /// </summary>
+    private void DrawVisibleLine(CanvasItem item, Vector2 from, Vector2 to, Color color, float width)
+    {
+        if (!TryClipToView(from, to, out var start, out var end))
+            return;
+        const float piece = 512f;
+        var span = end - start;
+        var length = span.Length();
+        if (length <= piece)
+        {
+            item.DrawLine(start, end, color, width);
+            return;
+        }
+
+        var steps = Mathf.CeilToInt(length / piece);
+        var previous = start;
+        for (var step = 1; step <= steps; step++)
+        {
+            var next = start + span * (step / (float)steps);
+            item.DrawLine(previous, next, color, width);
+            previous = next;
+        }
+    }
+
+    private bool TryClipToView(Vector2 from, Vector2 to, out Vector2 clippedFrom, out Vector2 clippedTo)
+    {
+        var zoom = Mathf.Max(_camera.Zoom.X, 0.001f);
+        var half = ViewSize() * 0.5f / zoom;
+        var margin = 32f / zoom;
+        var min = _camera.Position - half - new Vector2(margin, margin);
+        var max = _camera.Position + half + new Vector2(margin, margin);
+        return ClipSegment(from, to, min, max, out clippedFrom, out clippedTo);
+    }
+
+    private static bool ClipSegment(Vector2 from, Vector2 to, Vector2 min, Vector2 max, out Vector2 clippedFrom, out Vector2 clippedTo)
+    {
+        clippedFrom = from;
+        clippedTo = to;
+        var delta = to - from;
+        var t0 = 0f;
+        var t1 = 1f;
+        if (!ClipAxis(-delta.X, from.X - min.X, ref t0, ref t1)
+            || !ClipAxis(delta.X, max.X - from.X, ref t0, ref t1)
+            || !ClipAxis(-delta.Y, from.Y - min.Y, ref t0, ref t1)
+            || !ClipAxis(delta.Y, max.Y - from.Y, ref t0, ref t1))
+            return false;
+
+        clippedFrom = from + delta * t0;
+        clippedTo = from + delta * t1;
+        return true;
+    }
+
+    private static bool ClipAxis(float direction, float distance, ref float t0, ref float t1)
+    {
+        if (Mathf.IsZeroApprox(direction))
+            return distance >= 0f;
+        var t = distance / direction;
+        if (direction < 0f)
+        {
+            if (t > t1)
+                return false;
+            if (t > t0)
+                t0 = t;
+        }
+        else
+        {
+            if (t < t0)
+                return false;
+            if (t < t1)
+                t1 = t;
+        }
+
+        return true;
     }
 
     private static bool TrySymmetryRing(BlockTemplate template, MirrorMode mirror, out Vector2 center, out Vector2[] ring)
@@ -1163,8 +2614,7 @@ public partial class WorldCanvas : Node2D
 
         var world = ScreenToWorld(local, _camera.Zoom.X);
         var pixels = ViewScale.CellPixels;
-        var gap = pixels * MapRulerState.OffsetCells;
-        var outer = gap + pixels * MapRulerState.ThicknessCells;
+        MapRulerState.Margins(_camera.Zoom.X, Session.Mode == EditorMode.City, out var gap, out var outer);
         var onTop = world.Y >= -outer && world.Y < -gap && world.X >= 0 && world.X <= cellsWide * pixels;
         var onLeft = world.X >= -outer && world.X < -gap && world.Y >= 0 && world.Y <= cellsHigh * pixels;
         if (onTop)
@@ -1218,9 +2668,33 @@ public partial class WorldCanvas : Node2D
             return;
 
         _autoFrame = false;
-        const float pixelsPerSecond = 900f;
+        const float pixelsPerSecond = 1350f;
         _camera.Position += direction.Normalized() * pixelsPerSecond * (float)delta / _camera.Zoom;
         ClampCamera();
+        RefreshPanLayers();
+    }
+
+    private void RefreshPanLayers()
+    {
+        _guides?.QueueRedraw();
+        if (Session.Mode != EditorMode.City)
+            return;
+        _backdrop.QueueRedraw();
+        if (ShowsRailway())
+            _network.QueueRedraw();
+    }
+
+    private bool ShowsRailway()
+    {
+        if (Session.Tool == PaintTool.Infrastructure && Session.PlacingInfrastructure == InfrastructureKind.Railway)
+            return true;
+        foreach (var edge in Session.City.Infrastructure.Edges)
+        {
+            if (edge.Kind == InfrastructureKind.Railway)
+                return true;
+        }
+
+        return false;
     }
 
     private void ClampCamera()
@@ -1281,6 +2755,7 @@ public partial class WorldCanvas : Node2D
         public enum LayerKind
         {
             Backdrop,
+            Network,
             Plate,
             Guides,
             Roads,
@@ -1295,6 +2770,9 @@ public partial class WorldCanvas : Node2D
             {
                 case LayerKind.Backdrop:
                     Host.DrawBackdrop(this);
+                    break;
+                case LayerKind.Network:
+                    Host.DrawNetwork(this);
                     break;
                 case LayerKind.Plate:
                     Host.DrawPlate(this);

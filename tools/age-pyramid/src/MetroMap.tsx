@@ -3,6 +3,7 @@ import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent }
 import grid from "./metroGrid.json" with { type: "json" };
 import highways from "./highways.json" with { type: "json" };
 import railways from "./railways.json" with { type: "json" };
+import rivers from "./rivers.json" with { type: "json" };
 
 const COLUMNS = grid.columns;
 const ROWS = grid.rows;
@@ -10,6 +11,18 @@ const METERS = grid.meters;
 const ELEVATION = decode(grid.elevations);
 const MIN_ZOOM = 1;
 const MAX_ZOOM = 24;
+const LAYER_KEY = "megablock-metro-layers";
+
+const LAYER_CHOICES = [
+  { id: "terrain", label: "Terrain", color: "#6e8f4e" },
+  { id: "highways", label: "Highways", color: "#c4322e" },
+  { id: "rivers", label: "Rivers", color: "#1d6f8f" },
+  { id: "passenger", label: "Metro rail", color: "#2f6fed" },
+  { id: "freight", label: "Freight rail", color: "#c9842a" },
+] as const;
+
+type LayerId = (typeof LAYER_CHOICES)[number]["id"];
+type Layers = Record<LayerId, boolean>;
 
 const STOPS: ReadonlyArray<readonly [number, number, number, number]> = [
   [1, 198, 176, 118],
@@ -40,6 +53,8 @@ export function MetroMap() {
   const [cursor, setCursor] = useState<Cell | null>(null);
   const [panning, setPanning] = useState(false);
   const [turns, setTurns] = useState(0);
+  const [layersOpen, setLayersOpen] = useState(false);
+  const [layers, setLayers] = useState<Layers>(loadLayers);
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
@@ -51,6 +66,10 @@ export function MetroMap() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+
+  useEffect(() => {
+    localStorage.setItem(LAYER_KEY, JSON.stringify(layers));
+  }, [layers]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -158,6 +177,11 @@ export function MetroMap() {
   }
 
   function hover(event: ReactPointerEvent<HTMLDivElement>) {
+    if (onChrome(event) && drag.current?.id !== event.pointerId) {
+      setTip(null);
+      setCursor(null);
+      return;
+    }
     const cell = cellAt(event.clientX, event.clientY);
     setCursor(cell);
     const active = drag.current;
@@ -201,7 +225,7 @@ export function MetroMap() {
   }
 
   function press(event: ReactPointerEvent<HTMLDivElement>) {
-    if (event.button !== 0 || (event.target as HTMLElement).closest(".metro-zoom")) return;
+    if (event.button !== 0 || onChrome(event)) return;
     try {
       event.currentTarget.setPointerCapture(event.pointerId);
     } catch {
@@ -234,7 +258,7 @@ export function MetroMap() {
   }
 
   function openInGoogleMaps(event: ReactMouseEvent<HTMLDivElement>) {
-    if ((event.target as HTMLElement).closest("button")) return;
+    if (onChrome(event) || (event.target as HTMLElement).closest("button")) return;
     const cell = cellAt(event.clientX, event.clientY);
     if (!cell) return;
     event.preventDefault();
@@ -273,28 +297,47 @@ export function MetroMap() {
     context.clearRect(0, 0, size.width, size.height);
     context.lineCap = "round";
     context.lineJoin = "round";
-    context.lineWidth = 1.35;
-    context.strokeStyle = "rgba(28, 25, 22, 0.72)";
-    context.beginPath();
-    for (const line of highways.secondary) traceLine(context, line, view, size, turns);
-    context.stroke();
-    context.lineWidth = 3.4;
-    context.strokeStyle = "#c4322e";
-    context.beginPath();
-    for (const line of highways.primary) {
-      traceLine(context, line, view, size, turns);
+    if (layers.rivers) {
+      context.lineWidth = 1.15;
+      context.strokeStyle = "#3c8cae";
+      context.beginPath();
+      for (const line of rivers.streams) traceLine(context, line, view, size, turns);
+      context.stroke();
+      context.lineWidth = 2.4;
+      context.strokeStyle = "#1d6f8f";
+      context.beginPath();
+      for (const line of rivers.rivers) traceLine(context, line, view, size, turns);
+      context.stroke();
     }
-    context.stroke();
-    context.lineWidth = 2.2;
-    context.strokeStyle = "#c9842a";
-    context.beginPath();
-    for (const line of railways.freight) traceLine(context, line, view, size, turns);
-    context.stroke();
-    context.lineWidth = 2.8;
-    context.strokeStyle = "#2f6fed";
-    context.beginPath();
-    for (const line of railways.passenger) traceLine(context, line, view, size, turns);
-    context.stroke();
+    if (layers.highways) {
+      context.lineWidth = 1.35;
+      context.strokeStyle = "rgba(28, 25, 22, 0.72)";
+      context.beginPath();
+      for (const line of highways.secondary) traceLine(context, line, view, size, turns);
+      context.stroke();
+      context.lineWidth = 3.4;
+      context.strokeStyle = "#c4322e";
+      context.beginPath();
+      for (const line of highways.primary) {
+        traceLine(context, line, view, size, turns);
+      }
+      context.stroke();
+    }
+    if (layers.freight) {
+      context.lineWidth = 2.2;
+      context.strokeStyle = "#c9842a";
+      context.beginPath();
+      for (const line of railways.freight) traceLine(context, line, view, size, turns);
+      context.stroke();
+    }
+    if (layers.passenger) {
+      context.lineWidth = 2.8;
+      context.strokeStyle = "#2f6fed";
+      context.beginPath();
+      for (const line of railways.passenger) traceLine(context, line, view, size, turns);
+      context.stroke();
+    }
+    if (!layers.highways) return;
     context.fillStyle = "#f7f3ea";
     context.strokeStyle = "#1c1916";
     context.lineWidth = 1;
@@ -308,13 +351,13 @@ export function MetroMap() {
       context.fill();
       context.stroke();
     }
-  }, [view, size, turns]);
+  }, [view, size, turns, layers]);
 
   const far = end ?? (start ? cursor : null);
   const distance = start && far ? metersBetween(start, far) : null;
   const startScreen = start ? toScreen(start, view, size, turns) : null;
   const farScreen = far ? toScreen(far, view, size, turns) : null;
-  const northEdge = toScreen({ col: COLUMNS / 2, row: 0 }, view, size, turns);
+  const northEdge = toScreen(northPoint(), view, size, turns);
   const mapCenter = toScreen({ col: COLUMNS / 2, row: ROWS / 2 }, view, size, turns);
   const towardX = mapCenter.x - northEdge.x;
   const towardY = mapCenter.y - northEdge.y;
@@ -348,7 +391,7 @@ export function MetroMap() {
           className="metro-canvas"
           width={COLUMNS}
           height={ROWS}
-          style={world}
+          style={{ ...world, visibility: layers.terrain ? "visible" : "hidden" }}
         />
         <canvas ref={roadsRef} className="metro-roads" />
         {startScreen && farScreen && distance !== null && (
@@ -382,10 +425,35 @@ export function MetroMap() {
             N
           </span>
         )}
+        <div className="metro-layers">
+          <button
+            type="button"
+            aria-expanded={layersOpen}
+            aria-controls="metro-layer-menu"
+            onClick={() => setLayersOpen((open) => !open)}
+          >
+            Layers
+          </button>
+          {layersOpen && (
+            <div id="metro-layer-menu" className="metro-layer-menu" role="group" aria-label="Map layers">
+              {LAYER_CHOICES.map((layer) => (
+                <label key={layer.id}>
+                  <input
+                    type="checkbox"
+                    checked={layers[layer.id]}
+                    onChange={() => setLayers((current) => ({ ...current, [layer.id]: !current[layer.id] }))}
+                  />
+                  <span className={layer.id === "terrain" ? "metro-swatch is-fill" : "metro-swatch"} style={{ background: layer.color }} />
+                  {layer.label}
+                </label>
+              ))}
+            </div>
+          )}
+        </div>
         <div className="metro-zoom">
           <div className="metro-rotate">
-            <span className="metro-angle">{turns * 90}°</span>
-            <button type="button" aria-label={`Rotate map clockwise, currently ${turns * 90} degrees`} onClick={rotateMap}>
+            <span className="metro-angle">{grid.rotation + turns * 90}°</span>
+            <button type="button" aria-label={`Rotate map clockwise, currently ${grid.rotation + turns * 90} degrees`} onClick={rotateMap}>
               ↻
             </button>
           </div>
@@ -399,8 +467,8 @@ export function MetroMap() {
       </div>
       </div>
       <p className="caption">
-        One pixel per 768 meters, from Ventura to Redlands and from California City down to San Onofre. The ↻ button turns the map clockwise, and N marks north. Limited-access
-        highways are the thicker red lines. Metro and commuter rail are blue, and freight-only rail is gold. Dots mark
+        One pixel per 768 meters, sampled on a grid turned −49°. The ↻ button turns the map another 90° clockwise, and N marks north. Layers shows and hides the terrain, highways, rivers, and rail, and the page keeps that choice. Limited-access
+        highways are the thicker red lines. Rivers are the thicker teal lines, and streams are the thinner ones. Metro and commuter rail are blue, and freight-only rail is gold. Dots mark
         where two highways meet. Scroll to zoom and drag to move. Click
         two places to measure the distance between them. Press Escape to clear it. Double-click a pixel to open it in
         Google Maps. Hover
@@ -408,6 +476,36 @@ export function MetroMap() {
       </p>
     </section>
   );
+}
+
+function onChrome(event: { target: EventTarget | null }) {
+  return Boolean((event.target as HTMLElement | null)?.closest(".metro-zoom, .metro-layers"));
+}
+
+function loadLayers(): Layers {
+  const layers: Layers = { terrain: true, highways: true, rivers: true, passenger: true, freight: true };
+  try {
+    const raw = localStorage.getItem(LAYER_KEY);
+    if (!raw) return layers;
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return layers;
+    const record = parsed as Record<string, unknown>;
+    for (const layer of LAYER_CHOICES) {
+      const stored = record[layer.id];
+      if (typeof stored === "boolean") layers[layer.id] = stored;
+    }
+  } catch {
+    return layers;
+  }
+  return layers;
+}
+
+function northPoint() {
+  const phi = (-grid.rotation * Math.PI) / 180;
+  const stepX = Math.sin(phi);
+  const stepY = Math.cos(phi);
+  const reach = (COLUMNS / 2 - 4) / Math.max(Math.abs(stepX), Math.abs(stepY), 0.001);
+  return { col: COLUMNS / 2 + stepX * reach, row: ROWS / 2 + stepY * reach };
 }
 
 function traceLine(
@@ -439,9 +537,14 @@ function formatPlace(column: number, row: number) {
 }
 
 function pixelCenter(column: number, row: number) {
-  const longitude = grid.west + ((column + 0.5) * (grid.east - grid.west)) / COLUMNS;
-  const latitude = grid.south + ((ROWS - row - 0.5) * (grid.north - grid.south)) / ROWS;
-  return { latitude, longitude };
+  const cx = column + 0.5 - COLUMNS / 2;
+  const ry = row + 0.5 - ROWS / 2;
+  const east = cx * grid.colEast + ry * grid.rowEast;
+  const north = cx * grid.colNorth + ry * grid.rowNorth;
+  return {
+    latitude: grid.centerLat + north / grid.latScale,
+    longitude: grid.centerLon + east / grid.lonScale,
+  };
 }
 
 function toScreen(cell: Cell, cameraState: Camera, size: { width: number; height: number }, turns: number) {
@@ -454,7 +557,7 @@ function toScreen(cell: Cell, cameraState: Camera, size: { width: number; height
 
 function project(col: number, row: number, turns: number) {
   let x = col / COLUMNS - 0.5;
-  let y = 0.5 - row / ROWS;
+  let y = row / ROWS - 0.5;
   for (let turn = 0; turn < turns; turn += 1) {
     const nextX = -y;
     const nextY = x;
@@ -473,7 +576,7 @@ function unproject(fx: number, fy: number, turns: number) {
     x = nextX;
     y = nextY;
   }
-  return { col: (x + 0.5) * COLUMNS, row: (0.5 - y) * ROWS };
+  return { col: (x + 0.5) * COLUMNS, row: (y + 0.5) * ROWS };
 }
 
 function metersBetween(from: Cell, to: Cell) {

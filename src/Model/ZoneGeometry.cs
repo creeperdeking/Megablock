@@ -1,6 +1,12 @@
 namespace Megablock;
 
-public readonly record struct ZoneMark(float X, float Y, BuildingUse Use, byte Floors);
+public readonly record struct ZoneMark(
+    float X,
+    float Y,
+    BuildingUse Use,
+    byte Floors,
+    string? ZoneId = null,
+    float PeoplePerSquareMeter = 0f);
 
 public readonly record struct FilledZone(
     ZoneFace Face,
@@ -9,7 +15,9 @@ public readonly record struct FilledZone(
     double NodeAreaM2,
     double RealAreaM2,
     int[] Roads,
-    int[] Intersections);
+    int[] Intersections,
+    string? ZoneId = null,
+    float PeoplePerSquareMeter = 0f);
 
 public sealed class ZoneFace
 {

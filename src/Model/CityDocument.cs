@@ -15,9 +15,18 @@ public sealed class CityDocument
         Lattice = new IntersectionLattice(width, height);
     }
 
+    public const int StartYear = 1866;
+
     public int Width { get; }
     public int Height { get; }
+    public int Year { get; set; } = StartYear;
     public List<Placement> Placements { get; } = new();
+    public List<CityZone> Zones { get; } = new();
+    public InfrastructureNetwork Infrastructure { get; } = new();
+    public List<HighwayJunction> HighwayJunctions { get; } = new();
+    public List<HydroPlant> HydroPlants { get; } = new();
+    public List<HydroVertex> HydroConduits { get; } = new();
+    public HalfBlockAltitudes? HalfBlockAltitudes { get; set; }
     public IntersectionLattice Lattice { get; }
 
     public TemplateStats SumPlacements(TemplateLibrary library)

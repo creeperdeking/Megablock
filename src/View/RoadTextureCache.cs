@@ -9,10 +9,40 @@ public sealed class RoadTextureCache
 {
     private readonly string _directory;
     private readonly Dictionary<string, Entry> _cache = new();
+    private Dictionary<string, SidewalkDepth>? _sidewalks;
+    private long _sidewalkStamp = -1;
 
     public RoadTextureCache(string directory) => _directory = directory;
 
     public Texture2D? Texture(string? id) => Load(id)?.Texture;
+
+    public SidewalkDepth SidewalkOf(string? id)
+    {
+        if (string.IsNullOrEmpty(id))
+            return default;
+        var depths = Sidewalks();
+        return depths.TryGetValue(id, out var depth) ? depth : default;
+    }
+
+    public IReadOnlyDictionary<string, SidewalkDepth> Sidewalks()
+    {
+        var stamp = LibraryStamp();
+        if (_sidewalks != null && _sidewalkStamp == stamp)
+            return _sidewalks;
+        var map = new Dictionary<string, SidewalkDepth>();
+        foreach (var saved in RoadStore.ReadAll(_directory))
+        {
+            var section = new RoadCrossSection();
+            section.Replace(saved.Divider, saved.Lanes);
+            map[saved.Id] = new SidewalkDepth(
+                section.OuterSidewalkMeters(positivePerp: true) / SimConstants.CellSizeMeters,
+                section.OuterSidewalkMeters(positivePerp: false) / SimConstants.CellSizeMeters);
+        }
+
+        _sidewalks = map;
+        _sidewalkStamp = stamp;
+        return map;
+    }
 
     public long LibraryStamp()
     {

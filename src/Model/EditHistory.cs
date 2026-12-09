@@ -11,7 +11,16 @@ public sealed class EditHistory
     private readonly List<Memento> _redo = new();
     private Memento? _pending;
 
-    public readonly record struct Memento(TemplateShot[] Templates, Placement[] City, string? EditingId);
+    public readonly record struct Memento(
+        TemplateShot[] Templates,
+        Placement[] City,
+        string? EditingId,
+        CityZone[] Zones,
+        InfrastructureNode[] InfrastructureNodes,
+        InfrastructureEdge[] InfrastructureEdges,
+        HighwayJunction[] Junctions,
+        HydroPlant[] HydroPlants,
+        HydroVertex[] HydroConduits);
 
     public readonly record struct TemplateShot(
         string Id,
@@ -117,18 +126,43 @@ public sealed class EditHistory
             template.RulerSpacingY,
             template.RulerOriginX,
             template.RulerOriginY)).ToArray();
-        return new Memento(templates, city.Placements.ToArray(), editingId);
+        return new Memento(
+            templates,
+            city.Placements.ToArray(),
+            editingId,
+            city.Zones.ToArray(),
+            city.Infrastructure.Nodes.ToArray(),
+            city.Infrastructure.Edges.ToArray(),
+            city.HighwayJunctions.ToArray(),
+            city.HydroPlants.ToArray(),
+            city.HydroConduits.ToArray());
     }
 
     private static bool Same(Memento left, Memento right)
     {
-        if (left.EditingId != right.EditingId || left.City.Length != right.City.Length || left.Templates.Length != right.Templates.Length)
+        if (left.EditingId != right.EditingId
+            || left.City.Length != right.City.Length
+            || left.Zones.Length != right.Zones.Length
+            || left.InfrastructureNodes.Length != right.InfrastructureNodes.Length
+            || left.InfrastructureEdges.Length != right.InfrastructureEdges.Length
+            || left.Junctions.Length != right.Junctions.Length
+            || left.HydroPlants.Length != right.HydroPlants.Length
+            || left.HydroConduits.Length != right.HydroConduits.Length
+            || left.Templates.Length != right.Templates.Length)
             return false;
         for (var i = 0; i < left.City.Length; i++)
         {
             if (left.City[i] != right.City[i])
                 return false;
         }
+
+        if (!left.Zones.AsSpan().SequenceEqual(right.Zones)
+            || !left.InfrastructureNodes.AsSpan().SequenceEqual(right.InfrastructureNodes)
+            || !left.InfrastructureEdges.AsSpan().SequenceEqual(right.InfrastructureEdges)
+            || !left.Junctions.AsSpan().SequenceEqual(right.Junctions)
+            || !left.HydroPlants.AsSpan().SequenceEqual(right.HydroPlants)
+            || !left.HydroConduits.AsSpan().SequenceEqual(right.HydroConduits))
+            return false;
 
         var byId = new Dictionary<string, TemplateShot>(right.Templates.Length);
         foreach (var template in right.Templates)

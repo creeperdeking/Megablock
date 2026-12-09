@@ -15,10 +15,11 @@ public enum LaneKind
     Barrier,
     Dirt,
     Gravel,
+    Grass,
 }
 
 /// <summary>One strip across the road. A shoulder is pavement plus grass. A median is grass, and wider than a lane.</summary>
-public readonly record struct RoadLane(LaneKind Kind, float PavedMeters, float GrassMeters, bool Tram = false)
+public readonly record struct RoadLane(LaneKind Kind, float PavedMeters, float GrassMeters, bool Tram = false, bool Forested = false)
 {
     public float WidthMeters => PavedMeters + GrassMeters;
 
@@ -51,6 +52,9 @@ public readonly record struct RoadLane(LaneKind Kind, float PavedMeters, float G
 
     /// <summary>A compacted stone lane.</summary>
     public static RoadLane Gravel { get; } = new(LaneKind.Gravel, 3.5f, 0f);
+
+    /// <summary>A strip of grass on the side of the road.</summary>
+    public static RoadLane GrassPatch { get; } = new(LaneKind.Grass, 0f, 3f);
 
     public static bool RunsInside(LaneKind kind) =>
         kind is LaneKind.Travel or LaneKind.Dirt or LaneKind.Gravel;
@@ -288,6 +292,33 @@ public sealed class RoadCrossSection
         return true;
     }
 
+    /// <summary>Plants or clears trees on a grass patch. Other lanes are left alone.</summary>
+    public bool SetForested(int index, bool forested)
+    {
+        if (index < 0 || index >= _lanes.Count)
+            return false;
+        var lane = _lanes[index];
+        if (lane.Kind != LaneKind.Grass || lane.Forested == forested)
+            return false;
+        _lanes[index] = lane with { Forested = forested };
+        return true;
+    }
+
+    /// <summary>Sets a sidewalk width. Values land on a half metre between 1 m and 3 m.</summary>
+    public bool SetSidewalkWidth(int index, float meters)
+    {
+        if (index < 0 || index >= _lanes.Count)
+            return false;
+        var lane = _lanes[index];
+        if (lane.Kind != LaneKind.Sidewalk)
+            return false;
+        var width = Math.Clamp(MathF.Round(meters * 2f) / 2f, 1f, 3f);
+        if (Math.Abs(lane.PavedMeters - width) < 0.001f && lane.GrassMeters == 0f)
+            return false;
+        _lanes[index] = lane with { PavedMeters = width, GrassMeters = 0f };
+        return true;
+    }
+
     /// <summary>
     /// Moves a placed lane to a side of the divider. The index is counted on that side before the move.
     /// </summary>
@@ -387,6 +418,40 @@ public sealed class RoadCrossSection
         var outer = lanes.Where(lane => lane.Kind != LaneKind.Barrier && lane.Kind != LaneKind.Median && !RoadLane.RunsInside(lane.Kind));
         var barrier = lanes.Where(lane => lane.Kind == LaneKind.Barrier).Take(1);
         return inner.Concat(outer).Concat(barrier);
+    }
+
+    /// <summary>
+    /// Metres of sidewalk on the outside of one side, from the outer edge inward.
+    /// The positive side is the toward lanes, which the road picture paints on the left of its direction.
+    /// </summary>
+    public float OuterSidewalkMeters(bool positivePerp)
+    {
+        var (start, count) = Band(positivePerp ? LaneSection.TowardOuter : LaneSection.ForwardOuter);
+        var meters = 0f;
+        if (positivePerp)
+        {
+            for (var i = 0; i < count; i++)
+                if (!TakeSidewalk(_lanes[start + i], ref meters))
+                    break;
+        }
+        else
+        {
+            for (var i = count - 1; i >= 0; i--)
+                if (!TakeSidewalk(_lanes[start + i], ref meters))
+                    break;
+        }
+
+        return meters;
+    }
+
+    private static bool TakeSidewalk(RoadLane lane, ref float meters)
+    {
+        if (lane.Kind == LaneKind.Barrier)
+            return true;
+        if (lane.Kind != LaneKind.Sidewalk)
+            return false;
+        meters += lane.WidthMeters;
+        return true;
     }
 
     public static RoadCrossSection TwoWay()

@@ -200,6 +200,71 @@ public class RoadCrossSectionTests
     }
 
     [Fact]
+    public void A_grass_patch_sits_on_the_side_and_is_three_meters_deep()
+    {
+        Assert.Equal(0f, RoadLane.GrassPatch.PavedMeters);
+        Assert.Equal(3f, RoadLane.GrassPatch.GrassMeters);
+        Assert.Equal(3f, RoadLane.GrassPatch.WidthMeters);
+
+        var road = new RoadCrossSection();
+        Assert.True(road.Insert(LaneWay.Toward, 0, 3f));
+        Assert.True(road.Insert(LaneWay.Toward, 0, RoadLane.GrassPatch));
+        Assert.True(road.Insert(LaneWay.Forward, 0, RoadLane.GrassPatch));
+        Assert.Equal(LaneKind.Grass, road.Lanes[0].Kind);
+        Assert.Equal(LaneKind.Travel, road.Lanes[1].Kind);
+        Assert.Equal(LaneKind.Grass, road.Lanes[^1].Kind);
+        Assert.Equal(LaneSection.TowardOuter, road.SectionOf(0));
+        Assert.Equal(LaneSection.ForwardOuter, road.SectionOf(road.Count - 1));
+
+        road.ApplyTravelWidths(3.25f, 3.5f);
+        Assert.Equal(3f, road.Lanes[0].WidthMeters);
+        Assert.Equal(3f, road.Lanes[^1].WidthMeters);
+    }
+
+    [Fact]
+    public void A_forested_grass_patch_keeps_its_trees_and_repeats_every_eight_meters()
+    {
+        var road = new RoadCrossSection();
+        Assert.True(road.Insert(LaneWay.Toward, 0, 3f));
+        Assert.True(road.Insert(LaneWay.Forward, 0, 3f));
+        Assert.True(road.Insert(LaneWay.Toward, 0, RoadLane.GrassPatch));
+        Assert.False(road.Lanes[0].Forested);
+        Assert.Equal(6f, RoadPattern.TileMeters(road));
+
+        Assert.True(road.SetForested(0, true));
+        Assert.False(road.SetForested(1, true));
+        Assert.True(road.Lanes[0].Forested);
+        Assert.Equal(LaneKind.Travel, road.Lanes[1].Kind);
+        Assert.Equal(24f, RoadPattern.TileMeters(road));
+
+        Assert.True(road.SetForested(0, false));
+        Assert.False(road.Lanes[0].Forested);
+        Assert.Equal(6f, RoadPattern.TileMeters(road));
+    }
+
+    [Fact]
+    public void A_sidewalk_width_steps_from_one_to_three_meters()
+    {
+        var road = new RoadCrossSection();
+        Assert.True(road.Insert(LaneWay.Toward, 0, 3f));
+        Assert.True(road.Insert(LaneWay.Toward, 0, RoadLane.Sidewalk));
+        Assert.Equal(1.5f, road.Lanes[0].WidthMeters);
+
+        Assert.True(road.SetSidewalkWidth(0, 2.2f));
+        Assert.Equal(2f, road.Lanes[0].WidthMeters);
+        Assert.True(road.SetSidewalkWidth(0, 0.2f));
+        Assert.Equal(1f, road.Lanes[0].WidthMeters);
+        Assert.True(road.SetSidewalkWidth(0, 3.4f));
+        Assert.Equal(3f, road.Lanes[0].WidthMeters);
+        Assert.False(road.SetSidewalkWidth(0, 3f));
+        Assert.False(road.SetSidewalkWidth(1, 2f));
+
+        road.ApplyTravelWidths(3.25f, 3.5f);
+        Assert.Equal(3f, road.Lanes[0].WidthMeters);
+        Assert.Equal(3.5f, road.Lanes[1].WidthMeters);
+    }
+
+    [Fact]
     public void A_noise_barrier_stays_on_the_outer_edge()
     {
         var road = new RoadCrossSection();

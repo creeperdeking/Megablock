@@ -45,6 +45,12 @@ public static class TemplateMath
         {
             var area = zone.RealAreaM2 * zone.Floors;
             floor += area;
+            if (zone.PeoplePerSquareMeter > 0f)
+            {
+                population += zone.RealAreaM2 * zone.PeoplePerSquareMeter;
+                continue;
+            }
+
             switch (zone.Use)
             {
                 case BuildingUse.Office:

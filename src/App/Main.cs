@@ -7,11 +7,68 @@ public partial class Main : Control
     private EditorSession _session = null!;
     private SidePanel _panel = null!;
     private RoadPalette _roads = null!;
+    private BlockPalette _blocks = null!;
     private WorldCanvas _canvas = null!;
+    private SubViewport _mapViewport = null!;
+    private SubViewport _blockViewport = null!;
+    private SubViewportContainer _mapHost = null!;
+    private SubViewportContainer _blockHost = null!;
     private Label _coords = null!;
-    private Button _mirror = null!;
+    private PanelContainer _mapHover = null!;
+    private Label _mapHoverText = null!;
+    private Control _mapView = null!;
+    private Label _year = null!;
+    private Label _population = null!;
+    private Control _mirrorBar = null!;
+    private Button _mirrorFour = null!;
+    private Button _mirrorEight = null!;
+    private bool _capturing;
+    private bool _mirrorSync;
+    private int _captureFrame;
+    private string? _capturePath;
+    private TabContainer _tabs = null!;
+    private EditorView _view = EditorView.Default;
     private string _dataDirectory = "";
-    private bool _editorTab;
+    private int _tab;
+    private bool _rememberView;
+
+    public override void _EnterTree()
+    {
+        var args = OS.GetCmdlineUserArgs();
+        for (var index = 0; index < args.Length - 1; index++)
+        {
+            if (args[index] != "--capture")
+                continue;
+            _capturing = true;
+            _capturePath = args[index + 1];
+            var window = GetWindow();
+            window.Unfocusable = true;
+            window.Mode = Window.ModeEnum.Windowed;
+            window.Position = new Vector2I(-3200, -3200);
+            window.Size = new Vector2I(1440, 900);
+            return;
+        }
+    }
+
+    public override void _Process(double delta)
+    {
+        if (!_capturing || _capturePath == null || _tabs == null)
+            return;
+        var window = GetWindow();
+        window.Unfocusable = true;
+        window.Mode = Window.ModeEnum.Windowed;
+        window.Position = new Vector2I(-3200, -3200);
+        _captureFrame++;
+        if (_captureFrame == 4)
+            _tabs.CurrentTab = 1;
+        if (_captureFrame < 12)
+            return;
+        var image = GetViewport().GetTexture().GetImage();
+        var path = _capturePath;
+        _capturePath = null;
+        image.SavePng(path);
+        GetTree().Quit();
+    }
 
     public override void _Ready()
     {
@@ -26,6 +83,7 @@ public partial class Main : Control
         _dataDirectory = ResolveDataDirectory();
         var loaded = ProjectStore.Load(_dataDirectory);
         _session = loaded.Session;
+        _view = loaded.View;
         if (loaded.CreatedDefault || loaded.Warnings.Count > 0)
             Persist();
 
@@ -45,33 +103,159 @@ public partial class Main : Control
         margin.AddThemeConstantOverride("margin_bottom", 10);
         AddChild(margin);
 
-        var tabs = new TabContainer();
-        tabs.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-        tabs.SizeFlagsVertical = SizeFlags.ExpandFill;
-        margin.AddChild(tabs);
+        _tabs = new TabContainer();
+        _tabs.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        _tabs.SizeFlagsVertical = SizeFlags.ExpandFill;
+        margin.AddChild(_tabs);
 
-        var columns = new HBoxContainer();
-        columns.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-        columns.SizeFlagsVertical = SizeFlags.ExpandFill;
-        columns.AddThemeConstantOverride("separation", 10);
-        tabs.AddChild(columns);
-        tabs.SetTabTitle(0, "Map");
+        var mapColumns = new HBoxContainer();
+        mapColumns.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        mapColumns.SizeFlagsVertical = SizeFlags.ExpandFill;
+        mapColumns.AddThemeConstantOverride("separation", 10);
+        _tabs.AddChild(mapColumns);
+        _tabs.SetTabTitle(0, "Map");
 
-        var roadEditor = new RoadEditor(_dataDirectory);
-        tabs.AddChild(roadEditor);
-        tabs.SetTabTitle(1, "Road editor");
+        var mapFrame = new VBoxContainer();
+        mapFrame.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        mapFrame.SizeFlagsVertical = SizeFlags.ExpandFill;
+        mapFrame.AddThemeConstantOverride("separation", 8);
+        mapColumns.AddChild(mapFrame);
 
-        var zoneEditor = new ZoneEditor(_dataDirectory);
-        tabs.AddChild(zoneEditor);
-        tabs.SetTabTitle(2, "Zone editor");
+        var mapHeader = new HBoxContainer();
+        mapHeader.AddThemeConstantOverride("separation", 12);
+        mapHeader.CustomMinimumSize = new Vector2(0, 40);
+        mapFrame.AddChild(mapHeader);
+
+        var place = new Label
+        {
+            Text = "Asuncion county, Cabriliosa",
+            MouseFilter = MouseFilterEnum.Ignore,
+            VerticalAlignment = VerticalAlignment.Center,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+        };
+        place.AddThemeFontSizeOverride("font_size", 22);
+        place.AddThemeColorOverride("font_color", new Color(0.97f, 0.95f, 0.88f));
+        mapHeader.AddChild(place);
+
+        _population = new Label
+        {
+            MouseFilter = MouseFilterEnum.Ignore,
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Center,
+        };
+        _population.AddThemeFontSizeOverride("font_size", 22);
+        _population.AddThemeColorOverride("font_color", new Color(0.97f, 0.95f, 0.88f));
+        mapHeader.AddChild(_population);
+        RefreshPopulation();
+
+        var trailing = new HBoxContainer
+        {
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            Alignment = BoxContainer.AlignmentMode.End,
+        };
+        trailing.AddThemeConstantOverride("separation", 12);
+        mapHeader.AddChild(trailing);
+
+        _year = new Label
+        {
+            Text = _session.City.Year.ToString(),
+            MouseFilter = MouseFilterEnum.Ignore,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        _year.AddThemeFontSizeOverride("font_size", 22);
+        _year.AddThemeColorOverride("font_color", UiKit.Accent);
+        trailing.AddChild(_year);
+
+        var nextTurn = UiKit.MakeButton("Next turn");
+        nextTurn.ClipText = false;
+        nextTurn.CustomMinimumSize = new Vector2(132, 36);
+        nextTurn.TooltipText = "Advance the year by two.";
+        nextTurn.Pressed += AdvanceYear;
+        trailing.AddChild(nextTurn);
+
+        _mapView = new Control
+        {
+            MouseFilter = MouseFilterEnum.Stop,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            SizeFlagsVertical = SizeFlags.ExpandFill,
+        };
+        mapFrame.AddChild(_mapView);
+
+        _mapHost = new SubViewportContainer
+        {
+            Stretch = true,
+            MouseFilter = MouseFilterEnum.Stop,
+            FocusMode = FocusModeEnum.None,
+        };
+        _mapHost.SetAnchorsPreset(LayoutPreset.FullRect);
+        _mapView.AddChild(_mapHost);
+
+        _mapHover = new PanelContainer { MouseFilter = MouseFilterEnum.Ignore, Visible = false, ZIndex = 5 };
+        _mapHover.AddThemeStyleboxOverride("panel", UiKit.PanelStyle());
+        _mapHoverText = new Label { MouseFilter = MouseFilterEnum.Ignore };
+        _mapHoverText.AddThemeFontSizeOverride("font_size", 16);
+        _mapHoverText.AddThemeColorOverride("font_color", new Color(0.97f, 0.95f, 0.88f));
+        _mapHover.AddChild(_mapHoverText);
+        _mapView.AddChild(_mapHover);
+        var tools = new InfrastructurePanel();
+        tools.Bind(_session);
+        tools.ZIndex = 6;
+        _mapView.AddChild(tools);
+        void PlaceTools()
+        {
+            var size = tools.GetCombinedMinimumSize();
+            var available = Math.Max(160f, _mapView.Size.X - 24f);
+            var scale = size.X > available ? available / size.X : 1f;
+            tools.Scale = new Vector2(scale, scale);
+            tools.Size = size;
+            tools.Position = new Vector2(
+                (_mapView.Size.X - size.X * scale) * 0.5f,
+                _mapView.Size.Y - size.Y * scale - 14f);
+        }
+        void PlaceMapHover()
+        {
+            var y = _mapView.Size.Y - _mapHover.Size.Y - tools.Size.Y * tools.Scale.Y - 26f;
+            _mapHover.Position = new Vector2(12, Mathf.Max(12, y));
+        }
+        _mapView.Resized += () =>
+        {
+            PlaceTools();
+            PlaceMapHover();
+        };
+        _mapHover.Resized += PlaceMapHover;
+        tools.Resized += () =>
+        {
+            PlaceTools();
+            PlaceMapHover();
+        };
+        PlaceTools();
+        _mapViewport = new SubViewport
+        {
+            HandleInputLocally = false,
+            RenderTargetUpdateMode = SubViewport.UpdateMode.WhenParentVisible,
+        };
+        _mapHost.AddChild(_mapViewport);
+
+        var roadPictures = new RoadTextureCache(Path.Combine(_dataDirectory, "roads"));
+        var blockPictures = new TemplateTextureCache(roadPictures);
+        _blocks = new BlockPalette(blockPictures);
+        _blocks.Bind(_session);
+        mapColumns.AddChild(_blocks);
+
+        var blockPage = new HBoxContainer();
+        blockPage.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        blockPage.SizeFlagsVertical = SizeFlags.ExpandFill;
+        blockPage.AddThemeConstantOverride("separation", 10);
+        _tabs.AddChild(blockPage);
+        _tabs.SetTabTitle(1, "Block editor");
 
         var panelWrap = new PanelContainer
         {
-            CustomMinimumSize = new Vector2(320, 0),
+            CustomMinimumSize = new Vector2(380, 0),
         };
         panelWrap.SizeFlagsVertical = SizeFlags.ExpandFill;
         panelWrap.AddThemeStyleboxOverride("panel", UiKit.PanelStyle());
-        columns.AddChild(panelWrap);
+        blockPage.AddChild(panelWrap);
 
         var scroll = new ScrollContainer
         {
@@ -85,89 +269,173 @@ public partial class Main : Control
         _panel.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         scroll.AddChild(_panel);
 
-        var center = new VBoxContainer();
-        center.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-        center.SizeFlagsVertical = SizeFlags.ExpandFill;
-        center.AddThemeConstantOverride("separation", 6);
-        columns.AddChild(center);
+        var blockColumn = new VBoxContainer();
+        blockColumn.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        blockColumn.SizeFlagsVertical = SizeFlags.ExpandFill;
+        blockColumn.AddThemeConstantOverride("separation", 6);
+        blockPage.AddChild(blockColumn);
 
-        var host = new SubViewportContainer
+        _mirrorBar = new HBoxContainer();
+        _mirrorBar.AddThemeConstantOverride("separation", 8);
+        _mirrorBar.CustomMinimumSize = new Vector2(0, 40);
+        blockColumn.AddChild(_mirrorBar);
+        var mirrorLabel = new Label
+        {
+            Text = "Mirror",
+            MouseFilter = MouseFilterEnum.Ignore,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        mirrorLabel.AddThemeFontSizeOverride("font_size", 18);
+        _mirrorBar.AddChild(mirrorLabel);
+        var mirrorGroup = new ButtonGroup();
+        _mirrorFour = MirrorChoice("4-way", MirrorMode.Four, mirrorGroup);
+        _mirrorEight = MirrorChoice("8-way", MirrorMode.Eight, mirrorGroup);
+        _mirrorFour.TooltipText = "New edits mirror across the vertical and horizontal axes. Switching does not change what is already drawn.";
+        _mirrorEight.TooltipText = "New edits also mirror across the diagonals. Switching does not change what is already drawn.";
+        _mirrorBar.AddChild(_mirrorFour);
+        _mirrorBar.AddChild(_mirrorEight);
+        var mirrorSpacer = new Control { SizeFlagsHorizontal = SizeFlags.ExpandFill, MouseFilter = MouseFilterEnum.Ignore };
+        _mirrorBar.AddChild(mirrorSpacer);
+
+        var blockFrame = new Control();
+        blockFrame.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        blockFrame.SizeFlagsVertical = SizeFlags.ExpandFill;
+        blockColumn.AddChild(blockFrame);
+
+        _blockHost = new SubViewportContainer
         {
             Stretch = true,
             MouseFilter = MouseFilterEnum.Stop,
+            FocusMode = FocusModeEnum.None,
         };
-        host.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-        host.SizeFlagsVertical = SizeFlags.ExpandFill;
-
-        var viewport = new SubViewport
+        _blockHost.SetAnchorsPreset(LayoutPreset.FullRect);
+        blockFrame.AddChild(_blockHost);
+        _blockViewport = new SubViewport
         {
             HandleInputLocally = false,
-            RenderTargetUpdateMode = SubViewport.UpdateMode.Always,
+            RenderTargetUpdateMode = SubViewport.UpdateMode.WhenParentVisible,
         };
-        host.AddChild(viewport);
+        _blockHost.AddChild(_blockViewport);
 
-        var roadPictures = new RoadTextureCache(Path.Combine(_dataDirectory, "roads"));
+        _coords = new Label { Text = "—", CustomMinimumSize = new Vector2(120, 0) };
+        _coords.AddThemeColorOverride("font_color", UiKit.Accent);
+        blockColumn.AddChild(_coords);
+
+        var roadEditor = new RoadEditor(_dataDirectory);
+        _tabs.AddChild(roadEditor);
+        _tabs.SetTabTitle(2, "Road editor");
+
+        var zoneEditor = new ZoneEditor(_dataDirectory);
+        _tabs.AddChild(zoneEditor);
+        _tabs.SetTabTitle(3, "Zone editor");
+        var zoneTab = zoneEditor.GetIndex();
+
         _canvas = new WorldCanvas
         {
             Session = _session,
-            Textures = new TemplateTextureCache(roadPictures),
+            Textures = blockPictures,
             RoadTextures = roadPictures,
-            Host = host,
+            Host = _mapHost,
         };
-        viewport.AddChild(_canvas);
-        tabs.TabChanged += tab =>
+        var junctions = new HighwayJunctionMenu();
+        junctions.Chosen += (x, y, kind) => _session.SetHighwayJunction(x, y, kind);
+        _mapHost.AddChild(junctions);
+        _canvas.JunctionMenu = junctions;
+        var info = new InfrastructureInfo();
+        _mapHost.AddChild(info);
+        _canvas.Info = info;
+        var hydro = new HydroPlantMenu();
+        hydro.PowerChanged += (x, y, megawatts) => _session.SetHydroPower(x, y, megawatts);
+        _mapHost.AddChild(hydro);
+        _canvas.HydroMenu = hydro;
+        _mapViewport.AddChild(_canvas);
+        var layers = new MapLayersPanel();
+        layers.Bind(_canvas);
+        layers.ZIndex = 6;
+        _mapView.AddChild(layers);
+        void PlaceLayers()
         {
-            _editorTab = tab != 0;
-            _canvas.SetProcess(!_editorTab);
-            if (tab != 1)
+            var size = layers.GetCombinedMinimumSize();
+            layers.Size = size;
+            layers.Position = new Vector2(Mathf.Max(12f, _mapView.Size.X - size.X - 12f), 12f);
+        }
+        _mapView.Resized += PlaceLayers;
+        layers.Resized += PlaceLayers;
+        PlaceLayers();
+        _tabs.TabChanged += tab =>
+        {
+            var previous = _tab;
+            _tab = (int)tab;
+            if (previous == zoneTab && _tab != zoneTab)
+                _session.RefreshZonePopulation(ZoneStore.ReadAll(Path.Combine(_dataDirectory, "zones")));
+            if (_tab <= 1)
+                ShowCanvas(_tab == 0);
+            else
+                _canvas.SetProcess(false);
+            if (_tab != 2)
                 _roads.Reload();
+            if (_tab == 1)
+                _roads.ReloadZones();
+            if (_tab == 0)
+                _blocks.Reload();
             SyncMirrorButton();
         };
-        host.GuiInput += @event =>
+        void Forward(InputEvent @event)
         {
             _canvas.HandleGuiInput(@event);
             GetViewport().SetInputAsHandled();
-        };
+        }
+        _mapHost.GuiInput += Forward;
+        _blockHost.GuiInput += Forward;
         _canvas.HoverChanged += text =>
         {
             if (_coords != null)
                 _coords.Text = text;
+            if (_mapHover == null || _mapHoverText == null)
+                return;
+            var show = _session.Mode == EditorMode.City && text != "—";
+            _mapHover.Visible = show;
+            if (!show)
+                return;
+            _mapHoverText.Text = text;
+            PlaceMapHover();
         };
-
-        center.AddChild(host);
-
-        _coords = new Label { Text = "—", CustomMinimumSize = new Vector2(120, 0) };
-        _coords.AddThemeColorOverride("font_color", UiKit.Accent);
-        center.AddChild(_coords);
 
         _roads = new RoadPalette(_dataDirectory);
         _roads.Bind(_session);
         _roads.PicturesReady = () => _canvas.RedrawBlock();
-        columns.AddChild(_roads);
-
-        _mirror = new Button
-        {
-            Text = "8-way",
-            FocusMode = FocusModeEnum.None,
-            TooltipText = "New edits mirror across the cross and the diagonals. Switching does not change what is already drawn.",
-        };
-        _mirror.SetAnchorsPreset(LayoutPreset.TopRight);
-        _mirror.OffsetLeft = -148;
-        _mirror.OffsetTop = 16;
-        _mirror.OffsetRight = -16;
-        _mirror.OffsetBottom = 52;
-        _mirror.Pressed += ToggleMirror;
-        AddChild(_mirror);
+        blockPage.AddChild(_roads);
         SyncMirrorButton();
 
         _session.Changed += OnSessionChanged;
         _panel.Apply(new SessionNotice(true, false, false, true));
-        _canvas.Apply(new SessionNotice(true, true, false, true));
+        var tab = Math.Clamp(_view.Tab, 0, _tabs.GetTabCount() - 1);
+        if (tab == 0 && _view.HasMapCamera)
+            _canvas.RestoreMapView(new Vector2(_view.MapX!.Value, _view.MapY!.Value), _view.MapZoom!.Value);
+        if (tab == 0)
+            ShowCanvas(true);
+        else
+            _tabs.CurrentTab = tab;
+        _rememberView = true;
         GD.Print($"Megablock ready. Templates {_session.Library.Count}, city {_session.City.Width}x{_session.City.Height}, lattice corners {_session.City.Lattice.CornerWidth}x{_session.City.Lattice.CornerHeight}.");
     }
 
     public override void _Input(InputEvent @event)
     {
+        // Wheel presses grab GUI mouse focus. The matching release does not always clear it,
+        // so later scrolls go to that control and the map ignores them until the cursor moves.
+        if (@event is InputEventMouseButton wheel
+            && wheel.ButtonIndex is MouseButton.WheelUp or MouseButton.WheelDown
+            && _tab <= 1
+            && _canvas.ContainsScreenPoint(wheel.GlobalPosition)
+            && !_canvas.PointerOverValue(wheel.GlobalPosition))
+        {
+            if (wheel.Pressed)
+                _canvas.ZoomAt(wheel.GlobalPosition, wheel.ButtonIndex == MouseButton.WheelUp);
+            GetViewport().SetInputAsHandled();
+            return;
+        }
+
         if (@event is InputEventMouseButton { ButtonIndex: MouseButton.Middle } middle)
         {
             if (middle.Pressed)
@@ -206,8 +474,29 @@ public partial class Main : Control
             return;
         }
 
+        if (@event is InputEventKey { Pressed: true, Echo: false, Keycode: Key.Escape } && _canvas.CloseJunctionMenu())
+        {
+            if (_tab == 0)
+                _session.UseSelect();
+            GetViewport().SetInputAsHandled();
+            return;
+        }
+
+        if (@event is InputEventKey { Pressed: true, Echo: false, Keycode: Key.Escape } && _tab == 0)
+        {
+            if (_session.Tool == PaintTool.Select && (_canvas.CloseHydroMenu() || _canvas.CloseInfo()))
+            {
+                GetViewport().SetInputAsHandled();
+                return;
+            }
+
+            _session.UseSelect();
+            GetViewport().SetInputAsHandled();
+            return;
+        }
+
         if (@event is InputEventKey { Pressed: true, Echo: false, Keycode: Key.Escape }
-            && (_session.HasRoadOrigin || _session.HasSurveyOrigin || _canvas.IsPlacingZone || _session.HasMeasure))
+            && (_session.HasRoadOrigin || _session.HasSurveyOrigin || _canvas.IsPlacingZone || _session.HasMeasure || _session.HasTraceOrigin || _session.HasDamOrigin || _session.HasAreaOrigin))
         {
             if (_canvas.IsPlacingZone)
             {
@@ -217,6 +506,14 @@ public partial class Main : Control
             else if (_session.HasRoadOrigin || _session.HasSurveyOrigin)
             {
                 _session.CancelRoad();
+            }
+            else if (_session.HasTraceOrigin || _session.HasDamOrigin)
+            {
+                _session.CancelTrace();
+            }
+            else if (_session.HasAreaOrigin)
+            {
+                _session.CancelArea();
             }
             else
             {
@@ -236,7 +533,7 @@ public partial class Main : Control
         if (@event is not InputEventKey key || !key.Pressed || key.Echo)
             return;
 
-        if (_editorTab && !(key.Keycode == Key.S && key.CtrlPressed))
+        if (_tab > 1 && !(key.Keycode == Key.S && key.CtrlPressed))
             return;
 
         if (key.Keycode == Key.S && key.CtrlPressed)
@@ -274,9 +571,6 @@ public partial class Main : Control
                 if (stampId != null)
                     _session.UseStamp(stampId);
                 break;
-            case Key.M:
-                _session.SetMode(_session.Mode == EditorMode.Block ? EditorMode.City : EditorMode.Block);
-                break;
             default:
                 return;
         }
@@ -286,38 +580,92 @@ public partial class Main : Control
 
     public override void _Notification(int what)
     {
-        if (what == NotificationWMCloseRequest)
+        if (what == NotificationWMCloseRequest && !_capturing && _session != null)
         {
             _session.EndStroke();
             Persist();
         }
     }
 
-    private void ToggleMirror()
+    private Button MirrorChoice(string text, MirrorMode mode, ButtonGroup group)
     {
-        _session.SetMirror(_session.Mirror == MirrorMode.Eight ? MirrorMode.Four : MirrorMode.Eight);
+        var button = UiKit.MakeButton(text, toggle: true, group: group);
+        button.ClipText = false;
+        button.CustomMinimumSize = new Vector2(96, 36);
+        button.Toggled += pressed =>
+        {
+            if (_mirrorSync || !pressed)
+                return;
+            _session.SetMirror(mode);
+        };
+        return button;
     }
 
     private void SyncMirrorButton()
     {
-        if (_mirror == null)
+        if (_mirrorBar == null || _mirrorFour == null || _mirrorEight == null)
             return;
-        var square = _session.Mode == EditorMode.Block && _session.Editing != null && _session.Editing.Width == _session.Editing.Height;
-        _mirror.Visible = square && !_editorTab;
-        var eight = _session.Mirror == MirrorMode.Eight;
-        _mirror.Text = eight ? "8-way" : "4-way";
-        _mirror.TooltipText = eight
-            ? "New edits mirror across the cross and the diagonals. Switching does not change what is already drawn."
-            : "New edits mirror across the cross only. Switching does not change what is already drawn.";
+        var square = _session.Editing != null && _session.Editing.Width == _session.Editing.Height;
+        _mirrorBar.Visible = square;
+        _mirrorSync = true;
+        _mirrorFour.SetPressedNoSignal(_session.Mirror == MirrorMode.Four);
+        _mirrorEight.SetPressedNoSignal(_session.Mirror == MirrorMode.Eight);
+        _mirrorSync = false;
+    }
+
+    private void ShowCanvas(bool city)
+    {
+        var viewport = city ? _mapViewport : _blockViewport;
+        if (_canvas.GetParent() != viewport)
+        {
+            _canvas.GetParent()?.RemoveChild(_canvas);
+            viewport.AddChild(_canvas);
+        }
+
+        _canvas.Host = city ? _mapHost : _blockHost;
+        _canvas.SetProcess(true);
+        _session.SetMode(city ? EditorMode.City : EditorMode.Block);
     }
 
     private void OnSessionChanged(SessionNotice notice)
     {
         SyncMirrorButton();
+        RefreshPopulation();
         _panel.Apply(notice);
         _canvas.Apply(notice);
         if (notice.Persist)
             Persist();
+    }
+
+    /// <summary>Three leading figures stay. The rest of the population is rounded.</summary>
+    private static string FormatPopulation(double value)
+    {
+        if (double.IsNaN(value) || double.IsInfinity(value) || value == 0d)
+            return "0";
+        var magnitude = Math.Abs(value);
+        var figures = (int)Math.Floor(Math.Log10(magnitude)) + 1;
+        var scale = Math.Pow(10, figures - 3);
+        var rounded = Math.Round(value / scale, MidpointRounding.AwayFromZero) * scale;
+        magnitude = Math.Abs(rounded);
+        if (magnitude == 0d)
+            return "0";
+        if (magnitude >= 100d)
+            return rounded.ToString("N0");
+        var decimals = Math.Max(0, 3 - ((int)Math.Floor(Math.Log10(magnitude)) + 1));
+        return rounded.ToString("N" + decimals);
+    }
+
+    private void RefreshPopulation()
+    {
+        var population = _session.City.SumPlacements(_session.Library).PopulationCapacity;
+        _population.Text = $"pop: {FormatPopulation(population)}";
+    }
+
+    private void AdvanceYear()
+    {
+        _session.City.Year += 2;
+        _year.Text = _session.City.Year.ToString();
+        Persist();
     }
 
     private void Persist()
@@ -325,6 +673,12 @@ public partial class Main : Control
         if (_dataDirectory.Length == 0)
             return;
         ProjectStore.Save(_session, _dataDirectory);
+        if (!_rememberView)
+            return;
+        var view = _tab == 0
+            ? new EditorView(0, _canvas.CameraPosition.X, _canvas.CameraPosition.Y, _canvas.CameraZoom)
+            : new EditorView(_tab, null, null, null);
+        ProjectStore.SaveView(_dataDirectory, view);
     }
 
     private static string ResolveDataDirectory()

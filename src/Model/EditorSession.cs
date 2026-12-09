@@ -16,6 +16,10 @@ public enum PaintTool
     Stamp,
     Measure,
     Survey,
+    ZonePlace,
+    Infrastructure,
+    AreaDelete,
+    Select,
 }
 
 public readonly record struct MeasureSegment(int X0, int Y0, int X1, int Y1)
@@ -57,7 +61,7 @@ public sealed class EditorSession
     public CityDocument City { get; }
     public BlockTemplate? Editing { get; private set; }
     public EditorMode Mode { get; private set; } = EditorMode.Block;
-    public MirrorMode Mirror { get; private set; } = MirrorMode.Eight;
+    public MirrorMode Mirror { get; private set; } = MirrorMode.Four;
     public PaintTool Tool { get; private set; } = PaintTool.Measure;
     public int? RoadOriginX { get; private set; }
     public int? RoadOriginY { get; private set; }
@@ -83,15 +87,42 @@ public sealed class EditorSession
         _ => SimConstants.LaneThicknessMeters,
     };
     public string? StampTemplateId { get; private set; }
+    public string? PlacingZoneId { get; private set; }
+    public string? PlacingZoneName { get; private set; }
+    public int PlacingZoneWide { get; private set; }
+    public int PlacingZoneHigh { get; private set; }
+    public BuildingUse PlacingZoneUse { get; private set; }
+    public InfrastructureKind PlacingInfrastructure { get; private set; } = InfrastructureKind.Railway;
+    public int? TraceOriginX { get; private set; }
+    public float? DamOriginX { get; private set; }
+    public float? DamOriginY { get; private set; }
+    public bool HasDamOrigin => DamOriginX.HasValue;
+    public int? TraceOriginY { get; private set; }
+    public bool HasTraceOrigin => TraceOriginX.HasValue;
+    public int? HydroOriginX { get; private set; }
+    public int? HydroOriginY { get; private set; }
+    public bool HasHydroOrigin => HydroOriginX.HasValue;
+    public int? AreaOriginX { get; private set; }
+    public int? AreaOriginY { get; private set; }
+    public bool HasAreaOrigin => AreaOriginX.HasValue;
+    public IReadOnlyList<InfrastructureSpan> OpenTrace => _openTrace;
     public byte BuildingFloors { get; set; } = 5;
     public BuildingUse BuildingUse { get; set; } = BuildingUse.Residential;
+    public string? PlacingBlockZoneId { get; private set; }
+    public string? PlacingBlockZoneName { get; private set; }
+    public float PlacingBlockPeoplePerSquareMeter { get; private set; }
     public string Status { get; private set; } = "Paint roads and buildings.";
     public bool StrokeMutated { get; private set; }
 
     public event Action<SessionNotice>? Changed;
 
     private readonly EditHistory _history = new();
+    private readonly List<InfrastructureSpan> _openTrace = new();
+    private List<(float X, float Y)>? _conduitPrefix;
+    private int _conduitChain;
     private bool _rulerDirty;
+    private PaintTool _blockTool = PaintTool.Measure;
+    private PaintTool _cityTool = PaintTool.Measure;
 
     public void SetMirror(MirrorMode mirror)
     {
@@ -275,10 +306,17 @@ public sealed class EditorSession
     {
         if (Mode == mode)
             return;
+        if (Mode == EditorMode.Block)
+            _blockTool = Tool;
+        else
+            _cityTool = Tool;
         CancelRoad();
         ClearMeasure();
+        ClearTrace();
+        ClearArea();
         EndStroke();
         Mode = mode;
+        Tool = mode == EditorMode.Block ? _blockTool : _cityTool;
         Status = mode == EditorMode.City
             ? "Stamp blocks onto the city grid."
             : Editing == null ? "Create a block to edit." : $"Editing {Editing.Name}.";
@@ -290,19 +328,1165 @@ public sealed class EditorSession
         var same = Tool == tool;
         CancelRoad();
         ClearMeasure();
+        ClearTrace();
+        ClearArea();
         if (same)
             return;
         EndStroke();
         Tool = tool;
         if (tool == PaintTool.Measure)
-            Status = "Measure. Click a cell corner.";
+            Status = MeasurePrompt();
         else if (tool == PaintTool.Survey)
             Status = "Surveyor. Click a corner on a road.";
         else if (tool == PaintTool.Road)
             Status = PlacingRoadName == null
                 ? "Choose a road on the right."
                 : $"Place {PlacingRoadName}. Click a road to start.";
+        else if (tool == PaintTool.Building)
+            Status = PlacingBlockZoneName == null
+                ? "Choose a zone on the right."
+                : $"Place {PlacingBlockZoneName}. Click inside the area a road can zone.";
+        else if (tool == PaintTool.ZonePlace)
+            Status = PlacingZoneName == null
+                ? "Choose a zone on the right."
+                : $"Place {PlacingZoneName}. Click the map.";
+        else if (tool == PaintTool.Infrastructure)
+            Status = InfrastructurePrompt();
+        else if (tool == PaintTool.AreaDelete)
+            Status = "Delete area. Double-click a line to remove it up to the next bend, or click two points to clear a rectangle.";
+        else if (tool == PaintTool.Select)
+            Status = "Select. Drag to pan the map. Click a dam to see what it holds.";
         Changed?.Invoke(new SessionNotice(false, false, false, true));
+    }
+
+    public void UseSelect() => SetTool(PaintTool.Select);
+
+    public void UseAreaDelete()
+    {
+        if (Tool == PaintTool.AreaDelete)
+        {
+            ClearArea();
+            Status = "Delete area. Double-click a line to remove it up to the next bend, or click two points to clear a rectangle.";
+            Changed?.Invoke(new SessionNotice(false, false, false, true));
+            return;
+        }
+
+        SetTool(PaintTool.AreaDelete);
+    }
+
+    public void CancelArea()
+    {
+        if (!HasAreaOrigin)
+            return;
+        ClearArea();
+        if (Tool == PaintTool.AreaDelete)
+            Status = "Delete area. Double-click a line to remove it up to the next bend, or click two points to clear a rectangle.";
+        Changed?.Invoke(new SessionNotice(false, false, false, false));
+    }
+
+    /// <summary>Drops the rectangle corner when a double-click lands on it again.</summary>
+    public bool TryCancelAreaAt(int x, int y)
+    {
+        if (Tool != PaintTool.AreaDelete || !HasAreaOrigin || !SnapBlockCorner(x, y, out var cornerX, out var cornerY))
+            return false;
+        if (AreaOriginX != cornerX || AreaOriginY != cornerY)
+            return false;
+        CancelArea();
+        return true;
+    }
+
+    public bool TryPreviewArea(int x, int y, out int left, out int top, out int right, out int bottom)
+    {
+        left = top = right = bottom = 0;
+        if (Tool != PaintTool.AreaDelete || AreaOriginX is not int originX || AreaOriginY is not int originY)
+            return false;
+        if (!SnapBlockCorner(x, y, out var cornerX, out var cornerY))
+            return false;
+        left = Math.Min(originX, cornerX);
+        right = Math.Max(originX, cornerX);
+        top = Math.Min(originY, cornerY);
+        bottom = Math.Max(originY, cornerY);
+        return right > left && bottom > top;
+    }
+
+    public bool TryDeleteArea(int x, int y)
+    {
+        if (Mode != EditorMode.City || Tool != PaintTool.AreaDelete || !SnapBlockCorner(x, y, out var cornerX, out var cornerY))
+            return false;
+
+        if (AreaOriginX == null)
+        {
+            NoteEdit();
+            CommitEdit();
+
+            AreaOriginX = cornerX;
+            AreaOriginY = cornerY;
+            Status = "Click the opposite point. Double-click it to cancel.";
+            Changed?.Invoke(new SessionNotice(false, false, false, false));
+            return true;
+        }
+
+        var originX = AreaOriginX ?? cornerX;
+        var originY = AreaOriginY ?? cornerY;
+        if (originX == cornerX || originY == cornerY)
+        {
+            Status = "Click a different point so the area has a width and a height.";
+            Changed?.Invoke(new SessionNotice(false, false, false, false));
+            return false;
+        }
+
+        ClearArea();
+
+        NoteEdit();
+        var cut = City.Infrastructure.CutRectangle(originX, originY, cornerX, cornerY);
+        cut |= HydroCut.CutRectangle(City.HydroPlants, City.HydroConduits, originX, originY, cornerX, cornerY);
+        CommitEdit();
+        Status = cut ? "Deleted the infrastructure inside the area." : "Nothing in that area.";
+        Changed?.Invoke(new SessionNotice(false, false, cut, true));
+        return cut;
+    }
+
+    /// <summary>Removes the hydro plant under the point, and the conduits that leave it.</summary>
+    public bool TryDeleteHydro(float x, float y)
+    {
+        if (Mode != EditorMode.City || Tool != PaintTool.AreaDelete || !TryHydroAt(x, y, out var plant))
+            return false;
+
+        ClearArea();
+        NoteEdit();
+        City.HydroPlants.RemoveAll(candidate => candidate.X == plant.X && candidate.Y == plant.Y);
+        City.HydroConduits.RemoveAll(vertex => vertex.PlantX == plant.X && vertex.PlantY == plant.Y);
+        CommitEdit();
+        Status = "Deleted the hydro plant.";
+        Changed?.Invoke(new SessionNotice(false, false, true, true));
+        return true;
+    }
+
+    /// <summary>Removes the dam. The lake and the wall both identify it.</summary>
+    public bool TryDeleteDam(InfrastructureStroke stroke)
+    {
+        if (Mode != EditorMode.City || Tool != PaintTool.AreaDelete || stroke.Kind != InfrastructureKind.Dam)
+            return false;
+
+        NoteEdit();
+        if (!City.Infrastructure.RemoveStroke(stroke))
+        {
+            CommitEdit();
+            return false;
+        }
+
+        ClearArea();
+        CommitEdit();
+        Status = "Deleted the dam.";
+        Changed?.Invoke(new SessionNotice(false, false, true, true));
+        return true;
+    }
+
+    /// <summary>Removes the straight infrastructure run under the point. A single click only starts a rectangle.</summary>
+    public bool TryDeleteRun(int x, int y)
+    {
+        if (Mode != EditorMode.City || Tool != PaintTool.AreaDelete || !SnapBlockCorner(x, y, out var cornerX, out var cornerY))
+            return false;
+
+        if (City.Infrastructure.HasRun(cornerX, cornerY))
+        {
+            ClearArea();
+            NoteEdit();
+            City.Infrastructure.CutRun(cornerX, cornerY);
+            CommitEdit();
+            Status = "Deleted the line up to the next bend.";
+            Changed?.Invoke(new SessionNotice(false, false, true, true));
+            return true;
+        }
+
+        NoteEdit();
+        if (!HydroCut.CutRun(City.HydroConduits, cornerX, cornerY))
+        {
+            CommitEdit();
+            return false;
+        }
+
+        ClearArea();
+        CommitEdit();
+        Status = "Deleted the conduit up to the next bend.";
+        Changed?.Invoke(new SessionNotice(false, false, true, true));
+        return true;
+    }
+
+    public void UseZone(SavedZone zone)
+    {
+        var (wide, high) = CityPlan.CellsFor(zone.Design);
+        PlacingZoneId = zone.Id;
+        PlacingZoneName = zone.Name;
+        PlacingZoneWide = wide;
+        PlacingZoneHigh = high;
+        PlacingZoneUse = zone.Design.Use;
+        if (Tool == PaintTool.ZonePlace)
+        {
+            Status = $"Place {zone.Name}. Click the map.";
+            Changed?.Invoke(new SessionNotice(false, false, false, true));
+            return;
+        }
+
+        SetTool(PaintTool.ZonePlace);
+    }
+
+    public bool TryJunction(int x, int y, out HighwayJunctionKind kind)
+    {
+        foreach (var junction in City.HighwayJunctions)
+        {
+            if (junction.X != x || junction.Y != y)
+                continue;
+            kind = junction.Kind;
+            return true;
+        }
+
+        kind = HighwayJunctionKind.GradeSeparated;
+        return false;
+    }
+
+    public bool SetHighwayJunction(int x, int y, HighwayJunctionKind kind)
+    {
+        var legs = HighwayJunctions.Legs(City.Infrastructure, x, y);
+        if (!HighwayJunctions.IsIntersection(legs))
+            return false;
+        if (kind == HighwayJunctionKind.Trumpet && legs != 3)
+            return false;
+        if (TryJunction(x, y, out var existing) && existing == kind)
+            return true;
+
+        NoteEdit();
+        City.HighwayJunctions.RemoveAll(junction => junction.X == x && junction.Y == y);
+        City.HighwayJunctions.Add(new HighwayJunction(x, y, kind));
+        CommitEdit();
+        Status = $"{HighwayJunctions.Label(kind)} intersection.";
+        Changed?.Invoke(new SessionNotice(false, false, true, true));
+        return true;
+    }
+
+    public void UseInfrastructure(InfrastructureKind kind)
+    {
+        PlacingInfrastructure = kind;
+        if (Tool == PaintTool.Infrastructure)
+        {
+            ClearTrace();
+            Status = InfrastructurePrompt();
+            Changed?.Invoke(new SessionNotice(false, false, false, true));
+            return;
+        }
+
+        SetTool(PaintTool.Infrastructure);
+    }
+
+    private string InfrastructurePrompt() =>
+        PlacingInfrastructure switch
+        {
+            InfrastructureKind.Dam => "Dam. Click a point on the terrain.",
+            InfrastructureKind.Conduit => "Hydro powerplant. Click a block a river runs through. Click a plant to run a conduit. Click a conduit to extend it.",
+            _ => $"Trace {CityPlan.Label(PlacingInfrastructure)}. Click a point on the half-block grid.",
+        };
+
+    public void CancelTrace()
+    {
+        if (!HasTraceOrigin && !HasDamOrigin && !HasHydroOrigin && _openTrace.Count == 0)
+            return;
+        ClearTrace();
+        if (Tool == PaintTool.Infrastructure)
+            Status = InfrastructurePrompt();
+        Changed?.Invoke(new SessionNotice(false, false, false, false));
+    }
+
+    public void UndoTraceNode()
+    {
+        if (_openTrace.Count > 0)
+        {
+            var last = _openTrace[^1];
+            _openTrace.RemoveAt(_openTrace.Count - 1);
+            TraceOriginX = last.X0;
+            TraceOriginY = last.Y0;
+            Status = "Removed the last corner.";
+            Changed?.Invoke(new SessionNotice(false, false, false, false));
+            return;
+        }
+
+        if (HasHydroOrigin && !HasTraceOrigin && !HasDamOrigin)
+        {
+            ClearTrace();
+            Status = InfrastructurePrompt();
+            Changed?.Invoke(new SessionNotice(false, false, false, false));
+            return;
+        }
+
+        if (!HasTraceOrigin && !HasDamOrigin)
+            return;
+        ClearTrace();
+        Status = InfrastructurePrompt();
+        Changed?.Invoke(new SessionNotice(false, false, false, false));
+    }
+
+    public bool FinishTrace()
+    {
+        if (Tool != PaintTool.Infrastructure)
+            return false;
+        if (PlacingInfrastructure == InfrastructureKind.Conduit)
+            return FinishConduit();
+        if (_openTrace.Count == 0)
+        {
+            ClearTrace();
+            Status = InfrastructurePrompt();
+            Changed?.Invoke(new SessionNotice(false, false, false, false));
+            return false;
+        }
+
+        NoteEdit();
+        foreach (var span in _openTrace)
+            City.Infrastructure.TryConnect(span);
+        ClearTrace();
+        CommitEdit();
+        Status = $"Finished the {CityPlan.Label(PlacingInfrastructure).ToLowerInvariant()}.";
+        Changed?.Invoke(new SessionNotice(false, false, true, true));
+        return true;
+    }
+
+    public bool TryHydroFootprint(float x, float y, out int originX, out int originY)
+    {
+        var step = SimConstants.InfrastructureCells;
+        originX = (int)MathF.Floor(x / step) * step;
+        originY = (int)MathF.Floor(y / step) * step;
+        if (originX < 0 || originY < 0 || originX + step > City.Width || originY + step > City.Height)
+            return false;
+        foreach (var plant in City.HydroPlants)
+        {
+            if (plant.X == originX && plant.Y == originY)
+                return false;
+        }
+
+        return BlockHasRiver(originX, originY);
+    }
+
+    private bool BlockHasRiver(int originX, int originY)
+    {
+        if (City.Width != SimConstants.DefaultCitySize || City.Height != SimConstants.DefaultCitySize)
+            return true;
+        return RiverCourse.CrossesBlock(
+            originX / SimConstants.BlockCells,
+            originY / SimConstants.BlockCells,
+            SimConstants.MapBlocks);
+    }
+
+    public bool TryHydroAt(float x, float y, out HydroPlant plant)
+    {
+        foreach (var candidate in City.HydroPlants)
+        {
+            if (!candidate.Contains(x, y))
+                continue;
+            plant = candidate;
+            return true;
+        }
+
+        plant = default;
+        return false;
+    }
+
+    public bool TryHydroClick(float x, float y, float conduitReach = 0f)
+    {
+        if (Mode != EditorMode.City || Tool != PaintTool.Infrastructure || PlacingInfrastructure != InfrastructureKind.Conduit)
+            return false;
+        if (x < 0 || y < 0 || x > City.Width || y > City.Height)
+            return false;
+
+        if (HasHydroOrigin)
+        {
+            if (!SnapBlockCorner((int)MathF.Round(x), (int)MathF.Round(y), out var cornerX, out var cornerY))
+                return false;
+            var added = TraceOriginX == null
+                ? TryFirstConduitSpan(cornerX, cornerY)
+                : TryTraceInfrastructure(cornerX, cornerY);
+            if (added)
+                TryCommitConduit();
+            return added;
+        }
+
+        if (TryHydroAt(x, y, out var plant))
+        {
+            HydroOriginX = plant.X;
+            HydroOriginY = plant.Y;
+            Status = "Conduit. Click the next point. Double-click to finish.";
+            Changed?.Invoke(new SessionNotice(false, false, false, false));
+            return true;
+        }
+
+        if (TryExtendConduit(x, y, conduitReach))
+            return true;
+
+        if (!TryHydroFootprint(x, y, out var originX, out var originY))
+        {
+            var step = SimConstants.InfrastructureCells;
+            var cellX = (int)MathF.Floor(x / step) * step;
+            var cellY = (int)MathF.Floor(y / step) * step;
+            var onMap = cellX >= 0 && cellY >= 0 && cellX + step <= City.Width && cellY + step <= City.Height;
+            Status = onMap && !City.HydroPlants.Exists(plant => plant.X == cellX && plant.Y == cellY)
+                ? "A hydro plant has to sit on a block a river runs through."
+                : "That powerplant does not fit on the map.";
+            Changed?.Invoke(new SessionNotice(false, false, false, false));
+            return false;
+        }
+
+        NoteEdit();
+        City.HydroPlants.Add(new HydroPlant(originX, originY, 0f));
+        CommitEdit();
+        Status = "Placed a hydro powerplant. Click it to run a conduit to a dam.";
+        Changed?.Invoke(new SessionNotice(false, false, true, true));
+        return true;
+    }
+
+    public bool TryPreviewConduit(int x, int y, out InfrastructureSpan span)
+    {
+        span = default;
+        if (Tool != PaintTool.Infrastructure || PlacingInfrastructure != InfrastructureKind.Conduit)
+            return false;
+        if (HasTraceOrigin)
+            return TryPreviewTrace(x, y, out span);
+        if (HydroOriginX is not int plantX || HydroOriginY is not int plantY)
+            return false;
+        if (!SnapBlockCorner(x, y, out var cornerX, out var cornerY))
+            return false;
+        return HydroRoute.TryFirstSpan(plantX, plantY, cornerX, cornerY, out span);
+    }
+
+    public void SetHydroPower(int x, int y, float megawatts)
+    {
+        var index = -1;
+        for (var i = 0; i < City.HydroPlants.Count; i++)
+        {
+            if (City.HydroPlants[i].X != x || City.HydroPlants[i].Y != y)
+                continue;
+            index = i;
+            break;
+        }
+
+        if (index < 0)
+            return;
+        var watts = Math.Clamp(megawatts, 0f, 5000f) * 1_000_000f;
+        if (MathF.Abs(City.HydroPlants[index].PowerWatts - watts) < 1f)
+            return;
+        NoteEdit();
+        City.HydroPlants[index] = City.HydroPlants[index] with { PowerWatts = watts };
+        CommitEdit();
+        Status = $"Hydro powerplant set to {MathF.Round(watts / 1_000_000f):0} MW.";
+        Changed?.Invoke(new SessionNotice(false, false, true, true));
+    }
+
+    public HydroReport HydroReport(HydroPlant plant)
+    {
+        float? difference = null;
+        string? note = null;
+        var dams = ConnectedDams(plant);
+        if (dams.Count != 1)
+            note = dams.Count == 0 ? "Connect it to one dam" : "More than one dam";
+        else if (DamFeedsAnother(plant, dams[0]))
+            note = "Dam already used";
+        else if (City.HalfBlockAltitudes is { } grid
+            && HydroPower.TryDifference(grid, plant.CenterX, plant.CenterY, dams[0].Stroke, dams[0].Height, out var head))
+            difference = head;
+        float? flow = difference is float held && held > 0f
+            ? HydroPower.Flow(plant.PowerWatts, held)
+            : null;
+        return new HydroReport(plant.PowerWatts / 1_000_000f, difference, flow, note);
+    }
+
+    private bool TryFirstConduitSpan(int cornerX, int cornerY)
+    {
+        if (HydroOriginX is not int plantX || HydroOriginY is not int plantY)
+            return false;
+        if (!HydroRoute.TryFirstSpan(plantX, plantY, cornerX, cornerY, out var span))
+        {
+            Status = "Click a point away from the plant.";
+            Changed?.Invoke(new SessionNotice(false, false, false, false));
+            return false;
+        }
+
+        _openTrace.Add(span);
+        TraceOriginX = span.X1;
+        TraceOriginY = span.Y1;
+        Status = "Conduit. Click the next point, or double-click to finish.";
+        Changed?.Invoke(new SessionNotice(false, false, false, true));
+        return true;
+    }
+
+    private bool FinishConduit()
+    {
+        if (_openTrace.Count == 0 || HydroOriginX is not int plantX || HydroOriginY is not int plantY)
+            return false;
+        var metDam = HydroRoute.TryClip(_openTrace, City.Infrastructure.Strokes(InfrastructureKind.Dam), out var points);
+        if (!metDam)
+            points = TracePoints(_openTrace);
+        return StoreConduit(plantX, plantY, points, metDam);
+    }
+
+    private bool TryCommitConduit()
+    {
+        if (HydroOriginX is not int plantX || HydroOriginY is not int plantY)
+            return false;
+        if (!HydroRoute.TryClip(_openTrace, City.Infrastructure.Strokes(InfrastructureKind.Dam), out var points))
+            return false;
+        return StoreConduit(plantX, plantY, points, true);
+    }
+
+    private bool TryExtendConduit(float x, float y, float reach)
+    {
+        HydroVertex[]? hit = null;
+        var best = reach;
+        foreach (var chain in HydroCut.Chains(City.HydroConduits))
+        {
+            for (var index = 1; index < chain.Length; index++)
+            {
+                var distance = DistanceToSegment(x, y, chain[index - 1].X, chain[index - 1].Y, chain[index].X, chain[index].Y);
+                if (distance > best)
+                    continue;
+                best = distance;
+                hit = chain;
+            }
+        }
+
+        if (hit == null || hit.Length < 2)
+            return false;
+        var head = hit[0];
+        var tail = hit[^1];
+        var fromTail = DistanceSquared(tail.X, tail.Y, x, y) <= DistanceSquared(head.X, head.Y, x, y);
+        var end = fromTail ? tail : head;
+        if (!SnapBlockCorner((int)MathF.Round(end.X), (int)MathF.Round(end.Y), out var originX, out var originY))
+            return false;
+
+        _conduitPrefix = new List<(float X, float Y)>(hit.Length);
+        if (fromTail)
+        {
+            foreach (var vertex in hit)
+                _conduitPrefix.Add((vertex.X, vertex.Y));
+        }
+        else
+        {
+            for (var index = hit.Length - 1; index >= 0; index--)
+                _conduitPrefix.Add((hit[index].X, hit[index].Y));
+        }
+        _conduitChain = hit[0].Chain;
+        HydroOriginX = hit[0].PlantX;
+        HydroOriginY = hit[0].PlantY;
+        TraceOriginX = originX;
+        TraceOriginY = originY;
+        Status = "Conduit. Click the next point. Double-click to finish.";
+        Changed?.Invoke(new SessionNotice(false, false, false, false));
+        return true;
+    }
+
+    private bool StoreConduit(int plantX, int plantY, List<(float X, float Y)> points, bool metDam)
+    {
+        var stored = new List<(float X, float Y)>();
+        if (_conduitPrefix != null)
+            stored.AddRange(_conduitPrefix);
+        foreach (var point in points)
+        {
+            if (stored.Count > 0 && NearPoint(stored[^1].X, point.X) && NearPoint(stored[^1].Y, point.Y))
+                continue;
+            stored.Add(point);
+        }
+
+        if (stored.Count < 2)
+            return false;
+        var extending = _conduitPrefix != null;
+        var chain = extending ? _conduitChain : 0;
+        NoteEdit();
+        City.HydroConduits.RemoveAll(vertex =>
+            vertex.PlantX == plantX && vertex.PlantY == plantY && (!extending || vertex.Chain == chain));
+        foreach (var point in stored)
+            City.HydroConduits.Add(new HydroVertex(plantX, plantY, point.X, point.Y, chain));
+        ClearTrace();
+        CommitEdit();
+        Status = metDam ? "Connected the conduit to the dam." : "Laid the conduit.";
+        Changed?.Invoke(new SessionNotice(false, false, true, true));
+        return true;
+    }
+
+    private static List<(float X, float Y)> TracePoints(List<InfrastructureSpan> spans)
+    {
+        var points = new List<(float X, float Y)> { (spans[0].X0, spans[0].Y0) };
+        foreach (var span in spans)
+            points.Add((span.X1, span.Y1));
+        return points;
+    }
+
+    private readonly record struct DamLink(int From, int To, InfrastructureStroke Stroke, float? Height);
+
+    private List<DamLink> ConnectedDams(HydroPlant plant)
+    {
+        var hits = new List<DamLink>();
+        foreach (var chain in HydroCut.Chains(City.HydroConduits))
+        {
+            if (chain.Length == 0 || chain[0].PlantX != plant.X || chain[0].PlantY != plant.Y)
+                continue;
+            var outlet = chain[^1];
+            if (StartsAtPlant(plant, chain[^1].X, chain[^1].Y))
+                outlet = chain[0];
+            else if (!StartsAtPlant(plant, chain[0].X, chain[0].Y))
+                continue;
+            var end = outlet;
+            foreach (var edge in City.Infrastructure.Edges)
+            {
+                if (edge.Kind != InfrastructureKind.Dam || !TryDamStroke(edge, out var dam))
+                    continue;
+                if (DistanceToSegment(end.X, end.Y, dam.X0, dam.Y0, dam.X1, dam.Y1) > 1.5f)
+                    continue;
+                var from = Math.Min(edge.From, edge.To);
+                var to = Math.Max(edge.From, edge.To);
+                if (hits.Exists(hit => hit.From == from && hit.To == to))
+                    continue;
+                hits.Add(new DamLink(from, to, dam, edge.HeightMeters));
+            }
+        }
+
+        return hits;
+    }
+
+    private bool DamFeedsAnother(HydroPlant plant, DamLink dam)
+    {
+        foreach (var other in City.HydroPlants)
+        {
+            if (other.X == plant.X && other.Y == plant.Y)
+                continue;
+            if (ConnectedDams(other).Exists(hit => hit.From == dam.From && hit.To == dam.To))
+                return true;
+        }
+
+        return false;
+    }
+
+    private static bool StartsAtPlant(HydroPlant plant, float x, float y)
+    {
+        var farX = plant.X + plant.Size;
+        var farY = plant.Y + plant.Size;
+        var alongTop = y >= plant.Y - 1.5f && y <= farY + 1.5f && (MathF.Abs(x - plant.X) <= 1.5f || MathF.Abs(x - farX) <= 1.5f);
+        var alongSide = x >= plant.X - 1.5f && x <= farX + 1.5f && (MathF.Abs(y - plant.Y) <= 1.5f || MathF.Abs(y - farY) <= 1.5f);
+        return alongTop || alongSide;
+    }
+
+    private bool TryDamStroke(InfrastructureEdge edge, out InfrastructureStroke stroke)
+    {
+        stroke = default;
+        InfrastructureNode? from = null;
+        InfrastructureNode? to = null;
+        foreach (var node in City.Infrastructure.Nodes)
+        {
+            if (node.Id == edge.From)
+                from = node;
+            if (node.Id == edge.To)
+                to = node;
+        }
+
+        if (from is not InfrastructureNode start || to is not InfrastructureNode end)
+            return false;
+        stroke = new InfrastructureStroke(InfrastructureKind.Dam, start.PlaceX, start.PlaceY, end.PlaceX, end.PlaceY);
+        return true;
+    }
+
+    public bool TryPreviewDam(float aimX, float aimY, out float endX, out float endY)
+    {
+        endX = 0;
+        endY = 0;
+        if (Tool != PaintTool.Infrastructure || PlacingInfrastructure != InfrastructureKind.Dam)
+            return false;
+        if (DamOriginX is not float originX || DamOriginY is not float originY)
+            return false;
+        var grid = City.HalfBlockAltitudes;
+        if (grid == null || !DamSite.TryFind(grid, originX, originY, aimX, aimY, out endX, out endY))
+            return false;
+        return endX >= 0 && endY >= 0 && endX <= City.Width && endY <= City.Height;
+    }
+
+    public void SetDamName(int from, int to, string? name)
+    {
+        var trimmed = string.IsNullOrWhiteSpace(name) ? null : name.Trim();
+        if (trimmed != null && trimmed.Length > 80)
+            trimmed = trimmed[..80];
+        NoteEdit();
+        if (!City.Infrastructure.RenameDam(from, to, trimmed))
+        {
+            CommitEdit();
+            return;
+        }
+
+        CommitEdit();
+        Status = trimmed == null ? "Cleared the dam name." : $"Named the dam {trimmed}.";
+        Changed?.Invoke(new SessionNotice(false, false, true, true));
+    }
+
+    public void ApplyDamCapacity(int from, int to, float volumeCubicMeters, string[] lines)
+    {
+        var text = $"Volume {FormatVolume(volumeCubicMeters)}";
+        for (var index = 0; index < lines.Length; index++)
+        {
+            if (lines[index].StartsWith("Volume ", StringComparison.Ordinal))
+                lines[index] = text;
+        }
+
+        if (City.Infrastructure.DamVolumeMatches(from, to, volumeCubicMeters))
+            return;
+
+        NoteEdit();
+        if (!City.Infrastructure.ReviseDamVolume(from, to, volumeCubicMeters))
+        {
+            CommitEdit();
+            return;
+        }
+
+        CommitEdit();
+        Changed?.Invoke(new SessionNotice(false, false, true, true));
+    }
+
+    public bool TryInspect(float cellX, float cellY, float reachCells, out string title, out string[] lines, out int damFrom, out int damTo, out string? damName)
+    {
+        title = "";
+        lines = [];
+        damFrom = -1;
+        damTo = -1;
+        damName = null;
+        var best = float.MaxValue;
+        var found = false;
+        var stroke = default(InfrastructureStroke);
+        (int X, int Y)? conduit = null;
+        foreach (InfrastructureKind kind in Enum.GetValues<InfrastructureKind>())
+        {
+            foreach (var candidate in City.Infrastructure.Strokes(kind))
+                Consider(candidate);
+        }
+
+        HydroVertex[]? hitChain = null;
+        foreach (var chain in HydroCut.Chains(City.HydroConduits))
+        {
+            for (var index = 1; index < chain.Length; index++)
+            {
+                var distance = DistanceToSegment(cellX, cellY, chain[index - 1].X, chain[index - 1].Y, chain[index].X, chain[index].Y);
+                if (distance >= best)
+                    continue;
+                best = distance;
+                found = true;
+                conduit = (chain[0].PlantX, chain[0].PlantY);
+                hitChain = chain;
+            }
+        }
+
+        if (!found || best > reachCells)
+            return false;
+
+        if (conduit != null)
+        {
+            title = "Conduit";
+            var length = 0f;
+            if (hitChain != null)
+            {
+                for (var index = 1; index < hitChain.Length; index++)
+                    length += MathF.Sqrt(MathF.Pow(hitChain[index].X - hitChain[index - 1].X, 2) + MathF.Pow(hitChain[index].Y - hitChain[index - 1].Y, 2));
+            }
+
+            lines = [$"Length {FormatLength(length * SimConstants.CellSizeMeters)}"];
+            return true;
+        }
+
+        return TryInspectStroke(stroke, out title, out lines, out damFrom, out damTo, out damName);
+
+        void Consider(InfrastructureStroke candidate)
+        {
+            var distance = DistanceToSegment(cellX, cellY, candidate.X0, candidate.Y0, candidate.X1, candidate.Y1);
+            if (distance >= best)
+                return;
+            best = distance;
+            stroke = candidate;
+            found = true;
+            conduit = null;
+        }
+    }
+
+    public bool TryInspectStroke(InfrastructureStroke stroke, out string title, out string[] lines, out int damFrom, out int damTo, out string? damName)
+    {
+        title = CityPlan.Label(stroke.Kind);
+        damFrom = -1;
+        damTo = -1;
+        damName = null;
+        var meters = MathF.Sqrt(MathF.Pow(stroke.X1 - stroke.X0, 2) + MathF.Pow(stroke.Y1 - stroke.Y0, 2)) * SimConstants.CellSizeMeters;
+        if (stroke.Kind == InfrastructureKind.Dam && TryEdge(stroke, out var named))
+        {
+            damFrom = named.From;
+            damTo = named.To;
+            damName = named.Name;
+            if (!string.IsNullOrWhiteSpace(named.Name))
+                title = named.Name;
+        }
+
+        if (stroke.Kind != InfrastructureKind.Dam || !TryEdge(stroke, out var edge))
+        {
+            lines = [$"Length {FormatLength(meters)}"];
+            return true;
+        }
+
+        var height = edge.HeightMeters;
+        var volume = edge.VolumeCubicMeters;
+        if ((height == null || volume == null) && City.HalfBlockAltitudes is { } altitudes)
+        {
+            NoteEdit();
+            var measured = Reservoir.Facts(altitudes, stroke);
+            height = measured.HeightMeters;
+            volume = measured.VolumeCubicMeters;
+            var stored = City.Infrastructure.RememberDam(edge.From, edge.To, height.Value, volume.Value);
+            CommitEdit();
+            if (stored)
+                Changed?.Invoke(new SessionNotice(false, false, true, true));
+        }
+
+        lines =
+        [
+            $"Length {FormatLength(meters)}",
+            height is float held ? $"Maximum height {FormatLength(held)}" : "Maximum height —",
+            volume is float retained ? $"Volume {FormatVolume(retained)}" : "Volume —",
+        ];
+        return true;
+    }
+
+    public bool TryDamStroke(int from, int to, out InfrastructureStroke stroke)
+    {
+        stroke = default;
+        InfrastructureNode? start = null;
+        InfrastructureNode? end = null;
+        foreach (var node in City.Infrastructure.Nodes)
+        {
+            if (node.Id == from)
+                start = node;
+            if (node.Id == to)
+                end = node;
+        }
+
+        if (start is not InfrastructureNode fromNode || end is not InfrastructureNode toNode)
+            return false;
+        stroke = new InfrastructureStroke(InfrastructureKind.Dam, fromNode.PlaceX, fromNode.PlaceY, toNode.PlaceX, toNode.PlaceY);
+        return true;
+    }
+
+    private bool TryEdge(InfrastructureStroke stroke, out InfrastructureEdge edge)
+    {
+        foreach (var candidate in City.Infrastructure.Edges)
+        {
+            if (candidate.Kind != stroke.Kind)
+                continue;
+            InfrastructureNode? from = null;
+            InfrastructureNode? to = null;
+            foreach (var node in City.Infrastructure.Nodes)
+            {
+                if (node.Id == candidate.From)
+                    from = node;
+                if (node.Id == candidate.To)
+                    to = node;
+            }
+
+            if (from is not InfrastructureNode start || to is not InfrastructureNode end)
+                continue;
+            var forward = NearPoint(start.PlaceX, stroke.X0) && NearPoint(start.PlaceY, stroke.Y0) && NearPoint(end.PlaceX, stroke.X1) && NearPoint(end.PlaceY, stroke.Y1);
+            var backward = NearPoint(start.PlaceX, stroke.X1) && NearPoint(start.PlaceY, stroke.Y1) && NearPoint(end.PlaceX, stroke.X0) && NearPoint(end.PlaceY, stroke.Y0);
+            if (!forward && !backward)
+                continue;
+            edge = candidate;
+            return true;
+        }
+
+        edge = default;
+        return false;
+    }
+
+    private static bool NearPoint(float a, float b) => MathF.Abs(a - b) <= 0.001f;
+
+    private static float DistanceSquared(float x0, float y0, float x1, float y1)
+    {
+        var dx = x0 - x1;
+        var dy = y0 - y1;
+        return dx * dx + dy * dy;
+    }
+
+    private static float DistanceToSegment(float x, float y, float x0, float y0, float x1, float y1)
+    {
+        var dx = x1 - x0;
+        var dy = y1 - y0;
+        var length = dx * dx + dy * dy;
+        var t = length <= 1e-6f ? 0f : Math.Clamp(((x - x0) * dx + (y - y0) * dy) / length, 0f, 1f);
+        var px = x0 + dx * t - x;
+        var py = y0 + dy * t - y;
+        return MathF.Sqrt(px * px + py * py);
+    }
+
+    private static string FormatLength(float meters)
+    {
+        var whole = (int)MathF.Round(MathF.Abs(meters));
+        return whole >= 1000
+            ? string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{whole / 1000f:0.0} km")
+            : $"{whole} m";
+    }
+
+    private static string FormatVolume(float cubicMeters)
+    {
+        var culture = System.Globalization.CultureInfo.InvariantCulture;
+        if (cubicMeters >= 1_000_000_000f)
+            return string.Create(culture, $"{cubicMeters / 1_000_000_000f:0.00} km³");
+        if (cubicMeters >= 1_000_000f)
+            return string.Create(culture, $"{cubicMeters / 1_000_000f:0.00} million m³");
+        if (cubicMeters >= 1000f)
+            return string.Create(culture, $"{cubicMeters:0,0} m³");
+        return string.Create(culture, $"{MathF.Round(cubicMeters):0} m³");
+    }
+
+    public bool TryPlaceDam(float x, float y)
+    {
+        if (Mode != EditorMode.City || Tool != PaintTool.Infrastructure || PlacingInfrastructure != InfrastructureKind.Dam)
+            return false;
+        if (x < 0 || y < 0 || x > City.Width || y > City.Height)
+            return false;
+
+        var grid = City.HalfBlockAltitudes;
+        if (DamOriginX is not float originX || DamOriginY is not float originY)
+        {
+            if (grid == null || !grid.TrySample(x, y, out var meters))
+            {
+                Status = "No terrain altitude here.";
+                Changed?.Invoke(new SessionNotice(false, false, false, false));
+                return false;
+            }
+
+            if (meters <= 0f)
+            {
+                Status = "That point is underwater.";
+                Changed?.Invoke(new SessionNotice(false, false, false, false));
+                return false;
+            }
+
+            DamOriginX = x;
+            DamOriginY = y;
+            Status = "Aim toward the other side. The far end is the nearest return to this altitude, within 4 km.";
+            Changed?.Invoke(new SessionNotice(false, false, false, false));
+            return true;
+        }
+
+        if (!TryPreviewDam(x, y, out var endX, out var endY))
+        {
+            Status = "No point at the same altitude within 4 km.";
+            Changed?.Invoke(new SessionNotice(false, false, false, false));
+            return false;
+        }
+
+        NoteEdit();
+        var facts = grid == null
+            ? new DamFacts(0f, 0f)
+            : Reservoir.Facts(grid, new InfrastructureStroke(InfrastructureKind.Dam, originX, originY, endX, endY));
+        if (!City.Infrastructure.TryConnectPrecise(InfrastructureKind.Dam, originX, originY, endX, endY, facts.HeightMeters, facts.VolumeCubicMeters))
+        {
+            CommitEdit();
+            Status = "That dam is already there.";
+            Changed?.Invoke(new SessionNotice(false, false, false, false));
+            return false;
+        }
+
+        ClearTrace();
+        CommitEdit();
+        Status = "Placed a dam.";
+        Changed?.Invoke(new SessionNotice(false, false, true, true));
+        return true;
+    }
+
+    public bool TryPreviewTrace(int x, int y, out InfrastructureSpan span)
+    {
+        span = default;
+        if (Tool != PaintTool.Infrastructure || PlacingInfrastructure == InfrastructureKind.Dam)
+            return false;
+        if (TraceOriginX is not int originX || TraceOriginY is not int originY)
+            return false;
+        if (!SnapBlockCorner(x, y, out var cornerX, out var cornerY))
+            return false;
+        var (endX, endY) = ProjectBlocks(originX, originY, cornerX, cornerY);
+        if (endX == originX && endY == originY)
+            return false;
+        span = new InfrastructureSpan(PlacingInfrastructure, originX, originY, endX, endY);
+        return true;
+    }
+
+    public bool TryTraceInfrastructure(int x, int y)
+    {
+        if (Mode != EditorMode.City || Tool != PaintTool.Infrastructure || PlacingInfrastructure == InfrastructureKind.Dam)
+            return false;
+        if (!SnapBlockCorner(x, y, out var cornerX, out var cornerY))
+            return false;
+
+        if (TraceOriginX == null)
+        {
+            TraceOriginX = cornerX;
+            TraceOriginY = cornerY;
+            Status = $"Click the next point for the {CityPlan.Label(PlacingInfrastructure).ToLowerInvariant()}.";
+            Changed?.Invoke(new SessionNotice(false, false, false, false));
+            return true;
+        }
+
+        var originX = TraceOriginX ?? cornerX;
+        var originY = TraceOriginY ?? cornerY;
+        var (endX, endY) = ProjectBlocks(originX, originY, cornerX, cornerY);
+        if (endX == originX && endY == originY)
+        {
+            Status = "Click a different point.";
+            Changed?.Invoke(new SessionNotice(false, false, false, false));
+            return false;
+        }
+
+        var span = new InfrastructureSpan(PlacingInfrastructure, originX, originY, endX, endY);
+        if (City.Infrastructure.HasStretch(span) || _openTrace.Any(existing => existing.SameStretch(span)))
+        {
+            Status = "That stretch is already there.";
+            Changed?.Invoke(new SessionNotice(false, false, false, false));
+            return false;
+        }
+
+        _openTrace.Add(span);
+        TraceOriginX = endX;
+        TraceOriginY = endY;
+        Status = $"Traced {CityPlan.Label(PlacingInfrastructure).ToLowerInvariant()}. Double-click to finish.";
+        Changed?.Invoke(new SessionNotice(false, false, false, true));
+        return true;
+    }
+
+    public bool TryPlaceZone(int x, int y)
+    {
+        if (Mode != EditorMode.City || Tool != PaintTool.ZonePlace || PlacingZoneId == null)
+            return false;
+        if (!ZoneFits(x, y, out var error))
+        {
+            SetStatus(error ?? "Can't place that zone there.");
+            return false;
+        }
+
+        NoteEdit();
+        City.Zones.Add(new CityZone(PlacingZoneId, x, y, PlacingZoneWide, PlacingZoneHigh, PlacingZoneUse));
+        CommitEdit();
+        Status = $"Placed {PlacingZoneName}.";
+        Changed?.Invoke(new SessionNotice(false, false, true, true));
+        return true;
+    }
+
+    public bool ZoneFits(int x, int y, out string? error)
+    {
+        error = null;
+        if (PlacingZoneWide < 1 || PlacingZoneHigh < 1)
+        {
+            error = "Choose a zone on the right.";
+            return false;
+        }
+
+        if (x < 0 || y < 0 || x + PlacingZoneWide > City.Width || y + PlacingZoneHigh > City.Height)
+        {
+            error = "That zone does not fit on the map.";
+            return false;
+        }
+
+        foreach (var zone in City.Zones)
+        {
+            if (zone.Overlaps(x, y, PlacingZoneWide, PlacingZoneHigh))
+            {
+                error = "That overlaps another zone.";
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    public bool TryRemoveCityZone(int x, int y)
+    {
+        if (Mode != EditorMode.City || Tool != PaintTool.ZonePlace)
+            return false;
+        var index = -1;
+        for (var i = City.Zones.Count - 1; i >= 0; i--)
+        {
+            if (City.Zones[i].Contains(x, y))
+            {
+                index = i;
+                break;
+            }
+        }
+
+        if (index < 0)
+            return false;
+        NoteEdit();
+        City.Zones.RemoveAt(index);
+        CommitEdit();
+        Status = "Removed a zone.";
+        Changed?.Invoke(new SessionNotice(false, false, true, true));
+        return true;
+    }
+
+    private void ClearTrace()
+    {
+        TraceOriginX = null;
+        TraceOriginY = null;
+        DamOriginX = null;
+        DamOriginY = null;
+        HydroOriginX = null;
+        HydroOriginY = null;
+        _conduitPrefix = null;
+        _openTrace.Clear();
+    }
+
+    private void ClearArea()
+    {
+        AreaOriginX = null;
+        AreaOriginY = null;
+    }
+
+    private bool SnapBlockCorner(int x, int y, out int cornerX, out int cornerY)
+    {
+        cornerX = 0;
+        cornerY = 0;
+        if (City.Width < SimConstants.InfrastructureCells || City.Height < SimConstants.InfrastructureCells)
+            return false;
+        var step = SimConstants.InfrastructureCells;
+        var blockX = Math.Clamp((int)Math.Round(x / (double)step), 0, City.Width / step);
+        var blockY = Math.Clamp((int)Math.Round(y / (double)step), 0, City.Height / step);
+        cornerX = blockX * step;
+        cornerY = blockY * step;
+        return true;
+    }
+
+    private static (int X, int Y) ProjectBlocks(int originX, int originY, int targetX, int targetY)
+    {
+        var step = SimConstants.InfrastructureCells;
+        var projected = RoadStroke.Project(originX / step, originY / step, targetX / step, targetY / step);
+        return (projected.X * step, projected.Y * step);
+    }
+
+    /// <summary>Selects a saved zone and switches to filling regions on the block with it.</summary>
+    public void UseBlockZone(SavedZone zone)
+    {
+        PlacingBlockZoneId = zone.Id;
+        PlacingBlockZoneName = zone.Name;
+        PlacingBlockPeoplePerSquareMeter = zone.Design.PeoplePerSquareMeter;
+        BuildingUse = zone.Design.Use;
+        BuildingFloors = (byte)Math.Clamp(zone.Design.MaxFloors, 1, SimConstants.MaxBuildingFloors);
+        if (Tool == PaintTool.Building)
+        {
+            Status = $"Place {zone.Name}. Click inside the area a road can zone.";
+            Changed?.Invoke(new SessionNotice(false, false, false, true));
+            return;
+        }
+
+        SetTool(PaintTool.Building);
+    }
+
+    /// <summary>Rewrites placed zones from the saved designs, then recounts block population.</summary>
+    public void RefreshZonePopulation(IReadOnlyList<SavedZone> zones)
+    {
+        if (!ZonePopulation.Apply(Library, zones))
+            return;
+        TemplateMath.RecomputeAll(Library);
+        Changed?.Invoke(new SessionNotice(false, false, true, false));
     }
 
     /// <summary>Selects a saved road design and switches to the road tool.</summary>
@@ -324,18 +1508,11 @@ public sealed class EditorSession
 
     public void UseMeasure()
     {
-        CancelRoad();
-        ClearMeasure();
-        if (Tool == PaintTool.Measure)
-        {
-            Status = "Measure. Click a cell corner.";
-            Changed?.Invoke(new SessionNotice(false, false, false, true));
+        var already = Tool == PaintTool.Measure;
+        SetTool(PaintTool.Measure);
+        if (!already)
             return;
-        }
-
-        EndStroke();
-        Tool = PaintTool.Measure;
-        Status = "Measure. Click a cell corner.";
+        Status = MeasurePrompt();
         Changed?.Invoke(new SessionNotice(false, false, false, true));
     }
 
@@ -343,7 +1520,7 @@ public sealed class EditorSession
     {
         ClearMeasure();
         if (Tool == PaintTool.Measure)
-            Status = "Measure. Click a cell corner.";
+            Status = MeasurePrompt();
         Changed?.Invoke(new SessionNotice(false, false, false, false));
     }
 
@@ -352,7 +1529,10 @@ public sealed class EditorSession
         segment = default;
         if (Tool != PaintTool.Measure || MeasureOriginX is not int originX || MeasureOriginY is not int originY)
             return false;
-        var (endX, endY) = RoadStroke.Project(originX, originY, mouseX, mouseY);
+        if (!TryMeasurePoint(mouseX, mouseY, out var endX, out var endY))
+            return false;
+        if (Mode != EditorMode.City)
+            (endX, endY) = RoadStroke.Project(originX, originY, endX, endY);
         if (!OnMeasureCorner(endX, endY) || (endX == originX && endY == originY))
             return false;
         segment = new MeasureSegment(originX, originY, endX, endY);
@@ -361,22 +1541,25 @@ public sealed class EditorSession
 
     public bool TryMeasureClick(int x, int y)
     {
-        if (Tool != PaintTool.Measure || !OnMeasureCorner(x, y))
+        if (Tool != PaintTool.Measure || !TryMeasurePoint(x, y, out var pointX, out var pointY))
             return false;
 
         if (MeasureOriginX == null)
         {
-            MeasureOriginX = x;
-            MeasureOriginY = y;
+            MeasureOriginX = pointX;
+            MeasureOriginY = pointY;
             MeasureLine = null;
-            Status = "Click the other corner.";
+            Status = Mode == EditorMode.City ? "Click the other point." : "Click the other corner.";
             Changed?.Invoke(new SessionNotice(false, false, false, false));
             return true;
         }
 
-        var originX = MeasureOriginX ?? x;
-        var originY = MeasureOriginY ?? y;
-        var (endX, endY) = RoadStroke.Project(originX, originY, x, y);
+        var originX = MeasureOriginX ?? pointX;
+        var originY = MeasureOriginY ?? pointY;
+        var endX = pointX;
+        var endY = pointY;
+        if (Mode != EditorMode.City)
+            (endX, endY) = RoadStroke.Project(originX, originY, pointX, pointY);
         MeasureOriginX = null;
         MeasureOriginY = null;
         if (!OnMeasureCorner(endX, endY) || (endX == originX && endY == originY))
@@ -399,6 +1582,20 @@ public sealed class EditorSession
         MeasureLine = null;
     }
 
+    private string MeasurePrompt() =>
+        Mode == EditorMode.City
+            ? "Measure. Click a point on the half-block grid."
+            : "Measure. Click a cell corner.";
+
+    private bool TryMeasurePoint(int x, int y, out int pointX, out int pointY)
+    {
+        if (Mode == EditorMode.City)
+            return SnapBlockCorner(x, y, out pointX, out pointY);
+        pointX = x;
+        pointY = y;
+        return OnMeasureCorner(x, y);
+    }
+
     private bool OnMeasureCorner(int x, int y)
     {
         if (Mode == EditorMode.City)
@@ -408,18 +1605,37 @@ public sealed class EditorSession
 
     public void UseStamp(string id)
     {
-        CancelRoad();
-        EndStroke();
-        if (Library.Find(id) == null)
+        var block = Library.Find(id);
+        if (block == null)
         {
-            SetStatus("Select a block to stamp.");
+            SetStatus("Select a block to place.");
             return;
         }
 
+        CancelRoad();
+        EndStroke();
         StampTemplateId = id;
-        Tool = PaintTool.Stamp;
-        Status = $"Stamping {Library.Find(id)!.Name}. Click the grid to place it.";
-        Changed?.Invoke(new SessionNotice(false, false, false, true));
+        var already = Tool == PaintTool.Stamp;
+        Status = Mode == EditorMode.City
+            ? $"Place {block.Name}. Click a block on the map. Right-click a placed block to remove it."
+            : $"Stamping {block.Name}. Click the grid to place it.";
+        SetTool(PaintTool.Stamp);
+        if (already)
+            Changed?.Invoke(new SessionNotice(false, false, false, true));
+    }
+
+    public bool TryCityBlockOrigin(int x, int y, out int originX, out int originY)
+    {
+        originX = 0;
+        originY = 0;
+        var step = SimConstants.BlockCells;
+        if (Mode != EditorMode.City || step <= 0 || City.Width < step || City.Height < step)
+            return false;
+        if (x < 0 || y < 0 || x >= City.Width || y >= City.Height)
+            return false;
+        originX = Math.Min(x / step, City.Width / step - 1) * step;
+        originY = Math.Min(y / step, City.Height / step - 1) * step;
+        return true;
     }
 
     public bool TryUndo()
@@ -1177,7 +2393,15 @@ public sealed class EditorSession
         }
 
         if (Mode == EditorMode.City)
+        {
+            if (TryCityBlockOrigin(x, y, out var originX, out var originY))
+            {
+                x = originX;
+                y = originY;
+            }
+
             return StampOntoCity(x, y);
+        }
         if (Editing == null)
             return false;
 
@@ -1242,6 +2466,15 @@ public sealed class EditorSession
 
         City.Placements.Clear();
         City.Placements.AddRange(memento.City);
+        City.Zones.Clear();
+        City.Zones.AddRange(memento.Zones);
+        City.Infrastructure.Restore(memento.InfrastructureNodes, memento.InfrastructureEdges);
+        City.HighwayJunctions.Clear();
+        City.HighwayJunctions.AddRange(memento.Junctions);
+        City.HydroPlants.Clear();
+        City.HydroPlants.AddRange(memento.HydroPlants);
+        City.HydroConduits.Clear();
+        City.HydroConduits.AddRange(memento.HydroConduits);
         Editing = memento.EditingId == null ? null : Library.Find(memento.EditingId);
         if (Editing != null)
             Mirror = Editing.Mirror;
@@ -1298,7 +2531,7 @@ public sealed class EditorSession
             return;
         if (!BlockSymmetry.Applies(Editing))
         {
-            Editing.AddZoneMark(x, y, BuildingUse, BuildingFloors);
+            Editing.AddZoneMark(x, y, BuildingUse, BuildingFloors, PlacingBlockZoneId, PlacingBlockPeoplePerSquareMeter);
             return;
         }
 
@@ -1311,7 +2544,7 @@ public sealed class EditorSession
             if (index < 0 || !seen.Add(index))
                 continue;
             var sample = layout.Faces[index].Sample;
-            Editing.AddZoneMark(sample.X, sample.Y, BuildingUse, BuildingFloors);
+            Editing.AddZoneMark(sample.X, sample.Y, BuildingUse, BuildingFloors, PlacingBlockZoneId, PlacingBlockPeoplePerSquareMeter);
         }
     }
 
@@ -1537,20 +2770,38 @@ public sealed class EditorSession
 
     private bool StampOntoCity(int x, int y)
     {
+        NoteEdit();
         if (!StampRules.TryPlaceIntoCity(City, Library, StampTemplateId!, x, y, out var error))
         {
-            SetStatus(error ?? "Can't stamp there.");
+            CommitEdit();
+            SetStatus(error ?? "Can't place that block there.");
             return false;
         }
 
-        Status = "Placed a block in the city.";
+        CommitEdit();
+        Status = "Placed a block on the map.";
         Changed?.Invoke(new SessionNotice(false, true, true, false));
         return true;
     }
 
+    public bool TryRemoveCityBlock(int x, int y)
+    {
+        if (Mode != EditorMode.City || Tool != PaintTool.Stamp)
+            return false;
+        NoteEdit();
+        var removed = StampRules.TryRemoveTop(City.Placements, Library, x, y, out _);
+        CommitEdit();
+        Status = removed ? "Removed a block from the map." : "No block there.";
+        if (removed)
+            Changed?.Invoke(new SessionNotice(false, true, true, false));
+        return removed;
+    }
+
     private bool TryRemoveCityPlacement(int x, int y)
     {
-        if (!StampRules.TryRemoveTop(City.Placements, Library, x, y, out _))
+        var removed = StampRules.TryRemoveTop(City.Placements, Library, x, y, out _);
+        CommitEdit();
+        if (!removed)
             return false;
         Status = "Removed a city block.";
         Changed?.Invoke(new SessionNotice(false, true, true, false));

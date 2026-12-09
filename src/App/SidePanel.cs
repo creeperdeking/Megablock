@@ -7,19 +7,12 @@ public partial class SidePanel : VBoxContainer
     private EditorSession _session = null!;
     private bool _syncing;
     private string? _pendingDelete;
-    private ButtonGroup _modeGroup = null!;
     private ButtonGroup _toolGroup = null!;
-    private Button _blockMode = null!;
-    private Button _cityMode = null!;
     private Button _empty = null!;
     private Button _measure = null!;
-    private Button _building = null!;
     private Button _survey = null!;
     private Button _stamp = null!;
     private LineEdit _name = null!;
-    private OptionButton _size = null!;
-    private SpinBox _floors = null!;
-    private OptionButton _use = null!;
     private ItemList _list = null!;
     private Label _stats = null!;
     private Label _lattice = null!;
@@ -57,31 +50,15 @@ public partial class SidePanel : VBoxContainer
 
     private void Build()
     {
-        _modeGroup = new ButtonGroup();
         _toolGroup = new ButtonGroup();
 
         AddChild(UiKit.Title("Megablock"));
-        var intro = UiKit.Body("Draw in any wedge. The edit is mirrored to the other seven. A two-lane road rings the block and stays. A new road starts anywhere on a road and snaps to its centerline. The other end snaps the same way when the click is on a road, then follows the nearer straight or diagonal line. It stops at a wedge border or the block edge. A surveyor line can cross roads and other surveyor lines, and ends on a road, a surveyor line, a zone boundary, or a quadrant border. Zone fills one region bounded by roads, surveyor lines, and the zoning limit.", muted: true);
-        intro.CustomMinimumSize = new Vector2(280, 0);
-        AddChild(intro);
-
-        var modes = new HBoxContainer();
-        modes.AddThemeConstantOverride("separation", 6);
-        _blockMode = UiKit.MakeButton("Block", toggle: true, group: _modeGroup);
-        _cityMode = UiKit.MakeButton("City", toggle: true, group: _modeGroup);
-        _blockMode.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-        _cityMode.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-        _blockMode.Toggled += pressed => OnMode(EditorMode.Block, pressed);
-        _cityMode.Toggled += pressed => OnMode(EditorMode.City, pressed);
-        modes.AddChild(_blockMode);
-        modes.AddChild(_cityMode);
-        AddChild(modes);
 
         _stats = UiKit.Body("");
         AddChild(_stats);
         _lattice = UiKit.Body("", muted: true);
         AddChild(_lattice);
-        var note = UiKit.Body("Population and jobs are floor area over a fixed area per person. Traffic is not solved yet.", muted: true);
+        var note = UiKit.Body("A saved zone counts its own households. Other floor area still uses a fixed area per person or job. Traffic is not solved yet.", muted: true);
         note.CustomMinimumSize = new Vector2(280, 0);
         AddChild(note);
         AddChild(new HSeparator());
@@ -91,17 +68,11 @@ public partial class SidePanel : VBoxContainer
         _name.FocusExited += () => _session.RenameEditing(_name.Text);
         AddChild(_name);
 
+        var blockMeters = SimConstants.BlockCells * SimConstants.CellSizeMeters;
         var sizeRow = new HBoxContainer();
         sizeRow.AddThemeConstantOverride("separation", 6);
-        sizeRow.AddChild(new Label { Text = "Block size" });
-        _size = new OptionButton { SizeFlagsHorizontal = SizeFlags.ExpandFill };
-        for (var size = SimConstants.MinTemplateSize; size <= SimConstants.MaxTemplateSize; size *= 2)
-        {
-            _size.AddItem($"{size}×{size}", size);
-            if (size == SimConstants.DefaultTemplateSize)
-                _size.Select(_size.ItemCount - 1);
-        }
-        sizeRow.AddChild(_size);
+        sizeRow.AddChild(new Label { Text = "Block" });
+        sizeRow.AddChild(new Label { Text = $"{SimConstants.BlockCells}×{SimConstants.BlockCells} · {blockMeters:0} m" });
         AddChild(sizeRow);
         var create = UiKit.MakeButton("New block");
         create.Pressed += OnCreate;
@@ -114,36 +85,14 @@ public partial class SidePanel : VBoxContainer
         tools.AddThemeConstantOverride("v_separation", 6);
         _measure = Tool("Measure", PaintTool.Measure);
         _measure.TooltipText = "Click two cell corners. The line snaps straight or diagonal and shows its length.";
-        _building = Tool("Zone", PaintTool.Building);
-        _building.TooltipText = "Click a region bounded by roads, surveyor lines, and the zoning limit. The fill can be a ring with a hole.";
         _survey = Tool("Surveyor", PaintTool.Survey);
         _survey.TooltipText = "Click a road, a surveyor line, a zone boundary, or a quadrant border, then another. A click on a road snaps to its centerline. A click within one cell of a surveyor line snaps onto that line. The line snaps straight or diagonal and can cross roads and surveyor lines on the way.";
         _empty = Tool("Erase", PaintTool.Empty);
         _empty.TooltipText = "Click a zone to clear it, or a surveyor line or a road to remove the stretch between the nearest intersections. The road around the block stays.";
         tools.AddChild(_measure);
-        tools.AddChild(_building);
         tools.AddChild(_survey);
         tools.AddChild(_empty);
         AddChild(tools);
-
-        var buildingRow = new HBoxContainer();
-        buildingRow.AddThemeConstantOverride("separation", 6);
-        _floors = Spin(1, SimConstants.MaxBuildingFloors, 5);
-        _floors.Prefix = "Floors ";
-        _floors.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-        _floors.TooltipText = "Floors counted for a filled zone.";
-        _floors.ValueChanged += value => _session.BuildingFloors = (byte)Math.Clamp((int)value, 1, SimConstants.MaxBuildingFloors);
-        _use = new OptionButton();
-        _use.AddItem("Residential", (int)BuildingUse.Residential);
-        _use.AddItem("Offices", (int)BuildingUse.Office);
-        _use.AddItem("Factories", (int)BuildingUse.Industrial);
-        _use.AddItem("Commercial", (int)BuildingUse.Commercial);
-        _use.AddItem("City services", (int)BuildingUse.Services);
-        _use.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-        _use.ItemSelected += index => _session.BuildingUse = (BuildingUse)_use.GetItemId((int)index);
-        buildingRow.AddChild(_floors);
-        buildingRow.AddChild(_use);
-        AddChild(buildingRow);
         AddChild(new HSeparator());
 
         AddChild(UiKit.Body("Library"));
@@ -196,30 +145,9 @@ public partial class SidePanel : VBoxContainer
         return button;
     }
 
-    private static SpinBox Spin(int min, int max, int value)
-    {
-        return new SpinBox
-        {
-            MinValue = min,
-            MaxValue = max,
-            Step = 1,
-            Value = value,
-            Rounded = true,
-            AllowGreater = false,
-            AllowLesser = false,
-        };
-    }
-
-    private void OnMode(EditorMode mode, bool pressed)
-    {
-        if (_syncing || !pressed)
-            return;
-        _session.SetMode(mode);
-    }
-
     private void OnCreate()
     {
-        _session.CreateTemplate(_name.Text, _size.GetSelectedId());
+        _session.CreateTemplate(_name.Text, SimConstants.BlockCells);
     }
 
     private void OnStampToggled(bool pressed)
@@ -281,19 +209,13 @@ public partial class SidePanel : VBoxContainer
     private void SyncChrome()
     {
         _syncing = true;
-        _blockMode.SetPressedNoSignal(_session.Mode == EditorMode.Block);
-        _cityMode.SetPressedNoSignal(_session.Mode == EditorMode.City);
         _measure.SetPressedNoSignal(_session.Tool == PaintTool.Measure);
-        _building.SetPressedNoSignal(_session.Tool == PaintTool.Building);
         _survey.SetPressedNoSignal(_session.Tool == PaintTool.Survey);
         _empty.SetPressedNoSignal(_session.Tool == PaintTool.Empty);
         _stamp.SetPressedNoSignal(_session.Tool == PaintTool.Stamp);
         var blockMode = _session.Mode == EditorMode.Block;
-        _building.Disabled = !blockMode;
         _survey.Disabled = !blockMode;
         _empty.Disabled = !blockMode;
-        _floors.Editable = blockMode;
-        _use.Disabled = !blockMode;
         var stamp = _session.StampTemplateId == null ? null : _session.Library.Find(_session.StampTemplateId);
         _stamp.Text = stamp == null ? "Stamp" : stamp.Name;
         _syncing = false;
@@ -326,12 +248,14 @@ public partial class SidePanel : VBoxContainer
             ? _session.City.SumPlacements(_session.Library)
             : _session.Editing?.Stats ?? TemplateStats.Zero;
         var grid = _session.Mode == EditorMode.City
-            ? $"{_session.City.Width}×{_session.City.Height} city"
-            : _session.Editing == null ? "No block" : $"{_session.Editing.Width}×{_session.Editing.Height} block";
+            ? $"{_session.City.Width / SimConstants.BlockCells}×{_session.City.Height / SimConstants.BlockCells} blocks · {SimConstants.BlockCells * SimConstants.CellSizeMeters:0} m"
+            : _session.Editing == null
+                ? "No block"
+                : $"{_session.Editing.Width}×{_session.Editing.Height} block · {_session.Editing.Width * SimConstants.CellSizeMeters:0} m";
         _stats.Text =
             $"{grid} · {SimConstants.CellSizeMeters:0} m cells\n" +
             $"Floor area  {stats.FloorAreaM2:N0} m²\n" +
-            $"Population  {stats.PopulationCapacity:N1}\n" +
+            $"Population  {stats.PopulationCapacity:N1} · {Density(stats.PopulationCapacity)}\n" +
             $"Jobs  {stats.Jobs:N1}\n" +
             $"Road capacity  {stats.RoadCapacityPerHour:N0} veh/h";
 
@@ -340,5 +264,34 @@ public partial class SidePanel : VBoxContainer
             ? $"Traffic lattice {lattice.CornerWidth}×{lattice.CornerHeight} corners. Flows are idle."
             : $"{_session.City.Placements.Count} blocks placed in the city.";
         _status.Text = _session.Status;
+    }
+
+    /// <summary>Residents per square kilometre of the block's land. City view uses the placed blocks.</summary>
+    private string Density(double population)
+    {
+        var land = LandAreaM2();
+        if (land <= 0)
+            return "— /km²";
+        return $"{population / land * 1_000_000d:N0} /km²";
+    }
+
+    private double LandAreaM2()
+    {
+        var cell = SimConstants.CellSizeMeters * SimConstants.CellSizeMeters;
+        if (_session.Mode != EditorMode.City)
+        {
+            var editing = _session.Editing;
+            return editing == null ? 0 : editing.Width * editing.Height * cell;
+        }
+
+        var area = 0.0;
+        foreach (var placement in _session.City.Placements)
+        {
+            var template = _session.Library.Find(placement.TemplateId);
+            if (template != null)
+                area += template.Width * template.Height * cell;
+        }
+
+        return area;
     }
 }

@@ -9,18 +9,23 @@ namespace Megablock;
 public sealed class MapRulerState
 {
     public const int MinSpacing = 1;
-    public const int MaxSpacing = 1024;
+    public const int MaxSpacing = 65536;
 
-    /// <summary>
-    /// Cells between the map edge and the ruler. The ring road extends one cell
-    /// outside the edge, and one more cell keeps the ruler off that road.
-    /// </summary>
+    /// <summary>Cells between the map edge and the ruler in the block editor.</summary>
     public const float OffsetCells = 2f;
 
     public const float ThicknessCells = 2f;
 
-    public int SpacingX { get; private set; } = 10;
-    public int SpacingY { get; private set; } = 10;
+    /// <summary>Screen pixels for the city ruler, so it stays readable when the map is zoomed out.</summary>
+    public const float ScreenGap = 14f;
+    public const float ScreenThickness = 28f;
+    public const int ScreenFont = 13;
+
+    /// <summary>10 km, on the 3 m cell grid. 3333 cells is 9999 m.</summary>
+    public const int CitySpacingCells = 3333;
+
+    public int SpacingX { get; private set; } = CitySpacingCells;
+    public int SpacingY { get; private set; } = CitySpacingCells;
     public int OriginX { get; private set; }
     public int OriginY { get; private set; }
 
@@ -66,30 +71,74 @@ public sealed class MapRulerState
         Changed?.Invoke();
     }
 
-    public static void Draw(CanvasItem item, MapRulerState state, int cellsWide, int cellsHigh) =>
-        Draw(item, state.SpacingX, state.SpacingY, state.OriginX, state.OriginY, cellsWide, cellsHigh);
+    public static void Draw(CanvasItem item, MapRulerState state, int cellsWide, int cellsHigh, float zoom = 1f, bool constantScreenSize = false) =>
+        Draw(item, state.SpacingX, state.SpacingY, state.OriginX, state.OriginY, cellsWide, cellsHigh, zoom, constantScreenSize);
 
-    public static void Draw(CanvasItem item, int spacingX, int spacingY, int originX, int originY, int cellsWide, int cellsHigh)
+    public static void Margins(float zoom, bool constantScreenSize, out float gapWorld, out float outerWorld)
+    {
+        if (!constantScreenSize)
+        {
+            gapWorld = ViewScale.CellPixels * OffsetCells;
+            outerWorld = gapWorld + ViewScale.CellPixels * ThicknessCells;
+            return;
+        }
+
+        var z = Math.Max(zoom, 0.0001f);
+        gapWorld = ScreenGap / z;
+        outerWorld = gapWorld + ScreenThickness / z;
+    }
+
+    public static string GapLabel(int spacingCells)
+    {
+        var meters = spacingCells * SimConstants.CellSizeMeters;
+        if (meters >= 950f)
+        {
+            var km = meters / 1000f;
+            var rounded = MathF.Round(km);
+            if (MathF.Abs(km - rounded) <= 0.05f)
+                return $"{(int)rounded} km";
+            return string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{km:0.#} km");
+        }
+
+        var whole = MathF.Round(meters);
+        if (MathF.Abs(meters - whole) < 0.05f)
+            return $"{(int)whole} m";
+        return string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{meters:0.#} m");
+    }
+
+    public static void Draw(CanvasItem item, int spacingX, int spacingY, int originX, int originY, int cellsWide, int cellsHigh, float zoom = 1f, bool constantScreenSize = false)
     {
         if (cellsWide < 1 || cellsHigh < 1 || spacingX < 1 || spacingY < 1)
             return;
 
-        var pixels = ViewScale.CellPixels;
-        var thick = pixels * ThicknessCells;
-        var gap = pixels * OffsetCells;
+        var scale = Vector2.One;
+        var unit = 1f;
+        if (constantScreenSize)
+        {
+            unit = Math.Max(zoom, 0.0001f);
+            scale = new Vector2(1f / unit, 1f / unit);
+            item.DrawSetTransform(Vector2.Zero, 0, scale);
+        }
+
+        var pixels = ViewScale.CellPixels * unit;
+        var thick = constantScreenSize ? ScreenThickness : ViewScale.CellPixels * ThicknessCells;
+        var gap = constantScreenSize ? ScreenGap : ViewScale.CellPixels * OffsetCells;
+        var fontSize = constantScreenSize ? ScreenFont : 11;
+        var lineW = constantScreenSize ? 1.5f : 1f;
         var width = cellsWide * pixels;
         var height = cellsHigh * pixels;
         var panel = UiKit.Panel;
         item.DrawRect(new Rect2(0, -(gap + thick), width, thick), panel, true);
         item.DrawRect(new Rect2(-(gap + thick), 0, thick, height), panel, true);
         item.DrawRect(new Rect2(-(gap + thick), -(gap + thick), thick, thick), panel, true);
-        item.DrawLine(new Vector2(0, -gap), new Vector2(width, -gap), UiKit.PanelEdge, 1);
-        item.DrawLine(new Vector2(-gap, 0), new Vector2(-gap, height), UiKit.PanelEdge, 1);
+        item.DrawLine(new Vector2(0, -gap), new Vector2(width, -gap), UiKit.PanelEdge, lineW);
+        item.DrawLine(new Vector2(-gap, 0), new Vector2(-gap, height), UiKit.PanelEdge, lineW);
 
         var font = ThemeDB.FallbackFont;
-        const int fontSize = 11;
-        DrawAxis(item, originX, spacingX, cellsWide, font, fontSize, gap, thick, pixels, horizontal: true);
-        DrawAxis(item, originY, spacingY, cellsHigh, font, fontSize, gap, thick, pixels, horizontal: false);
+        DrawAxis(item, originX, spacingX, cellsWide, font, fontSize, gap, thick, pixels, lineW, scale, unit, horizontal: true);
+        DrawAxis(item, originY, spacingY, cellsHigh, font, fontSize, gap, thick, pixels, lineW, scale, unit, horizontal: false);
+        if (constantScreenSize)
+            item.DrawSetTransform(Vector2.Zero, 0);
     }
 
     private static void DrawAxis(
@@ -102,9 +151,12 @@ public sealed class MapRulerState
         float gap,
         float thick,
         float pixels,
+        float lineW,
+        Vector2 scale,
+        float unit,
         bool horizontal)
     {
-        var label = $"{spacing * SimConstants.CellSizeMeters:0} m";
+        var label = GapLabel(spacing);
         var textWidth = font.GetStringSize(label, HorizontalAlignment.Left, -1, fontSize).X;
         var step = spacing * pixels;
         var showLabel = step >= textWidth + 6f;
@@ -112,9 +164,9 @@ public sealed class MapRulerState
         {
             var at = cell * pixels;
             if (horizontal)
-                item.DrawLine(new Vector2(at, -(gap + thick * 0.58f)), new Vector2(at, -gap), UiKit.Accent, 1);
+                item.DrawLine(new Vector2(at, -(gap + thick * 0.58f)), new Vector2(at, -gap), UiKit.Accent, lineW);
             else
-                item.DrawLine(new Vector2(-(gap + thick * 0.58f), at), new Vector2(-gap, at), UiKit.Accent, 1);
+                item.DrawLine(new Vector2(-(gap + thick * 0.58f), at), new Vector2(-gap, at), UiKit.Accent, lineW);
 
             if (!showLabel || cell + spacing > cells)
                 continue;
@@ -125,9 +177,10 @@ public sealed class MapRulerState
             }
             else
             {
-                item.DrawSetTransform(new Vector2(-(gap + thick * 0.28f), mid), -Mathf.Pi / 2f);
+                var originPoint = new Vector2(-(gap + thick * 0.28f), mid) / unit;
+                item.DrawSetTransform(originPoint, -Mathf.Pi / 2f, scale);
                 item.DrawString(font, new Vector2(-textWidth * 0.5f, 0), label, HorizontalAlignment.Left, -1, fontSize, UiKit.Muted);
-                item.DrawSetTransform(Vector2.Zero, 0);
+                item.DrawSetTransform(Vector2.Zero, 0, scale);
             }
         }
     }

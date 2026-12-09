@@ -1,0 +1,241 @@
+{
+  "name": "Castaic lake bed",
+  "apply": "Add deltaMeters to the terrain height at each latitude and longitude. A negative value lowers the ground. The points are the 384 m half-block samples the dredge changed.",
+  "points": [
+    {
+      "lat": 34.5527984,
+      "lon": -118.6288998,
+      "deltaMeters": -103
+    },
+    {
+      "lat": 34.5506467,
+      "lon": -118.5814335,
+      "deltaMeters": -103
+    },
+    {
+      "lat": 34.5505273,
+      "lon": -118.6257532,
+      "deltaMeters": -103
+    },
+    {
+      "lat": 34.5483756,
+      "lon": -118.5782869,
+      "deltaMeters": -103
+    },
+    {
+      "lat": 34.5482562,
+      "lon": -118.6226067,
+      "deltaMeters": -103
+    },
+    {
+      "lat": 34.5479147,
+      "lon": -118.6284885,
+      "deltaMeters": -103
+    },
+    {
+      "lat": 34.545763,
+      "lon": -118.5810222,
+      "deltaMeters": -103
+    },
+    {
+      "lat": 34.5456436,
+      "lon": -118.6253419,
+      "deltaMeters": -103
+    },
+    {
+      "lat": 34.5454215,
+      "lon": -118.5869041,
+      "deltaMeters": -103
+    },
+    {
+      "lat": 34.543714,
+      "lon": -118.6163135,
+      "deltaMeters": -103
+    },
+    {
+      "lat": 34.5433725,
+      "lon": -118.6221954,
+      "deltaMeters": -103
+    },
+    {
+      "lat": 34.5431504,
+      "lon": -118.5837575,
+      "deltaMeters": -103
+    },
+    {
+      "lat": 34.5428089,
+      "lon": -118.5896394,
+      "deltaMeters": -103
+    },
+    {
+      "lat": 34.5411014,
+      "lon": -118.6190488,
+      "deltaMeters": -166
+    },
+    {
+      "lat": 34.5407599,
+      "lon": -118.6249306,
+      "deltaMeters": -103
+    },
+    {
+      "lat": 34.5405378,
+      "lon": -118.5864928,
+      "deltaMeters": -166
+    },
+    {
+      "lat": 34.5401963,
+      "lon": -118.5923747,
+      "deltaMeters": -103
+    },
+    {
+      "lat": 34.5388303,
+      "lon": -118.6159022,
+      "deltaMeters": -103
+    },
+    {
+      "lat": 34.5384888,
+      "lon": -118.6217841,
+      "deltaMeters": -103
+    },
+    {
+      "lat": 34.5382667,
+      "lon": -118.5833462,
+      "deltaMeters": -103
+    },
+    {
+      "lat": 34.5379252,
+      "lon": -118.5892281,
+      "deltaMeters": -103
+    },
+    {
+      "lat": 34.5365592,
+      "lon": -118.6127556,
+      "deltaMeters": -103
+    },
+    {
+      "lat": 34.5362177,
+      "lon": -118.6186375,
+      "deltaMeters": -103
+    },
+    {
+      "lat": 34.5353126,
+      "lon": -118.5919634,
+      "deltaMeters": -103
+    },
+    {
+      "lat": 34.5342881,
+      "lon": -118.609609,
+      "deltaMeters": -103
+    },
+    {
+      "lat": 34.5339466,
+      "lon": -118.6154909,
+      "deltaMeters": -166
+    },
+    {
+      "lat": 34.5330415,
+      "lon": -118.5888168,
+      "deltaMeters": -103
+    },
+    {
+      "lat": 34.5327,
+      "lon": -118.5946987,
+      "deltaMeters": -103
+    },
+    {
+      "lat": 34.5323585,
+      "lon": -118.6005805,
+      "deltaMeters": -103
+    },
+    {
+      "lat": 34.5316755,
+      "lon": -118.6123443,
+      "deltaMeters": -166
+    },
+    {
+      "lat": 34.531334,
+      "lon": -118.6182262,
+      "deltaMeters": -103
+    },
+    {
+      "lat": 34.5304289,
+      "lon": -118.5915521,
+      "deltaMeters": -103
+    },
+    {
+      "lat": 34.5300874,
+      "lon": -118.597434,
+      "deltaMeters": -166
+    },
+    {
+      "lat": 34.5297459,
+      "lon": -118.6033158,
+      "deltaMeters": -103
+    },
+    {
+      "lat": 34.5294044,
+      "lon": -118.6091977,
+      "deltaMeters": -103
+    },
+    {
+      "lat": 34.5290629,
+      "lon": -118.6150796,
+      "deltaMeters": -103
+    },
+    {
+      "lat": 34.5278163,
+      "lon": -118.5942874,
+      "deltaMeters": -103
+    },
+    {
+      "lat": 34.5274748,
+      "lon": -118.6001692,
+      "deltaMeters": -166
+    },
+    {
+      "lat": 34.5271333,
+      "lon": -118.6060511,
+      "deltaMeters": -40
+    },
+    {
+      "lat": 34.5267918,
+      "lon": -118.611933,
+      "deltaMeters": -103
+    },
+    {
+      "lat": 34.5252037,
+      "lon": -118.5970227,
+      "deltaMeters": -103
+    },
+    {
+      "lat": 34.5248622,
+      "lon": -118.6029045,
+      "deltaMeters": -40
+    },
+    {
+      "lat": 34.5245207,
+      "lon": -118.6087864,
+      "deltaMeters": -103
+    },
+    {
+      "lat": 34.5225911,
+      "lon": -118.5997579,
+      "deltaMeters": -103
+    },
+    {
+      "lat": 34.5222496,
+      "lon": -118.6056398,
+      "deltaMeters": -103
+    },
+    {
+      "lat": 34.519637,
+      "lon": -118.6083751,
+      "deltaMeters": -40
+    },
+    {
+      "lat": 34.5170244,
+      "lon": -118.6111104,
+      "deltaMeters": -40
+    }
+  ]
+}

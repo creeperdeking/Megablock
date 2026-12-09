@@ -6,15 +6,16 @@ const OUT = new URL("../../src/metroGrid.json", import.meta.url);
 const ZOOM = 9;
 const METERS = 768;
 // Southwest origin sits just past the named edges, so each place falls inside the rectangle.
-// South: San Onofre. West: Ventura harbor. The scale latitude stays fixed so
-// roads and rail keep the same meters-per-degree as the elevation cells.
-// Width and height are each 256 pixels. Extra rows are dropped from the north,
-// which is the bottom of the flipped map.
+// 256 cells on the −49° grid. The center is the old window center, then shifted
+// +8 columns and −18 rows, which is the chosen frame.
 const SOUTH = 33.34;
 const NORTH = 35.18;
 const WEST = -119.32;
 const COLUMNS = 256;
 const ROWS = 256;
+const SHIFT_X = 8;
+const SHIFT_Y = -18;
+const ROTATION = -49;
 const LAT0 = (SOUTH + NORTH) / 2;
 
 function mPerDegLat(lat) {
@@ -29,16 +30,38 @@ function mPerDegLon(lat) {
 
 const rows = ROWS;
 const cols = COLUMNS;
-const north = SOUTH + (rows * METERS) / mPerDegLat(LAT0);
-const east = WEST + (cols * METERS) / mPerDegLon(LAT0);
+const northLimit = SOUTH + (COLUMNS * METERS) / mPerDegLat(LAT0);
+const eastLimit = WEST + (COLUMNS * METERS) / mPerDegLon(LAT0);
+const latScale = mPerDegLat(LAT0);
+const lonScale = mPerDegLon(LAT0);
+let centerLat = (SOUTH + northLimit) / 2;
+let centerLon = (WEST + eastLimit) / 2;
+// Sample rotation is the inverse of the clockwise map rotation, in y-down space.
+const phi = (-ROTATION * Math.PI) / 180;
+const cos = Math.cos(phi);
+const sin = Math.sin(phi);
+const colEast = METERS * cos;
+const colNorth = METERS * sin;
+const rowEast = METERS * -sin;
+const rowNorth = METERS * cos;
+centerLat += (SHIFT_X * colNorth + SHIFT_Y * rowNorth) / latScale;
+centerLon += (SHIFT_X * colEast + SHIFT_Y * rowEast) / lonScale;
 
-function cellLat(rowFromNorth) {
-  const rowFromSouth = rows - 1 - rowFromNorth;
-  return SOUTH + ((rowFromSouth + 0.5) * METERS) / mPerDegLat(LAT0);
+function cellMeters(col, row) {
+  const cx = col + 0.5 - cols / 2;
+  const ry = row + 0.5 - rows / 2;
+  return {
+    east: cx * colEast + ry * rowEast,
+    north: cx * colNorth + ry * rowNorth,
+  };
 }
 
-function cellLon(col) {
-  return WEST + ((col + 0.5) * METERS) / mPerDegLon(LAT0);
+function cellLatLon(col, row) {
+  const { east, north: northMeters } = cellMeters(col, row);
+  return {
+    lat: centerLat + northMeters / latScale,
+    lon: centerLon + east / lonScale,
+  };
 }
 
 const n = 2 ** ZOOM;
@@ -49,10 +72,13 @@ function globalPixel(lat, lon) {
   return [gx, gy];
 }
 
-const [gx0] = globalPixel(SOUTH, WEST);
-const [gx1] = globalPixel(SOUTH, east);
-const [, gyNorth] = globalPixel(north, WEST);
-const [, gySouth] = globalPixel(SOUTH, WEST);
+const corners = [cellLatLon(0, 0), cellLatLon(cols - 1, 0), cellLatLon(0, rows - 1), cellLatLon(cols - 1, rows - 1)];
+const lats = corners.map((corner) => corner.lat);
+const lons = corners.map((corner) => corner.lon);
+const [gx0] = globalPixel(Math.min(...lats) - 0.05, Math.min(...lons) - 0.05);
+const [gx1] = globalPixel(Math.min(...lats) - 0.05, Math.max(...lons) + 0.05);
+const [, gyNorth] = globalPixel(Math.max(...lats) + 0.05, Math.min(...lons));
+const [, gySouth] = globalPixel(Math.min(...lats) - 0.05, Math.min(...lons));
 const tileX0 = Math.floor(gx0 / 256);
 const tileX1 = Math.floor(gx1 / 256);
 const tileY0 = Math.floor(gyNorth / 256);
@@ -106,9 +132,8 @@ let sea = 0;
 let highest = 0;
 let deepest = 0;
 for (let row = 0; row < rows; row += 1) {
-  const lat = cellLat(row);
   for (let col = 0; col < cols; col += 1) {
-    const lon = cellLon(col);
+    const { lat, lon } = cellLatLon(col, row);
     const rounded = Math.round(elevation(lat, lon));
     if (rounded <= 0) {
       sea += 1;
@@ -158,14 +183,19 @@ const payload = {
   meters: METERS,
   columns: cols,
   rows,
-  west: WEST,
-  south: SOUTH,
-  east,
-  north,
+  rotation: ROTATION,
+  centerLat,
+  centerLon,
+  latScale,
+  lonScale,
+  colEast,
+  colNorth,
+  rowEast,
+  rowNorth,
   elevations: Buffer.from(values.buffer).toString("base64"),
 };
 writeFileSync(OUT, JSON.stringify(payload));
-console.log({ cols, rows, west: WEST, south: SOUTH, east, north, land, sea, highest, deepest, inlandBelowSea, bytes: Buffer.from(values.buffer).length });
+console.log({ cols, rows, rotation: ROTATION, centerLat, centerLon, land, sea, highest, deepest, inlandBelowSea, bytes: Buffer.from(values.buffer).length });
 
 const checks = [
   ["ventura", 34.28, -119.23],
@@ -176,7 +206,12 @@ const checks = [
   ["ocean", 34.15, -119.25],
 ];
 for (const [name, lat, lon] of checks) {
-  const row = Math.min(rows - 1, Math.max(0, Math.floor(((north - lat) * mPerDegLat(LAT0)) / METERS)));
-  const col = Math.min(cols - 1, Math.max(0, Math.floor(((lon - WEST) * mPerDegLon(LAT0)) / METERS)));
-  console.log(name, values[row * cols + col], "raw", elevation(lat, lon).toFixed(1));
+  const eastMeters = (lon - centerLon) * lonScale;
+  const northMeters = (lat - centerLat) * latScale;
+  const cx = (eastMeters * cos + northMeters * sin) / METERS;
+  const ry = (-eastMeters * sin + northMeters * cos) / METERS;
+  const col = Math.round(cx + cols / 2 - 0.5);
+  const row = Math.round(ry + rows / 2 - 0.5);
+  const inside = col >= 0 && row >= 0 && col < cols && row < rows;
+  console.log(name, inside ? values[row * cols + col] : "outside", "raw", elevation(lat, lon).toFixed(1));
 }

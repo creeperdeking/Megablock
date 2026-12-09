@@ -16,6 +16,17 @@ public sealed class IntersectionLattice
 
         CellWidth = cellWidth;
         CellHeight = cellHeight;
+        // A full cell lattice for the regional map is tens of gigabytes. Flows stay idle until a solve needs them.
+        if ((long)cellWidth * cellHeight > 2048L * 2048L)
+        {
+            Density = [];
+            Production = [];
+            Attraction = [];
+            FlowX = [];
+            FlowY = [];
+            return;
+        }
+
         Density = new float[CornerWidth * CornerHeight];
         Production = new float[CornerWidth * CornerHeight];
         Attraction = new float[CornerWidth * CornerHeight];

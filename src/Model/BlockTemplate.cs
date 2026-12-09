@@ -36,7 +36,7 @@ public sealed class BlockTemplate
     public string Name { get; set; }
 
     /// <summary>How new edits on this block are mirrored. It does not rewrite what is already drawn.</summary>
-    public MirrorMode Mirror { get; set; } = MirrorMode.Eight;
+    public MirrorMode Mirror { get; set; } = MirrorMode.Four;
 
     /// <summary>Gap between marks on the top ruler, in cells. Marks stay on cell corners.</summary>
     public int RulerSpacing { get; private set; } = 10;
@@ -194,10 +194,52 @@ public sealed class BlockTemplate
         return true;
     }
 
-    public void AddZoneMark(float x, float y, BuildingUse use, byte floors)
+    public void AddZoneMark(float x, float y, BuildingUse use, byte floors, string? zoneId = null, float peoplePerSquareMeter = 0f)
     {
-        _zones.Add(new ZoneMark(x, y, use, Math.Clamp(floors, (byte)1, (byte)SimConstants.MaxBuildingFloors)));
+        if (!float.IsFinite(peoplePerSquareMeter) || peoplePerSquareMeter < 0f)
+            peoplePerSquareMeter = 0f;
+        _zones.Add(new ZoneMark(
+            x,
+            y,
+            use,
+            Math.Clamp(floors, (byte)1, (byte)SimConstants.MaxBuildingFloors),
+            string.IsNullOrWhiteSpace(zoneId) ? null : zoneId,
+            peoplePerSquareMeter));
         Revision++;
+    }
+
+    /// <summary>
+    /// Copies each saved zone's people per square metre onto the fills that use it.
+    /// A fill saved before zones carried an id takes the only saved zone with the same use and floor count.
+    /// </summary>
+    internal bool ApplyZonePopulation(IReadOnlyList<SavedZone> zones)
+    {
+        var byId = new Dictionary<string, SavedZone>(StringComparer.Ordinal);
+        foreach (var zone in zones)
+            byId[zone.Id] = zone;
+
+        var changed = false;
+        for (var i = 0; i < _zones.Count; i++)
+        {
+            var mark = _zones[i];
+            if (!ZonePopulation.TryDesign(mark, byId, zones, out var id, out var design))
+                continue;
+            var next = new ZoneMark(
+                mark.X,
+                mark.Y,
+                design.Use,
+                (byte)Math.Clamp(design.MaxFloors, 1, SimConstants.MaxBuildingFloors),
+                id,
+                design.PeoplePerSquareMeter);
+            if (next == mark)
+                continue;
+            _zones[i] = next;
+            changed = true;
+        }
+
+        if (changed)
+            Revision++;
+        return changed;
     }
 
     public bool RemoveZonesAt(IReadOnlyCollection<int> faceIndexes)
@@ -235,7 +277,9 @@ public sealed class BlockTemplate
                 surface.NodeAreaM2,
                 surface.RealAreaM2,
                 surface.Roads,
-                surface.Intersections);
+                surface.Intersections,
+                pair.Value.ZoneId,
+                pair.Value.PeoplePerSquareMeter);
         }).ToArray();
     }
 
@@ -295,7 +339,7 @@ public sealed class BlockTemplate
 
             if (best < 0)
                 continue;
-            _zones.Add(new ZoneMark(face.Sample.X, face.Sample.Y, held[best].Use, held[best].Floors));
+            _zones.Add(new ZoneMark(face.Sample.X, face.Sample.Y, held[best].Use, held[best].Floors, held[best].ZoneId, held[best].PeoplePerSquareMeter));
         }
     }
 
@@ -339,7 +383,7 @@ public sealed class BlockTemplate
             if (index < 0 || !taken.Add(index))
                 continue;
             var sample = layout.Faces[index].Sample;
-            _zones.Add(new ZoneMark(sample.X, sample.Y, mark.Use, mark.Floors));
+            _zones.Add(new ZoneMark(sample.X, sample.Y, mark.Use, mark.Floors, mark.ZoneId, mark.PeoplePerSquareMeter));
         }
     }
 
@@ -352,7 +396,7 @@ public sealed class BlockTemplate
             if (index < 0)
                 continue;
             var sample = layout.Faces[index].Sample;
-            kept[index] = new ZoneMark(sample.X, sample.Y, mark.Use, mark.Floors);
+            kept[index] = new ZoneMark(sample.X, sample.Y, mark.Use, mark.Floors, mark.ZoneId, mark.PeoplePerSquareMeter);
         }
 
         _zones.Clear();

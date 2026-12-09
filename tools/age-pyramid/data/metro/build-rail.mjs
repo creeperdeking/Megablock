@@ -25,15 +25,42 @@ const latScale = mPerDegLat(LAT0);
 const lonScale = mPerDegLon(LAT0);
 
 function project(lon, lat) {
-  const col = ((lon - grid.west) * lonScale) / METERS - 0.5;
-  const row = grid.rows - 0.5 - ((lat - grid.south) * latScale) / METERS;
+  const east = (lon - grid.centerLon) * lonScale;
+  const north = (lat - grid.centerLat) * latScale;
+  const phi = (-grid.rotation * Math.PI) / 180;
+  const cos = Math.cos(phi);
+  const sin = Math.sin(phi);
+  const col = (east * cos + north * sin) / METERS + grid.columns / 2 - 0.5;
+  const row = (-east * sin + north * cos) / METERS + grid.rows / 2 - 0.5;
   return [round(col), round(row)];
 }
+
+function coverage() {
+  let south = Infinity;
+  let north = -Infinity;
+  let west = Infinity;
+  let east = -Infinity;
+  for (const col of [0, grid.columns - 1]) {
+    for (const row of [0, grid.rows - 1]) {
+      const cx = col + 0.5 - grid.columns / 2;
+      const ry = row + 0.5 - grid.rows / 2;
+      const lat = grid.centerLat + (cx * grid.colNorth + ry * grid.rowNorth) / latScale;
+      const lon = grid.centerLon + (cx * grid.colEast + ry * grid.rowEast) / lonScale;
+      south = Math.min(south, lat);
+      north = Math.max(north, lat);
+      west = Math.min(west, lon);
+      east = Math.max(east, lon);
+    }
+  }
+  return { south, west, north, east };
+}
+
+const box = coverage();
 
 if (!existsSync(RAW)) {
   const query = `
 [out:json][timeout:180];
-way["railway"~"^(rail|subway|light_rail)$"](${grid.south},${grid.west},${grid.north},${grid.east});
+way["railway"~"^(rail|subway|light_rail)$"](${box.south},${box.west},${box.north},${box.east});
 out geom;
 `;
   const response = await fetch("https://overpass-api.de/api/interpreter", {

@@ -70,6 +70,7 @@ public static class CellPalette
     public static readonly Rgba Background = Rgba.Opaque(28, 30, 36);
     public static readonly Rgba Empty = Rgba.Opaque(42, 45, 52);
     public static readonly Rgba Road = Rgba.Opaque(90, 98, 112);
+    public static readonly Rgba Sidewalk = Rgba.Opaque(204, 199, 189);
     public static readonly Rgba Intersection = Rgba.Opaque(232, 176, 48);
     public static readonly Rgba Entry = Rgba.Opaque(86, 168, 132);
     public static readonly Rgba BorderLink = Rgba.Opaque(64, 148, 232);

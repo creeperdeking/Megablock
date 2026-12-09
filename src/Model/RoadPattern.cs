@@ -61,6 +61,8 @@ public static class RoadPattern
                 dm = Lcm(dm, 50);
             if (lane.Kind == LaneKind.Rail)
                 dm = Lcm(dm, 6);
+            if (lane.Kind == LaneKind.Grass && lane.Forested)
+                dm = Lcm(dm, 80);
         }
 
         if (road.IsOneWay)

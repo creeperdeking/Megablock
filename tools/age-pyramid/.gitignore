@@ -13,6 +13,7 @@ data/metro/tiles/
 data/metro/highways-raw.json
 data/metro/tiger-roads.json
 data/metro/rail-raw.json
+data/metro/water-raw.json
 data/metro/tiger-*.json
 dist
 dist-ssr

@@ -44,6 +44,18 @@ public readonly record struct ZoneDesign(
 
     public float LotAreaM2 => MathF.Max(LotWidthMeters, 0f) * DepthMeters;
 
+    public float Population => Math.Max(Households, 0) * MathF.Max(PeoplePerHousehold, 0f);
+
+    /// <summary>
+    /// People per square metre of lot. The road drawn in front of the lot is not part of this area.
+    /// </summary>
+    public float PeoplePerSquareMeter => LotAreaM2 <= 0f ? 0f : Population / LotAreaM2;
+
+    /// <summary>
+    /// People per square kilometre on the lot. The road drawn in front of the lot is not part of this area.
+    /// </summary>
+    public float PopulationDensityPerKm2 => PeoplePerSquareMeter * 1_000_000f;
+
     /// <summary>
     /// Footprint, livable floor area, the yard around the house, and the outside wall of the box.
     /// </summary>

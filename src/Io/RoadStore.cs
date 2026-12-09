@@ -46,6 +46,7 @@ public static class RoadStore
                 Paved = lane.PavedMeters,
                 Grass = lane.GrassMeters,
                 Tram = lane.Tram ? true : null,
+                Forested = lane.Forested ? true : null,
             }).ToArray(),
         };
         File.WriteAllText(Path.Combine(directory, road.Id + ".json"), JsonSerializer.Serialize(dto, JsonOptions));
@@ -75,7 +76,7 @@ public static class RoadStore
         {
             if (!Enum.IsDefined(typeof(LaneKind), lane.Kind) || lane.Paved + lane.Grass <= 0f)
                 throw new InvalidDataException("Road file has a lane that cannot be read.");
-            lanes.Add(new RoadLane((LaneKind)lane.Kind, lane.Paved, lane.Grass, lane.Tram == true));
+            lanes.Add(new RoadLane((LaneKind)lane.Kind, lane.Paved, lane.Grass, lane.Tram == true, lane.Forested == true));
         }
 
         return new SavedRoad(dto.Id, dto.Name, dto.Speed, dto.Divider, lanes);
@@ -96,5 +97,6 @@ public static class RoadStore
         public float Paved { get; set; }
         public float Grass { get; set; }
         public bool? Tram { get; set; }
+        public bool? Forested { get; set; }
     }
 }

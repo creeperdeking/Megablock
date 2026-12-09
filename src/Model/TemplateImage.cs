@@ -6,11 +6,11 @@ namespace Megablock;
 /// </summary>
 public static class TemplateImage
 {
-    public static Rgba[] Bake(BlockTemplate template, TemplateLibrary library, int pixelsPerCell, IReadOnlyDictionary<string, RoadTile>? roads = null)
+    public static Rgba[] Bake(BlockTemplate template, TemplateLibrary library, int pixelsPerCell, IReadOnlyDictionary<string, RoadTile>? roads = null, IReadOnlyDictionary<string, SidewalkDepth>? sidewalks = null)
     {
         if (pixelsPerCell < 1)
             throw new ArgumentOutOfRangeException(nameof(pixelsPerCell));
-        return Bake(template, library, pixelsPerCell, roads, new HashSet<string>());
+        return Bake(template, library, pixelsPerCell, roads, sidewalks, new HashSet<string>());
     }
 
     public static byte[] ToBytes(Rgba[] pixels)
@@ -27,7 +27,7 @@ public static class TemplateImage
         return bytes;
     }
 
-    private static Rgba[] Bake(BlockTemplate template, TemplateLibrary library, int pixelsPerCell, IReadOnlyDictionary<string, RoadTile>? roads, HashSet<string> visiting)
+    private static Rgba[] Bake(BlockTemplate template, TemplateLibrary library, int pixelsPerCell, IReadOnlyDictionary<string, RoadTile>? roads, IReadOnlyDictionary<string, SidewalkDepth>? sidewalks, HashSet<string> visiting)
     {
         var width = template.Width * pixelsPerCell;
         var height = template.Height * pixelsPerCell;
@@ -48,11 +48,22 @@ public static class TemplateImage
                 PaintSurvey(pixels, width, height, survey, template.Roads, pixelsPerCell);
             foreach (var joint in RoadGeometry.Joints(template.Roads))
                 PaintJoint(pixels, width, height, joint, template.Roads, pixelsPerCell, roads);
-            foreach (var road in template.Roads)
-                PaintRoad(pixels, width, height, road, pixelsPerCell, roads);
+            var dress = new SidewalkDepth[template.Roads.Count];
+            for (var i = 0; i < template.Roads.Count; i++)
+            {
+                var id = template.Roads[i].DesignId;
+                if (id != null && sidewalks != null && sidewalks.TryGetValue(id, out var depth))
+                    dress[i] = depth;
+            }
 
-            foreach (var (markX, markY) in RoadGeometry.Junctions(template.Roads))
-                PaintIntersectionMark(pixels, width, markX, markY, pixelsPerCell);
+            IntersectionLayout.Plan(template.Roads, dress, out var slices, out var openings, out var corners);
+            foreach (var opening in openings)
+                PaintPolygon(pixels, width, height, opening.Polygon, pixelsPerCell, CellPalette.Road);
+            foreach (var slice in slices)
+                PaintRoad(pixels, width, height, template.Roads[slice.Road], pixelsPerCell, roads, slice.Along0, slice.Along1);
+            foreach (var corner in corners)
+                PaintPolygon(pixels, width, height, corner.Polygon, pixelsPerCell, CellPalette.Sidewalk);
+
             foreach (var (linkX, linkY) in RoadGeometry.BorderConnections(template.Roads, template.Width, template.Height))
                 PaintDisc(pixels, width, height, linkX, linkY, 0.32f, pixelsPerCell, CellPalette.BorderLink);
 
@@ -61,7 +72,7 @@ public static class TemplateImage
                 var stamped = library.Find(child.TemplateId);
                 if (stamped == null)
                     continue;
-                var childPixels = Bake(stamped, library, pixelsPerCell, roads, visiting);
+                var childPixels = Bake(stamped, library, pixelsPerCell, roads, sidewalks, visiting);
                 BlitOriented(
                     pixels,
                     width,
@@ -86,16 +97,6 @@ public static class TemplateImage
     {
         var color = cell.Kind == CellKind.Intersection ? CellPalette.Road : CellPalette.For(cell);
         FillRect(pixels, imageWidth, originX, originY, pixelsPerCell, pixelsPerCell, color);
-    }
-
-    private static void PaintIntersectionMark(Rgba[] pixels, int imageWidth, float centerX, float centerY, int pixelsPerCell)
-    {
-        if (pixelsPerCell < 4)
-            return;
-        var inner = Math.Max(1, pixelsPerCell / 2);
-        var originX = (int)MathF.Round(centerX * pixelsPerCell - inner / 2f);
-        var originY = (int)MathF.Round(centerY * pixelsPerCell - inner / 2f);
-        FillRect(pixels, imageWidth, originX, originY, inner, inner, CellPalette.Intersection);
     }
 
     private static void PaintZone(Rgba[] pixels, int imageWidth, int imageHeight, FilledZone zone, int pixelsPerCell)
@@ -202,13 +203,20 @@ public static class TemplateImage
         int imageHeight,
         RoadLine road,
         int pixelsPerCell,
-        IReadOnlyDictionary<string, RoadTile>? tiles)
+        IReadOnlyDictionary<string, RoadTile>? tiles,
+        float along0,
+        float along1)
     {
-        var corners = RoadGeometry.Corners(road);
+        if (!RoadPattern.TryAxes(road, out var length, out var ax, out var ay, out var px, out var py))
+            return;
+        var half = road.HalfWidthCells;
+        (float X, float Y) At(float along, float side) => (
+            road.X0 + ax * along + px * side,
+            road.Y0 + ay * along + py * side);
+        var corners = new[] { At(along0, half), At(along1, half), At(along1, -half), At(along0, -half) };
         if (road.DesignId != null
             && tiles != null
-            && tiles.TryGetValue(road.DesignId, out var tile)
-            && RoadPattern.TryAxes(road, out var length, out var ax, out var ay, out var px, out var py))
+            && tiles.TryGetValue(road.DesignId, out var tile))
         {
             PaintPolygon(pixels, imageWidth, imageHeight, corners, pixelsPerCell, (x, y) =>
             {

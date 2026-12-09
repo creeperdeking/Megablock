@@ -94,8 +94,9 @@ export default function App() {
               <p className="eyebrow">Ventura to Redlands</p>
               <h1>Metro map</h1>
               <p className="lede">
-                Each pixel is 768 meters across. Limited-access highways are red. Metro and commuter rail are blue,
-                and freight-only rail is gold. Scroll to zoom, drag to move, and click twice to measure a distance.
+                Each pixel is 768 meters across. Limited-access highways are red. Rivers and streams are teal.
+                Metro and commuter rail are blue, and freight-only rail is gold. Scroll to zoom, drag to move, and click
+                twice to measure a distance.
               </p>
             </div>
           </header>

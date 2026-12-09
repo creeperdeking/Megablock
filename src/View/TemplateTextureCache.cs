@@ -17,7 +17,7 @@ public sealed class TemplateTextureCache
         if (_cache.TryGetValue(key, out var cached))
             return cached;
 
-        var pixels = TemplateImage.Bake(template, library, pixelsPerCell, _roads.All());
+        var pixels = TemplateImage.Bake(template, library, pixelsPerCell, _roads.All(), _roads.Sidewalks());
         var image = Image.CreateFromData(
             template.Width * pixelsPerCell,
             template.Height * pixelsPerCell,
