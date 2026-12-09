@@ -20,6 +20,7 @@ public partial class WorldCanvas : Node2D
     private ViewLayer _network = null!;
     private MeshInstance2D _terrain = null!;
     private MeshInstance2D _reservoir = null!;
+    private MeshInstance2D _dryReservoir = null!;
     private string _reservoirStamp = "";
     private InfrastructureStroke? _fillDam;
     private (float X, float Y)[][] _fillLakes = [];
@@ -121,6 +122,13 @@ public partial class WorldCanvas : Node2D
         white.SetPixel(0, 0, Colors.White);
         _terrain = new MeshInstance2D { Name = "Terrain", Texture = ImageTexture.CreateFromImage(white) };
         AddChild(_terrain);
+        _dryReservoir = new MeshInstance2D
+        {
+            Name = "DryReservoir",
+            Texture = _terrain.Texture,
+            Material = ReservoirMesh.CheckerMaterial(),
+        };
+        AddChild(_dryReservoir);
         _reservoir = new MeshInstance2D
         {
             Name = "Reservoir",
@@ -313,6 +321,7 @@ public partial class WorldCanvas : Node2D
         var city = Session.Mode == EditorMode.City;
         _terrain.Visible = city && _showAltitude;
         _reservoir.Visible = city;
+        _dryReservoir.Visible = city;
         _backdrop.Visible = city;
         _contours.Visible = city && _showContours;
         _seaLevel.Visible = city && _showContours;
@@ -338,13 +347,15 @@ public partial class WorldCanvas : Node2D
             return;
         var grid = Session.City.HalfBlockAltitudes;
         var dams = Session.City.Infrastructure.Strokes(InfrastructureKind.Dam);
-        var stamp = ReservoirStamp(grid, dams);
+        var aqueducts = Session.City.Infrastructure.Strokes(InfrastructureKind.Aqueduct);
+        var stamp = ReservoirStamp(grid, dams, aqueducts);
         if (_fillDam is InfrastructureStroke shown)
             stamp += System.FormattableString.Invariant($"|fill:{shown.X0:0.###},{shown.Y0:0.###},{shown.X1:0.###},{shown.Y1:0.###}:{_fillLevel:0.###}");
         if (stamp == _reservoirStamp)
             return;
         _reservoirStamp = stamp;
-        var lakes = new List<(float X, float Y)[]>();
+        var fed = new List<(float X, float Y)[]>();
+        var dry = new List<(float X, float Y)[]>();
         _damBend.Clear();
         _damWater.Clear();
         if (grid != null)
@@ -356,11 +367,15 @@ public partial class WorldCanvas : Node2D
                 var surface = _fillDam is InfrastructureStroke preview && SameDam(dam, preview) ? _fillLakes : water;
                 if (surface.Length > 0)
                     _damWater.Add(new DamWater(dam, surface));
-                lakes.AddRange(surface);
+                var unfed = Session.MapShowsRivers
+                    && !Session.TryDamRiverFlow(dam.X0, dam.Y0, dam.X1, dam.Y1, out _, out _)
+                    && !Reservoir.FedFromHigherDam(grid, dam, dams, aqueducts);
+                (unfed ? dry : fed).AddRange(surface);
             }
         }
 
-        ReplaceMesh(_reservoir, ReservoirMesh.Build(lakes, ViewScale.CellPixels));
+        ReplaceMesh(_reservoir, ReservoirMesh.Build(fed, ViewScale.CellPixels));
+        ReplaceMesh(_dryReservoir, ReservoirMesh.Build(dry, ViewScale.CellPixels));
     }
 
     private static bool SameDam(InfrastructureStroke dam, InfrastructureStroke other) =>
@@ -376,12 +391,15 @@ public partial class WorldCanvas : Node2D
             (int)MathF.Round(dam.X1 * 10f),
             (int)MathF.Round(dam.Y1 * 10f));
 
-    private static string ReservoirStamp(HalfBlockAltitudes? grid, InfrastructureStroke[] dams)
+    private static string ReservoirStamp(HalfBlockAltitudes? grid, InfrastructureStroke[] dams, InfrastructureStroke[] aqueducts)
     {
         var text = new System.Text.StringBuilder();
         text.Append(grid == null ? "none" : grid.Columns).Append('x').Append(grid?.Rows ?? 0).Append('|');
         foreach (var dam in dams)
             text.Append(System.FormattableString.Invariant($"{dam.X0:0.###},{dam.Y0:0.###},{dam.X1:0.###},{dam.Y1:0.###};"));
+        text.Append('|');
+        foreach (var span in aqueducts)
+            text.Append(System.FormattableString.Invariant($"{span.X0:0.###},{span.Y0:0.###},{span.X1:0.###},{span.Y1:0.###};"));
         return text.ToString();
     }
 
@@ -529,7 +547,8 @@ public partial class WorldCanvas : Node2D
                     && Session.PlacingInfrastructure != InfrastructureKind.Dam)
                 {
                     CloseJunctionMenu();
-                    Session.FinishTrace();
+                    if (Session.HasTraceOrigin || Session.OpenTrace.Count > 0 || Session.HasOpenAqueduct)
+                        Session.FinishTrace();
                     return;
                 }
 
@@ -692,9 +711,13 @@ public partial class WorldCanvas : Node2D
         var zoom = Math.Max(_camera.Zoom.X, 0.001f);
         var links = VisibleInfrastructure();
         links.RemoveAll(link => link.Kind == InfrastructureKind.Dam);
+        var precise = PreciseAqueducts();
+        links.RemoveAll(link => precise.Exists(stroke => RoundsTo(stroke, link)));
         DrawHighwayJunctions(item, Session.City.Infrastructure.Links(), pixels, zoom);
         foreach (var link in links)
             DrawOffset(item, link, links, pixels, zoom);
+        foreach (var stroke in precise)
+            DrawPlain(item, stroke.X0, stroke.Y0, stroke.X1, stroke.Y1, InfrastructureColor(InfrastructureKind.Aqueduct), InfrastructureWidth(InfrastructureKind.Aqueduct), pixels, zoom);
         foreach (var stroke in Session.City.Infrastructure.Strokes(InfrastructureKind.Dam))
         {
             var side = _damBend.TryGetValue(BendKey(stroke), out var known)
@@ -721,7 +744,7 @@ public partial class WorldCanvas : Node2D
         var legs = HighwayJunctions.Legs(links, x, y);
         if (!HighwayJunctions.IsIntersection(legs) || !Session.TryJunction(x, y, out var stored))
             return;
-        var kind = HighwayJunctions.Effective(stored, legs);
+        var kind = stored;
         var side = HighwayJunctions.FootprintCells(kind);
         var rect = new Rect2((x - side * 0.5f) * pixels, (y - side * 0.5f) * pixels, side * pixels, side * pixels);
         var (fill, edge) = JunctionColors(kind);
@@ -731,9 +754,7 @@ public partial class WorldCanvas : Node2D
 
     private static (Color Fill, Color Edge) JunctionColors(HighwayJunctionKind kind) => kind switch
     {
-        HighwayJunctionKind.Stack => (new Color(0.90f, 0.55f, 0.18f, 0.28f), new Color(0.95f, 0.62f, 0.22f, 0.95f)),
-        HighwayJunctionKind.Cloverleaf => (new Color(0.45f, 0.62f, 0.28f, 0.30f), new Color(0.62f, 0.78f, 0.38f, 0.95f)),
-        HighwayJunctionKind.Trumpet => (new Color(0.28f, 0.52f, 0.74f, 0.30f), new Color(0.45f, 0.72f, 0.90f, 0.95f)),
+        HighwayJunctionKind.Connected => (new Color(0.90f, 0.72f, 0.28f, 0.30f), new Color(0.95f, 0.80f, 0.38f, 0.95f)),
         _ => (new Color(0.82f, 0.80f, 0.72f, 0.34f), new Color(0.94f, 0.92f, 0.84f, 0.95f)),
     };
 
@@ -760,7 +781,7 @@ public partial class WorldCanvas : Node2D
             points.Add((span.X1, span.Y1));
         }
 
-        if (Session.TraceOriginX is int originX && Session.TraceOriginY is int originY)
+        if (Session.TraceOriginX is int originX && Session.TraceOriginY is int originY && !Session.HasOpenAqueduct)
             points.Add((originX, originY));
         if (kind == InfrastructureKind.Conduit)
         {
@@ -779,6 +800,27 @@ public partial class WorldCanvas : Node2D
             item.DrawCircle(at, ring, new Color(0.15f, 0.12f, 0.05f, 0.95f));
             item.DrawCircle(at, radius, new Color(1f, 0.86f, 0.18f, 1f));
         }
+
+        if (kind != InfrastructureKind.Aqueduct)
+            return;
+        foreach (var stroke in Session.OpenAqueduct)
+        {
+            DrawTraceNode(item, stroke.X0, stroke.Y0, visible, pixels, zoom);
+            DrawTraceNode(item, stroke.X1, stroke.Y1, visible, pixels, zoom);
+        }
+
+        if (Session.TryWaterTip(out var tipX, out var tipY))
+            DrawTraceNode(item, tipX, tipY, visible, pixels, zoom);
+    }
+
+    private static void DrawTraceNode(CanvasItem item, float x, float y, (int X0, int Y0, int X1, int Y1) visible, float pixels, float zoom)
+    {
+        if (x < visible.X0 || y < visible.Y0 || x > visible.X1 || y > visible.Y1)
+            return;
+        var radius = 5.5f / zoom;
+        var at = new Vector2(x, y) * pixels;
+        item.DrawCircle(at, radius + 1.6f / zoom, new Color(0.15f, 0.12f, 0.05f, 0.95f));
+        item.DrawCircle(at, radius, new Color(1f, 0.86f, 0.18f, 1f));
     }
 
     private void DrawDamNodes(CanvasItem item, float pixels, float zoom)
@@ -811,6 +853,11 @@ public partial class WorldCanvas : Node2D
         var links = new List<InfrastructureLink>(Session.City.Infrastructure.Links());
         foreach (var span in Session.OpenTrace)
             links.Add(new InfrastructureLink(span.Kind, span.X0, span.Y0, span.X1, span.Y1));
+        foreach (var stroke in Session.OpenAqueduct)
+        {
+            if (OnGrid(stroke))
+                links.Add(new InfrastructureLink(stroke.Kind, (int)MathF.Round(stroke.X0), (int)MathF.Round(stroke.Y0), (int)MathF.Round(stroke.X1), (int)MathF.Round(stroke.Y1)));
+        }
         if (extra is { } more)
             links.Add(more);
         return links;
@@ -1568,6 +1615,71 @@ public partial class WorldCanvas : Node2D
         return true;
     }
 
+    private bool TryAqueductDam(float x, float y, out float nearX, out float nearY)
+    {
+        var zoom = Math.Max(_camera.Zoom.X, 0.001f);
+        var reach = 12f / (zoom * ViewScale.CellPixels);
+        var grid = Session.City.HalfBlockAltitudes;
+        var best = reach;
+        var found = false;
+        nearX = x;
+        nearY = y;
+        foreach (var candidate in Session.City.Infrastructure.Strokes(InfrastructureKind.Dam))
+        {
+            var side = _damBend.TryGetValue(BendKey(candidate), out var known)
+                ? known
+                : DamArch.Guess(grid, candidate.X0, candidate.Y0, candidate.X1, candidate.Y1);
+            if (!DamFace.TryAttach(grid, candidate.X0, candidate.Y0, candidate.X1, candidate.Y1, side.X, side.Y, x, y, best, out var attachX, out var attachY, out var distance) || distance >= best && found)
+                continue;
+            best = distance;
+            nearX = attachX;
+            nearY = attachY;
+            found = true;
+        }
+
+        return found;
+    }
+
+    private List<InfrastructureStroke> PreciseAqueducts()
+    {
+        var strokes = new List<InfrastructureStroke>();
+        foreach (var stroke in Session.City.Infrastructure.Strokes(InfrastructureKind.Aqueduct))
+        {
+            if (!OnGrid(stroke))
+                strokes.Add(stroke);
+        }
+
+        foreach (var stroke in Session.OpenAqueduct)
+        {
+            if (!OnGrid(stroke))
+                strokes.Add(stroke);
+        }
+
+        return strokes;
+    }
+
+    private static bool OnGrid(InfrastructureStroke stroke) =>
+        WholeCell(stroke.X0) && WholeCell(stroke.Y0) && WholeCell(stroke.X1) && WholeCell(stroke.Y1);
+
+    private static bool WholeCell(float value) => MathF.Abs(value - MathF.Round(value)) <= 0.001f;
+
+    private static bool RoundsTo(InfrastructureStroke stroke, InfrastructureLink link)
+    {
+        if (link.Kind != stroke.Kind)
+            return false;
+        var x0 = (int)MathF.Round(stroke.X0);
+        var y0 = (int)MathF.Round(stroke.Y0);
+        var x1 = (int)MathF.Round(stroke.X1);
+        var y1 = (int)MathF.Round(stroke.Y1);
+        return x0 == link.X0 && y0 == link.Y0 && x1 == link.X1 && y1 == link.Y1
+            || x0 == link.X1 && y0 == link.Y1 && x1 == link.X0 && y1 == link.Y0;
+    }
+
+    private static void DrawPlain(CanvasItem item, float x0, float y0, float x1, float y1, Color color, float width, float pixels, float zoom)
+    {
+        item.DrawLine(new Vector2(x0, y0) * pixels, new Vector2(x1, y1) * pixels, color, width / zoom);
+    }
+
     private bool TryDamTarget(float x, float y, out InfrastructureStroke dam)
     {
         var zoom = Math.Max(_camera.Zoom.X, 0.001f);
@@ -1749,6 +1861,26 @@ public partial class WorldCanvas : Node2D
             return;
         }
 
+        if (Session.Tool == PaintTool.Infrastructure && Session.PlacingInfrastructure == InfrastructureKind.Aqueduct
+            && TryMapPoint(_localMouse, out var aqueductX, out var aqueductY))
+        {
+            var onDam = TryAqueductDam(aqueductX, aqueductY, out var damX, out var damY);
+            if (Session.TryPreviewAqueduct(onDam ? damX : aqueductX, onDam ? damY : aqueductY, onDam, out var water))
+            {
+                var pixels = ViewScale.CellPixels;
+                var zoom = Math.Max(_camera.Zoom.X, 0.001f);
+                if (OnGrid(water))
+                {
+                    var preview = new InfrastructureLink(water.Kind, (int)MathF.Round(water.X0), (int)MathF.Round(water.Y0), (int)MathF.Round(water.X1), (int)MathF.Round(water.Y1));
+                    DrawOffset(overlay, preview, VisibleInfrastructure(preview), pixels, zoom);
+                }
+                else
+                    DrawPlain(overlay, water.X0, water.Y0, water.X1, water.Y1, InfrastructureColor(water.Kind), InfrastructureWidth(water.Kind), pixels, zoom);
+            }
+
+            return;
+        }
+
         if (Session.Tool == PaintTool.Infrastructure && TryMeasureVertex(_localMouse, out var cornerX, out var cornerY)
             && Session.TryPreviewTrace(cornerX, cornerY, out var span))
         {
@@ -1871,6 +2003,9 @@ public partial class WorldCanvas : Node2D
         var note = DamLength(cells * SimConstants.CellSizeMeters);
         if (Session.City.HalfBlockAltitudes is { } altitudes)
             note = $"{note} · {DamLength(Reservoir.MaximumHeight(altitudes, originX, originY, endX, endY))} high";
+        var river = Session.DamRiverNote(originX, originY, endX, endY);
+        if (river.Length > 0)
+            note = $"{note} · {river}";
         DrawCursorNote(overlay, note);
     }
 
@@ -2129,7 +2264,7 @@ public partial class WorldCanvas : Node2D
                 return;
 
             if (Session.Mode == EditorMode.City && Session.PlacingInfrastructure == InfrastructureKind.Highway && !Session.HasTraceOrigin
-                && TryHitHighwayJunction(local, out var junctionX, out var junctionY, out var legs))
+                && TryHitHighwayJunction(local, out var junctionX, out var junctionY, out _))
             {
                 if (JunctionMenu is { Visible: true } open && open.NodeX == junctionX && open.NodeY == junctionY)
                 {
@@ -2140,15 +2275,22 @@ public partial class WorldCanvas : Node2D
                 if (JunctionMenu is { Visible: true })
                     JunctionMenu.Close();
                 var current = Session.TryJunction(junctionX, junctionY, out var stored)
-                    ? HighwayJunctions.Effective(stored, legs)
+                    ? stored
                     : HighwayJunctionKind.GradeSeparated;
-                JunctionMenu?.Open(junctionX, junctionY, legs, current, WorldToScreen(junctionX, junctionY), ViewSize());
+                JunctionMenu?.Open(junctionX, junctionY, current, WorldToScreen(junctionX, junctionY), ViewSize());
                 return;
             }
 
             if (JunctionMenu is { Visible: true })
             {
                 JunctionMenu.Close();
+                return;
+            }
+
+            if (Session.Mode == EditorMode.City && Session.PlacingInfrastructure == InfrastructureKind.Aqueduct && TryMapPoint(local, out var aqueductX, out var aqueductY))
+            {
+                var onDam = TryAqueductDam(aqueductX, aqueductY, out var damX, out var damY);
+                Session.TryTraceAqueduct(onDam ? damX : aqueductX, onDam ? damY : aqueductY, onDam);
                 return;
             }
 

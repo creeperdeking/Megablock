@@ -29,9 +29,17 @@ public static class MapCursor
             return "—";
 
         var place = string.Create(CultureInfo.InvariantCulture, $"{blockX}, {blockY}");
-        if (altitudes == null || !altitudes.TrySample(cellX + 0.5f, cellY + 0.5f, out var meters))
-            return place;
-        var rounded = (int)MathF.Round(meters);
-        return string.Create(CultureInfo.InvariantCulture, $"{rounded} m · {place}");
+        var text = place;
+        if (altitudes != null && altitudes.TrySample(cellX + 0.5f, cellY + 0.5f, out var meters))
+        {
+            var rounded = (int)MathF.Round(meters);
+            text = string.Create(CultureInfo.InvariantCulture, $"{rounded} m · {place}");
+        }
+
+        if (width == SimConstants.DefaultCitySize
+            && height == SimConstants.DefaultCitySize
+            && RiverCourse.TryFlowInBlock(cellX / SimConstants.BlockCells, cellY / SimConstants.BlockCells, width / SimConstants.BlockCells, out var litersPerSecond, out var rivers))
+            text = $"{text} · {EditorSession.FormatRiverFlow(rivers, litersPerSecond)}";
+        return text;
     }
 }

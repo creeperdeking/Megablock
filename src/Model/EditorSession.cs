@@ -106,6 +106,15 @@ public sealed class EditorSession
     public int? AreaOriginY { get; private set; }
     public bool HasAreaOrigin => AreaOriginX.HasValue;
     public IReadOnlyList<InfrastructureSpan> OpenTrace => _openTrace;
+    public IReadOnlyList<InfrastructureStroke> OpenAqueduct => _waterTrace;
+    public bool HasOpenAqueduct => _waterArmed || _waterTrace.Count > 0;
+
+    public bool TryWaterTip(out float x, out float y)
+    {
+        x = _waterX;
+        y = _waterY;
+        return _waterArmed;
+    }
     public byte BuildingFloors { get; set; } = 5;
     public BuildingUse BuildingUse { get; set; } = BuildingUse.Residential;
     public string? PlacingBlockZoneId { get; private set; }
@@ -118,6 +127,10 @@ public sealed class EditorSession
 
     private readonly EditHistory _history = new();
     private readonly List<InfrastructureSpan> _openTrace = new();
+    private readonly List<InfrastructureStroke> _waterTrace = new();
+    private bool _waterArmed;
+    private float _waterX;
+    private float _waterY;
     private List<(float X, float Y)>? _conduitPrefix;
     private int _conduitChain;
     private bool _rulerDirty;
@@ -550,8 +563,6 @@ public sealed class EditorSession
         var legs = HighwayJunctions.Legs(City.Infrastructure, x, y);
         if (!HighwayJunctions.IsIntersection(legs))
             return false;
-        if (kind == HighwayJunctionKind.Trumpet && legs != 3)
-            return false;
         if (TryJunction(x, y, out var existing) && existing == kind)
             return true;
 
@@ -582,13 +593,14 @@ public sealed class EditorSession
         PlacingInfrastructure switch
         {
             InfrastructureKind.Dam => "Dam. Click a point on the terrain.",
+            InfrastructureKind.Aqueduct => "Aqueduct. Click a dam or a point on the half-block grid. The line can run from one dam to another.",
             InfrastructureKind.Conduit => "Hydro powerplant. Click a block a river runs through. Click a plant to run a conduit. Click a conduit to extend it.",
             _ => $"Trace {CityPlan.Label(PlacingInfrastructure)}. Click a point on the half-block grid.",
         };
 
     public void CancelTrace()
     {
-        if (!HasTraceOrigin && !HasDamOrigin && !HasHydroOrigin && _openTrace.Count == 0)
+        if (!HasTraceOrigin && !HasDamOrigin && !HasHydroOrigin && _openTrace.Count == 0 && !HasOpenAqueduct)
             return;
         ClearTrace();
         if (Tool == PaintTool.Infrastructure)
@@ -598,6 +610,28 @@ public sealed class EditorSession
 
     public void UndoTraceNode()
     {
+        if (_waterTrace.Count > 0)
+        {
+            var last = _waterTrace[^1];
+            _waterTrace.RemoveAt(_waterTrace.Count - 1);
+            _waterArmed = true;
+            _waterX = last.X0;
+            _waterY = last.Y0;
+            TraceOriginX = (int)MathF.Round(last.X0);
+            TraceOriginY = (int)MathF.Round(last.Y0);
+            Status = "Removed the last corner.";
+            Changed?.Invoke(new SessionNotice(false, false, false, false));
+            return;
+        }
+
+        if (_waterArmed)
+        {
+            ClearTrace();
+            Status = InfrastructurePrompt();
+            Changed?.Invoke(new SessionNotice(false, false, false, false));
+            return;
+        }
+
         if (_openTrace.Count > 0)
         {
             var last = _openTrace[^1];
@@ -630,7 +664,7 @@ public sealed class EditorSession
             return false;
         if (PlacingInfrastructure == InfrastructureKind.Conduit)
             return FinishConduit();
-        if (_openTrace.Count == 0)
+        if (_openTrace.Count == 0 && _waterTrace.Count == 0)
         {
             ClearTrace();
             Status = InfrastructurePrompt();
@@ -641,6 +675,8 @@ public sealed class EditorSession
         NoteEdit();
         foreach (var span in _openTrace)
             City.Infrastructure.TryConnect(span);
+        foreach (var stroke in _waterTrace)
+            City.Infrastructure.TryConnectWater(stroke.X0, stroke.Y0, stroke.X1, stroke.Y1);
         ClearTrace();
         CommitEdit();
         Status = $"Finished the {CityPlan.Label(PlacingInfrastructure).ToLowerInvariant()}.";
@@ -1141,13 +1177,56 @@ public sealed class EditorSession
                 Changed?.Invoke(new SessionNotice(false, false, true, true));
         }
 
-        lines =
-        [
-            $"Length {FormatLength(meters)}",
-            height is float held ? $"Maximum height {FormatLength(held)}" : "Maximum height —",
-            volume is float retained ? $"Volume {FormatVolume(retained)}" : "Volume —",
-        ];
+        var lengthLine = $"Length {FormatLength(meters)}";
+        var heightLine = height is float held ? $"Maximum height {FormatLength(held)}" : "Maximum height —";
+        var volumeLine = volume is float retained ? $"Volume {FormatVolume(retained)}" : "Volume —";
+        if (!MapShowsRivers)
+        {
+            lines = [lengthLine, heightLine, volumeLine];
+            return true;
+        }
+
+        var flowLine = TryDamRiverFlow(stroke.X0, stroke.Y0, stroke.X1, stroke.Y1, out var litersPerSecond, out var rivers)
+            ? FormatRiverFlow(rivers, litersPerSecond)
+            : "River flow —";
+        lines = [lengthLine, heightLine, volumeLine, flowLine];
         return true;
+    }
+
+    /// <summary>The regional map is the city that carries the river graph.</summary>
+    public bool MapShowsRivers =>
+        City.Width == SimConstants.DefaultCitySize && City.Height == SimConstants.DefaultCitySize;
+
+    /// <summary>Mean annual flow of the rivers the dam line crosses. Coordinates are cells.</summary>
+    public bool TryDamRiverFlow(float x0, float y0, float x1, float y1, out float litersPerSecond, out int rivers)
+    {
+        litersPerSecond = 0f;
+        rivers = 0;
+        if (City.Width < 1 || City.Height < 1)
+            return false;
+        return RiverCourse.TryFlowAcross(x0 / City.Width, y0 / City.Height, x1 / City.Width, y1 / City.Height, out litersPerSecond, out rivers);
+    }
+
+    /// <summary>Text for the proposed-dam note and the dam info. Empty when this city has no river map.</summary>
+    public string DamRiverNote(float x0, float y0, float x1, float y1)
+    {
+        if (!MapShowsRivers)
+            return "";
+        return TryDamRiverFlow(x0, y0, x1, y1, out var litersPerSecond, out var rivers)
+            ? FormatRiverFlow(rivers, litersPerSecond)
+            : "crosses no river";
+    }
+
+    public static string FormatRiverFlow(int rivers, float litersPerSecond)
+    {
+        var cubic = litersPerSecond / 1000f;
+        var culture = System.Globalization.CultureInfo.InvariantCulture;
+        var amount = cubic >= 100f
+            ? string.Create(culture, $"{cubic:0,0} m³/s")
+            : string.Create(culture, $"{cubic:0.0} m³/s");
+        return rivers == 1
+            ? $"River flow {amount}"
+            : string.Create(culture, $"{rivers} rivers, {amount}");
     }
 
     public bool TryDamStroke(int from, int to, out InfrastructureStroke stroke)
@@ -1354,6 +1433,131 @@ public sealed class EditorSession
         return true;
     }
 
+    /// <summary>
+    /// Adds an aqueduct corner. <paramref name="onDam"/> is a point already on a dam, and it can start or end the line.
+    /// Ending on a dam commits the line.
+    /// </summary>
+    public bool TryTraceAqueduct(float x, float y, bool onDam)
+    {
+        if (Mode != EditorMode.City || Tool != PaintTool.Infrastructure || PlacingInfrastructure != InfrastructureKind.Aqueduct)
+            return false;
+        if (x < 0 || y < 0 || x > City.Width || y > City.Height)
+            return false;
+
+        float pointX;
+        float pointY;
+        if (onDam)
+        {
+            pointX = x;
+            pointY = y;
+        }
+        else if (!SnapBlockCorner((int)MathF.Round(x), (int)MathF.Round(y), out var cornerX, out var cornerY))
+        {
+            return false;
+        }
+        else
+        {
+            pointX = cornerX;
+            pointY = cornerY;
+        }
+
+        if (!_waterArmed && !HasTraceOrigin)
+        {
+            _waterArmed = true;
+            _waterX = pointX;
+            _waterY = pointY;
+            TraceOriginX = (int)MathF.Round(pointX);
+            TraceOriginY = (int)MathF.Round(pointY);
+            Status = onDam
+                ? "Aqueduct from the dam. Click the next point, or another dam."
+                : "Click the next point for the aqueduct. Click a dam to end there.";
+            Changed?.Invoke(new SessionNotice(false, false, false, false));
+            return true;
+        }
+
+        var endX = pointX;
+        var endY = pointY;
+        var tipOnGrid = WholePoint(_waterX) && WholePoint(_waterY);
+        var endOnGrid = !onDam;
+        if (tipOnGrid && endOnGrid)
+        {
+            var projected = ProjectBlocks((int)MathF.Round(_waterX), (int)MathF.Round(_waterY), (int)endX, (int)endY);
+            endX = projected.X;
+            endY = projected.Y;
+        }
+
+        if (NearPoint(_waterX, endX) && NearPoint(_waterY, endY))
+        {
+            Status = "Click a different point.";
+            Changed?.Invoke(new SessionNotice(false, false, false, false));
+            return false;
+        }
+
+        var stroke = new InfrastructureStroke(InfrastructureKind.Aqueduct, _waterX, _waterY, endX, endY);
+        if (_waterTrace.Exists(existing => SameWater(existing, stroke))
+            || City.Infrastructure.Strokes(InfrastructureKind.Aqueduct).Any(existing => SameWater(existing, stroke)))
+        {
+            Status = "That stretch is already there.";
+            Changed?.Invoke(new SessionNotice(false, false, false, false));
+            return false;
+        }
+
+        _waterTrace.Add(stroke);
+        _waterX = endX;
+        _waterY = endY;
+        TraceOriginX = (int)MathF.Round(endX);
+        TraceOriginY = (int)MathF.Round(endY);
+        if (onDam)
+            return FinishTrace();
+
+        Status = "Traced aqueduct. Double-click to finish, or click a dam.";
+        Changed?.Invoke(new SessionNotice(false, false, false, true));
+        return true;
+    }
+
+    public bool TryPreviewAqueduct(float x, float y, bool onDam, out InfrastructureStroke stroke)
+    {
+        stroke = default;
+        if (Tool != PaintTool.Infrastructure || PlacingInfrastructure != InfrastructureKind.Aqueduct || !_waterArmed)
+            return false;
+        if (x < 0 || y < 0 || x > City.Width || y > City.Height)
+            return false;
+
+        float endX;
+        float endY;
+        if (onDam)
+        {
+            endX = x;
+            endY = y;
+        }
+        else if (!SnapBlockCorner((int)MathF.Round(x), (int)MathF.Round(y), out var cornerX, out var cornerY))
+        {
+            return false;
+        }
+        else if (WholePoint(_waterX) && WholePoint(_waterY))
+        {
+            var projected = ProjectBlocks((int)MathF.Round(_waterX), (int)MathF.Round(_waterY), cornerX, cornerY);
+            endX = projected.X;
+            endY = projected.Y;
+        }
+        else
+        {
+            endX = cornerX;
+            endY = cornerY;
+        }
+
+        if (NearPoint(_waterX, endX) && NearPoint(_waterY, endY))
+            return false;
+        stroke = new InfrastructureStroke(InfrastructureKind.Aqueduct, _waterX, _waterY, endX, endY);
+        return true;
+    }
+
+    private static bool WholePoint(float value) => MathF.Abs(value - MathF.Round(value)) <= 0.001f;
+
+    private static bool SameWater(InfrastructureStroke left, InfrastructureStroke right) =>
+        NearPoint(left.X0, right.X0) && NearPoint(left.Y0, right.Y0) && NearPoint(left.X1, right.X1) && NearPoint(left.Y1, right.Y1)
+        || NearPoint(left.X0, right.X1) && NearPoint(left.Y0, right.Y1) && NearPoint(left.X1, right.X0) && NearPoint(left.Y1, right.Y0);
+
     public bool TryPlaceZone(int x, int y)
     {
         if (Mode != EditorMode.City || Tool != PaintTool.ZonePlace || PlacingZoneId == null)
@@ -1433,6 +1637,8 @@ public sealed class EditorSession
         HydroOriginY = null;
         _conduitPrefix = null;
         _openTrace.Clear();
+        _waterTrace.Clear();
+        _waterArmed = false;
     }
 
     private void ClearArea()

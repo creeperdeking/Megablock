@@ -7,6 +7,30 @@ public static class ReservoirMesh
 {
     private static readonly Color Water = new(118 / 255f, 186 / 255f, 188 / 255f, 0.92f);
 
+    private const string CheckerCode =
+        """
+        shader_type canvas_item;
+        render_mode unshaded, blend_mix;
+
+        uniform float pitch = 8.0;
+        uniform vec4 dark : source_color = vec4(0.463, 0.729, 0.737, 0.78);
+        uniform vec4 pale : source_color = vec4(0.86, 0.94, 0.94, 0.22);
+
+        void fragment() {
+            vec2 cell = floor(FRAGCOORD.xy / pitch);
+            COLOR = mod(cell.x + cell.y, 2.0) < 0.5 ? dark : pale;
+        }
+        """;
+
+    private static Shader? _checker;
+
+    /// <summary>Screen-space checks for a lake whose dam crosses no river.</summary>
+    public static ShaderMaterial CheckerMaterial()
+    {
+        _checker ??= new Shader { Code = CheckerCode };
+        return new ShaderMaterial { Shader = _checker };
+    }
+
     public static ArrayMesh? Build(IReadOnlyList<(float X, float Y)[]> lakes, float cellPixels)
     {
         var shapes = new List<(Vector2[] Polygon, int[] Indices)>();

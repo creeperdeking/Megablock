@@ -638,7 +638,7 @@ public static class ProjectStore
         {
             if (!junction.TryGetProperty("x", out var xValue) || !junction.TryGetProperty("y", out var yValue)
                 || !junction.TryGetProperty("kind", out var kindValue)
-                || !Enum.TryParse<HighwayJunctionKind>(kindValue.GetString(), out var kind))
+                || !HighwayJunctions.TryParse(kindValue.GetString(), out var kind))
             {
                 warnings.Add("Skipped a highway junction that did not fit.");
                 continue;

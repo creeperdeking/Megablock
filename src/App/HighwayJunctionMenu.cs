@@ -24,12 +24,12 @@ public partial class HighwayJunctionMenu : PanelContainer
         AddChild(_rows);
     }
 
-    public void Open(int x, int y, int legs, HighwayJunctionKind current, Vector2 anchor, Vector2 bounds)
+    public void Open(int x, int y, HighwayJunctionKind current, Vector2 anchor, Vector2 bounds)
     {
         NodeX = x;
         NodeY = y;
         ClearRows();
-        foreach (var kind in HighwayJunctions.Choices(legs))
+        foreach (var kind in HighwayJunctions.Choices())
             _rows.AddChild(MakeRow(kind, kind == current));
 
         var count = _rows.GetChildCount();
@@ -135,26 +135,10 @@ public partial class JunctionIcon : Control
         var ramp = UiKit.Accent;
         switch (Kind)
         {
-            case HighwayJunctionKind.Stack:
+            case HighwayJunctionKind.Connected:
                 DrawLine(new Vector2(4, mid.Y), new Vector2(size.X - 4, mid.Y), road, 1.7f);
                 DrawLine(new Vector2(mid.X, 4), new Vector2(mid.X, size.Y - 4), road, 1.7f);
-                DrawLine(new Vector2(mid.X + 4, mid.Y - 4), new Vector2(size.X - 5, 6), ramp, 1.6f);
-                DrawLine(new Vector2(mid.X - 4, mid.Y - 4), new Vector2(5, 6), ramp, 1.6f);
-                DrawLine(new Vector2(mid.X + 4, mid.Y + 4), new Vector2(size.X - 5, size.Y - 6), ramp, 1.6f);
-                DrawLine(new Vector2(mid.X - 4, mid.Y + 4), new Vector2(5, size.Y - 6), ramp, 1.6f);
-                break;
-            case HighwayJunctionKind.Cloverleaf:
-                DrawLine(new Vector2(4, mid.Y), new Vector2(size.X - 4, mid.Y), road, 1.7f);
-                DrawLine(new Vector2(mid.X, 4), new Vector2(mid.X, size.Y - 4), road, 1.7f);
-                DrawArc(new Vector2(mid.X + 8, mid.Y - 8), 5.5f, 0, Mathf.Tau, 16, ramp, 1.5f);
-                DrawArc(new Vector2(mid.X - 8, mid.Y - 8), 5.5f, 0, Mathf.Tau, 16, ramp, 1.5f);
-                DrawArc(new Vector2(mid.X + 8, mid.Y + 8), 5.5f, 0, Mathf.Tau, 16, ramp, 1.5f);
-                DrawArc(new Vector2(mid.X - 8, mid.Y + 8), 5.5f, 0, Mathf.Tau, 16, ramp, 1.5f);
-                break;
-            case HighwayJunctionKind.Trumpet:
-                DrawLine(new Vector2(4, mid.Y), new Vector2(size.X - 4, mid.Y), road, 1.7f);
-                DrawLine(new Vector2(mid.X, mid.Y), new Vector2(mid.X, size.Y - 4), road, 1.7f);
-                DrawArc(new Vector2(mid.X - 7, mid.Y - 6), 6f, 0, Mathf.Tau, 18, ramp, 1.5f);
+                DrawCircle(mid, 3.4f, ramp);
                 break;
             default:
                 DrawLine(new Vector2(4, mid.Y), new Vector2(size.X - 4, mid.Y), road, 2.4f);

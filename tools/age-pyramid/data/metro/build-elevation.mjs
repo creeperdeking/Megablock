@@ -7,14 +7,15 @@ const ZOOM = 9;
 const METERS = 768;
 // Southwest origin sits just past the named edges, so each place falls inside the rectangle.
 // 256 cells on the −49° grid. The center is the old window center, then shifted
-// +8 columns and −18 rows, which is the chosen frame.
+// +8 columns and +18 rows. Rows increase down the screen, so this is the same
+// ground the mirrored frame reached with −18 rows.
 const SOUTH = 33.34;
 const NORTH = 35.18;
 const WEST = -119.32;
 const COLUMNS = 256;
 const ROWS = 256;
 const SHIFT_X = 8;
-const SHIFT_Y = -18;
+const SHIFT_Y = 18;
 const ROTATION = -49;
 const LAT0 = (SOUTH + NORTH) / 2;
 
@@ -36,14 +37,15 @@ const latScale = mPerDegLat(LAT0);
 const lonScale = mPerDegLon(LAT0);
 let centerLat = (SOUTH + northLimit) / 2;
 let centerLon = (WEST + eastLimit) / 2;
-// Sample rotation is the inverse of the clockwise map rotation, in y-down space.
+// phi undoes the −49° rotation. Columns point 41° east of north and rows point
+// 41° east of south, so screen-right is 90° clockwise from screen-up.
 const phi = (-ROTATION * Math.PI) / 180;
 const cos = Math.cos(phi);
 const sin = Math.sin(phi);
 const colEast = METERS * cos;
 const colNorth = METERS * sin;
-const rowEast = METERS * -sin;
-const rowNorth = METERS * cos;
+const rowEast = METERS * sin;
+const rowNorth = METERS * -cos;
 centerLat += (SHIFT_X * colNorth + SHIFT_Y * rowNorth) / latScale;
 centerLon += (SHIFT_X * colEast + SHIFT_Y * rowEast) / lonScale;
 

@@ -34,7 +34,7 @@ function project(lon, lat) {
   const cos = Math.cos(phi);
   const sin = Math.sin(phi);
   const col = (east * cos + north * sin) / METERS + grid.columns / 2 - 0.5;
-  const row = (-east * sin + north * cos) / METERS + grid.rows / 2 - 0.5;
+  const row = (east * sin - north * cos) / METERS + grid.rows / 2 - 0.5;
   return [round(col), round(row)];
 }
 

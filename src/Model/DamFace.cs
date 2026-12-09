@@ -108,6 +108,69 @@ public static class DamFace
         return distance <= reach;
     }
 
+    /// <summary>The point lies on the chord or on either arch of the dam, within <paramref name="reach"/> cells.</summary>
+    public static bool Holds(float x0, float y0, float x1, float y1, float x, float y, float reach)
+    {
+        if (DistanceToSegment(x, y, x0, y0, x1, y1) <= reach)
+            return true;
+        var dx = x1 - x0;
+        var dy = y1 - y0;
+        var length = MathF.Sqrt(dx * dx + dy * dy);
+        if (length < 1f)
+            return false;
+        var nx = -dy / length;
+        var ny = dx / length;
+        return Along(nx, ny) || Along(-nx, -ny);
+
+        bool Along(float sideX, float sideY)
+        {
+            var curve = DamArch.Curve(x0, y0, x1, y1, sideX, sideY);
+            for (var index = 1; index < curve.Count; index++)
+            {
+                if (DistanceToSegment(x, y, curve[index - 1].X, curve[index - 1].Y, curve[index].X, curve[index].Y) <= reach)
+                    return true;
+            }
+
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// The nearest point on the crest or the chord, when the click is on the dam or within <paramref name="reach"/> of it.
+    /// </summary>
+    public static bool TryAttach(HalfBlockAltitudes? grid, float x0, float y0, float x1, float y1, float sideX, float sideY, float x, float y, float reach, out float nearX, out float nearY, out float distance)
+    {
+        var bestX = x0;
+        var bestY = y0;
+        var best = float.PositiveInfinity;
+        Consider(x0, y0, x1, y1);
+        var curve = DamArch.Curve(x0, y0, x1, y1, sideX, sideY);
+        for (var index = 1; index < curve.Count; index++)
+            Consider(curve[index - 1].X, curve[index - 1].Y, curve[index].X, curve[index].Y);
+        nearX = bestX;
+        nearY = bestY;
+        distance = best;
+        if (best <= reach)
+            return true;
+        return TryHit(grid, x0, y0, x1, y1, sideX, sideY, x, y, reach, out _) && float.IsFinite(best);
+
+        void Consider(float ax, float ay, float bx, float by)
+        {
+            var dx = bx - ax;
+            var dy = by - ay;
+            var length = dx * dx + dy * dy;
+            var t = length <= 1e-6f ? 0f : Math.Clamp(((x - ax) * dx + (y - ay) * dy) / length, 0f, 1f);
+            var px = ax + dx * t;
+            var py = ay + dy * t;
+            var span = MathF.Sqrt((px - x) * (px - x) + (py - y) * (py - y));
+            if (span >= best)
+                return;
+            best = span;
+            bestX = px;
+            bestY = py;
+        }
+    }
+
     private static bool Contains(Vertex a, Vertex b, Vertex c, float x, float y)
     {
         var ab = (b.X - a.X) * (y - a.Y) - (b.Y - a.Y) * (x - a.X);

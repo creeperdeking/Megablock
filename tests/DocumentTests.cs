@@ -28,6 +28,29 @@ public class DocumentTests
 
         var grid = new HalfBlockAltitudes(block, 2, 2, [0f, 10f, 0f, 40f]);
         Assert.Equal("0 m · -2, -2", MapCursor.Describe(0, 0, width, height, grid));
+
+        var map = SimConstants.DefaultCitySize;
+        var blocks = SimConstants.MapBlocks;
+        (float X, float Y)[] through = [(2.2f / blocks, 1.2f / blocks), (2.8f / blocks, 3.5f / blocks)];
+        (float X, float Y)[] other = [(2.1f / blocks, 1.1f / blocks), (2.6f / blocks, 1.4f / blocks)];
+        RiverCourse.Use(new RiverGraph(
+            [
+                new RiverNode(through[0].X, through[0].Y),
+                new RiverNode(through[1].X, through[1].Y),
+                new RiverNode(other[0].X, other[0].Y),
+                new RiverNode(other[1].X, other[1].Y),
+            ],
+            [
+                new RiverEdge(0, 1, 8500f, through),
+                new RiverEdge(2, 3, 2500f, other),
+            ]));
+        var inside = 2 * SimConstants.BlockCells + 10;
+        var down = SimConstants.BlockCells + 10;
+        Assert.Equal("—", MapCursor.Describe(-1, down, map, map, null));
+        Assert.Contains("River flow 8.5 m³/s", MapCursor.Describe(inside, SimConstants.BlockCells * 3 + 10, map, map, null));
+        Assert.Contains("2 rivers, 11.0 m³/s", MapCursor.Describe(inside, down, map, map, null));
+        Assert.DoesNotContain("m³/s", MapCursor.Describe(10, 10, map, map, null));
+        RiverCourse.Use(RiverGraph.Empty);
         Assert.True(grid.TrySample(block * 0.5f, block * 0.5f, out var middle));
         Assert.Equal(12.5f, middle, 3);
     }
@@ -892,6 +915,74 @@ public class DocumentTests
     }
 
     [Fact]
+    public void A_line_across_a_river_reports_that_rivers_flow_once()
+    {
+        (float X, float Y)[] main = [(0.1f, 0.2f), (0.5f, 0.2f)];
+        (float X, float Y)[] downstream = [(0.5f, 0.2f), (0.8f, 0.5f)];
+        (float X, float Y)[] other = [(0.2f, 0.7f), (0.6f, 0.7f)];
+        RiverCourse.Use(new RiverGraph(
+            [
+                new RiverNode(0.1f, 0.2f),
+                new RiverNode(0.5f, 0.2f),
+                new RiverNode(0.8f, 0.5f),
+                new RiverNode(0.2f, 0.7f),
+                new RiverNode(0.6f, 0.7f),
+            ],
+            [
+                new RiverEdge(0, 1, 1000f, main),
+                new RiverEdge(1, 2, 4000f, downstream),
+                new RiverEdge(3, 4, 2500f, other),
+            ]));
+
+        Assert.False(RiverCourse.TryFlowAcross(0.2f, 0.4f, 0.4f, 0.4f, out _, out _));
+
+        Assert.True(RiverCourse.TryFlowAcross(0.3f, 0f, 0.3f, 1f, out var both, out var rivers));
+        Assert.Equal(2, rivers);
+        Assert.Equal(3500f, both);
+
+        Assert.True(RiverCourse.TryFlowAcross(0.3f, 0.1f, 0.7f, 0.4f, out var same, out var one));
+        Assert.Equal(1, one);
+        Assert.Equal(4000f, same);
+        Assert.Equal("River flow 4.0 m³/s", EditorSession.FormatRiverFlow(one, same));
+        Assert.Equal("2 rivers, 3.5 m³/s", EditorSession.FormatRiverFlow(rivers, both));
+
+        RiverCourse.Use(RiverGraph.Empty);
+    }
+
+    [Fact]
+    public void A_dam_on_the_map_can_miss_a_river_and_still_records_the_flow()
+    {
+        var valley = Band(10, [100f, 100f, 70f, 40f, 70f, 100f, 140f, 100f, 100f]);
+        var city = new CityDocument(SimConstants.DefaultCitySize, SimConstants.DefaultCitySize);
+        city.HalfBlockAltitudes = valley;
+        var session = new EditorSession(city);
+        session.SetMode(EditorMode.City);
+        session.UseInfrastructure(InfrastructureKind.Dam);
+        RiverCourse.Use(RiverGraph.Empty);
+
+        Assert.Equal("crosses no river", session.DamRiverNote(15.4f, 7.25f, 80f, 7.25f));
+        Assert.True(session.TryPlaceDam(15.4f, 7.25f));
+        Assert.True(session.TryPlaceDam(80f, 7.25f));
+        var dry = Assert.Single(session.City.Infrastructure.Strokes(InfrastructureKind.Dam));
+        Assert.True(session.TryInspectStroke(dry, out _, out var dryLines, out _, out _, out _));
+        Assert.Contains("River flow —", dryLines);
+        Assert.True(session.TryUndo());
+
+        var y = 7.25f / SimConstants.DefaultCitySize;
+        RiverCourse.Use(new RiverGraph(
+            [new RiverNode(0f, y), new RiverNode(1f, y)],
+            [new RiverEdge(0, 1, 8500f, [(0f, y), (1f, y)])]));
+
+        Assert.Equal("River flow 8.5 m³/s", session.DamRiverNote(15.4f, 7.25f, 80f, 7.25f));
+        Assert.True(session.TryPlaceDam(15.4f, 7.25f));
+        Assert.True(session.TryPlaceDam(80f, 7.25f));
+        var stroke = Assert.Single(session.City.Infrastructure.Strokes(InfrastructureKind.Dam));
+        Assert.True(session.TryInspectStroke(stroke, out _, out var lines, out _, out _, out _));
+        Assert.Contains("River flow 8.5 m³/s", lines);
+        RiverCourse.Use(RiverGraph.Empty);
+    }
+
+    [Fact]
     public void A_dam_fills_the_uphill_basin_up_to_the_lowest_outlet()
     {
         float[] closed =
@@ -997,6 +1088,130 @@ public class DocumentTests
         Assert.False(Reservoir.Covers(spilled, 30, 10));
         Assert.False(Reservoir.Covers(spilled, 20, 40));
         Assert.False(Reservoir.Covers(spilled, 0, 60));
+    }
+
+    [Fact]
+    public void A_high_dam_keeps_the_closed_pool_and_drops_the_long_contour()
+    {
+        var grid = LoadElevation();
+
+        var dam4 = new InfrastructureStroke(InfrastructureKind.Dam, 41083.42f, 40647.75f, 40794.29f, 40980.08f);
+        var lakes = Reservoir.Water(grid, dam4);
+        var lake = Assert.Single(lakes);
+        Assert.True(Span(lake) < 2500f);
+
+        var castaic = new InfrastructureStroke(InfrastructureKind.Dam, 31674.95f, 12612.12f, 31827.24f, 13002.59f);
+        var held = Reservoir.Water(grid, castaic);
+        Assert.NotEmpty(held);
+        Assert.All(held, pool => Assert.True(Span(pool) < 8000f));
+    }
+
+    [Fact]
+    public void A_small_pool_does_not_store_more_than_the_larger_dam()
+    {
+        var grid = LoadElevation();
+        var dam1 = new InfrastructureStroke(InfrastructureKind.Dam, 32587.334f, 26629.492f, 33369.164f, 26490.906f);
+        var dam5 = new InfrastructureStroke(InfrastructureKind.Dam, 34717.328f, 25636.336f, 35473.668f, 25336.305f);
+        var pool1 = Reservoir.Water(grid, dam1);
+        var pool5 = Reservoir.Water(grid, dam5);
+        Assert.NotEmpty(pool1);
+        Assert.NotEmpty(pool5);
+        var span1 = 0f;
+        var span5 = 0f;
+        foreach (var lake in pool1)
+            span1 = MathF.Max(span1, Span(lake));
+        foreach (var lake in pool5)
+            span5 = MathF.Max(span5, Span(lake));
+        Assert.True(span5 < span1);
+
+        var slices = Reservoir.Slices(grid, dam5);
+        var widest = 0f;
+        foreach (var slice in slices)
+        {
+            if (slice.AreaSquareMeters > widest)
+                widest = slice.AreaSquareMeters;
+            foreach (var lake in slice.Lakes)
+                Assert.True(Span(lake) < span5 + 512f);
+        }
+
+        var drawn = 0f;
+        foreach (var slice in slices)
+        {
+            if (slice.Lakes.Length > 0 && slice.AreaSquareMeters > drawn)
+            {
+                drawn = slice.AreaSquareMeters;
+                break;
+            }
+        }
+
+        Assert.True(widest <= drawn * 1.05f + 1f);
+        var volume5 = Reservoir.VolumeBelow(slices, 0);
+        var volume1 = Reservoir.Facts(grid, dam1).VolumeCubicMeters;
+        Assert.True(volume5 > 0f);
+        Assert.True(volume5 < volume1, $"Dam 5 {volume5:0} m³ against Dam 1 {volume1:0} m³");
+    }
+
+    private static float Span((float X, float Y)[] lake)
+    {
+        var minX = float.MaxValue;
+        var minY = float.MaxValue;
+        var maxX = float.MinValue;
+        var maxY = float.MinValue;
+        foreach (var point in lake)
+        {
+            minX = MathF.Min(minX, point.X);
+            minY = MathF.Min(minY, point.Y);
+            maxX = MathF.Max(maxX, point.X);
+            maxY = MathF.Max(maxY, point.Y);
+        }
+
+        return MathF.Max(maxX - minX, maxY - minY);
+    }
+
+    private static HalfBlockAltitudes LoadElevation()
+    {
+        var path = FindTerrain("elevation-half.bin");
+        Assert.NotNull(path);
+        var bytes = File.ReadAllBytes(path!);
+        const int across = 513;
+        var meters = new float[across * across];
+        for (var index = 0; index < meters.Length; index++)
+            meters[index] = BitConverter.ToInt16(bytes, index * sizeof(short));
+        return new HalfBlockAltitudes(128, across, across, meters);
+    }
+
+    private static string? FindTerrain(string fileName)
+    {
+        var dir = AppContext.BaseDirectory;
+        for (var hop = 0; hop < 8 && dir != null; hop++)
+        {
+            var candidate = Path.Combine(dir, "data", "terrain", fileName);
+            if (File.Exists(candidate))
+                return candidate;
+            dir = Path.GetDirectoryName(dir);
+        }
+
+        return null;
+    }
+
+    [Fact]
+    public void A_high_dam_does_not_flood_the_open_slope_beside_it()
+    {
+        float[] slope =
+        [
+            200, 200, 200, 200, 200, 200, 200, 200,
+            200, 200, 60, 50, 200, 200, 200, 200,
+            200, 200, 180, 40, 180, 200, 200, 200,
+            80, 80, 70, 60, 70, 80, 80, 80,
+            50, 50, 40, 40, 40, 50, 50, 50,
+            30, 30, 30, 30, 30, 30, 30, 30,
+        ];
+        var grid = new HalfBlockAltitudes(10, 8, 6, slope);
+        var dam = new InfrastructureStroke(InfrastructureKind.Dam, 20f, 20f, 40f, 20f);
+        var held = Reservoir.Fill(grid, [dam]);
+        Assert.True(Reservoir.Covers(held, 30f, 12f));
+        Assert.False(Reservoir.Covers(held, 30f, 50f));
+        Assert.False(Reservoir.Covers(held, 70f, 40f));
     }
 
     [Fact]
@@ -1380,7 +1595,7 @@ public class DocumentTests
             var block = SimConstants.BlockCells;
             var session = new EditorSession(new CityDocument(block * 2, block * 2));
             session.SetMode(EditorMode.City);
-            Assert.Equal("Water management", CityPlan.Label(InfrastructureKind.Aqueduct));
+            Assert.Equal("Aqueduct", CityPlan.Label(InfrastructureKind.Aqueduct));
             Assert.Equal("Power grid", CityPlan.Label(InfrastructureKind.PowerGrid));
             session.UseInfrastructure(InfrastructureKind.PowerGrid);
             Assert.True(session.TryTraceInfrastructure(0, 0));
@@ -1407,6 +1622,94 @@ public class DocumentTests
     }
 
     [Fact]
+    public void An_aqueduct_can_start_and_end_on_a_dam()
+    {
+        Assert.True(DamFace.TryAttach(null, 20f, 40f, 80f, 40f, 0f, 1f, 50f, 40f, 4f, out var attachX, out var attachY, out _));
+        Assert.Equal(50f, attachX, 3);
+        Assert.Equal(40f, attachY, 3);
+        Assert.False(DamFace.TryAttach(null, 20f, 40f, 80f, 40f, 0f, 1f, 50f, 80f, 4f, out _, out _, out _));
+
+        var block = SimConstants.BlockCells;
+        var session = new EditorSession(new CityDocument(block * 4, block * 4));
+        session.SetMode(EditorMode.City);
+        Assert.True(session.City.Infrastructure.TryConnectPrecise(InfrastructureKind.Dam, 20f, 40f, 80f, 40f));
+        Assert.True(session.City.Infrastructure.TryConnectPrecise(InfrastructureKind.Dam, 20f, 300f, 80f, 300f));
+        session.UseInfrastructure(InfrastructureKind.Aqueduct);
+        Assert.True(session.TryTraceAqueduct(50f, 40f, true));
+        Assert.True(session.HasOpenAqueduct);
+        Assert.True(session.TryTraceAqueduct(50f, 300f, true));
+        Assert.False(session.HasOpenAqueduct);
+        var joined = Assert.Single(session.City.Infrastructure.Strokes(InfrastructureKind.Aqueduct));
+        Assert.Equal(50f, joined.X0, 3);
+        Assert.Equal(40f, joined.Y0, 3);
+        Assert.Equal(50f, joined.X1, 3);
+        Assert.Equal(300f, joined.Y1, 3);
+
+        var directory = Path.Combine(Path.GetTempPath(), "megablock-tests", Guid.NewGuid().ToString("N"));
+        try
+        {
+            ProjectStore.Save(session, directory);
+            var loaded = Assert.Single(ProjectStore.Load(directory).Session.City.Infrastructure.Strokes(InfrastructureKind.Aqueduct));
+            Assert.Equal(50f, loaded.X0, 3);
+            Assert.Equal(300f, loaded.Y1, 3);
+        }
+        finally
+        {
+            if (Directory.Exists(directory))
+                Directory.Delete(directory, recursive: true);
+        }
+
+        session.UseInfrastructure(InfrastructureKind.Aqueduct);
+        Assert.True(session.TryTraceAqueduct(50f, 40f, true));
+        Assert.True(session.TryTraceAqueduct(300f, 40f, false));
+        Assert.True(session.HasOpenAqueduct);
+        Assert.True(session.TryTraceAqueduct(50f, 300f, true));
+        var strokes = session.City.Infrastructure.Strokes(InfrastructureKind.Aqueduct);
+        Assert.Equal(3, strokes.Length);
+        Assert.Contains(strokes, stroke =>
+            (Near(stroke.X0, 50f) && Near(stroke.Y0, 40f) && stroke.X1 == block && stroke.Y1 == 0f)
+            || (Near(stroke.X1, 50f) && Near(stroke.Y1, 40f) && stroke.X0 == block && stroke.Y0 == 0f));
+        Assert.Contains(strokes, stroke =>
+            (stroke.X0 == block && stroke.Y0 == 0f && Near(stroke.X1, 50f) && Near(stroke.Y1, 300f))
+            || (stroke.X1 == block && stroke.Y1 == 0f && Near(stroke.X0, 50f) && Near(stroke.Y0, 300f)));
+
+        static bool Near(float left, float right) => MathF.Abs(left - right) < 0.001f;
+    }
+
+    [Fact]
+    public void A_lower_dry_dam_fed_by_an_aqueduct_is_no_longer_checkered()
+    {
+        var low = new InfrastructureStroke(InfrastructureKind.Dam, 0f, 0f, 128f, 0f);
+        var high = new InfrastructureStroke(InfrastructureKind.Dam, 0f, 256f, 128f, 256f);
+        InfrastructureStroke[] dams = [low, high];
+        var link = new InfrastructureStroke(InfrastructureKind.Aqueduct, 64f, 0f, 64f, 256f);
+        Assert.True(Reservoir.FedFromHigherDam(Shelf(10f, 30f), low, dams, [link]));
+        Assert.True(Reservoir.FedFromHigherDam(Shelf(10f, 15f), low, dams, [link]));
+        Assert.False(Reservoir.FedFromHigherDam(Shelf(10f, 14f), low, dams, [link]));
+        Assert.False(Reservoir.FedFromHigherDam(Shelf(10f, 30f), high, dams, [link]));
+        Assert.False(Reservoir.FedFromHigherDam(Shelf(10f, 30f), low, dams, []));
+        Assert.False(Reservoir.FedFromHigherDam(Shelf(10f, 30f), low, dams, [new InfrastructureStroke(InfrastructureKind.Aqueduct, 64f, 0f, 64f, 100f)]));
+        InfrastructureStroke[] around =
+        [
+            new(InfrastructureKind.Aqueduct, 64f, 0f, 64f, 128f),
+            new(InfrastructureKind.Aqueduct, 64f, 128f, 200f, 128f),
+            new(InfrastructureKind.Aqueduct, 200f, 128f, 64f, 256f),
+        ];
+        Assert.True(Reservoir.FedFromHigherDam(Shelf(10f, 30f), low, dams, around));
+
+        static HalfBlockAltitudes Shelf(float lower, float upper)
+        {
+            var mid = (lower + upper) * 0.5f;
+            return new HalfBlockAltitudes(128, 3, 3,
+            [
+                lower, lower, lower,
+                mid, mid, mid,
+                upper, upper, upper,
+            ]);
+        }
+    }
+
+    [Fact]
     public void Highway_junctions_follow_how_the_roads_meet()
     {
         var block = SimConstants.BlockCells;
@@ -1416,23 +1719,27 @@ public class DocumentTests
         Assert.True(cross.TryConnect(InfrastructureKind.Highway, block, 0, block, block));
         Assert.True(cross.TryConnect(InfrastructureKind.Highway, block, block, block, block * 2));
         Assert.Equal(4, HighwayJunctions.Legs(cross, block, block));
-        Assert.DoesNotContain(HighwayJunctionKind.Trumpet, HighwayJunctions.Choices(4));
+        Assert.Equal(
+            [HighwayJunctionKind.GradeSeparated, HighwayJunctionKind.Connected],
+            HighwayJunctions.Choices());
         Assert.Equal(1, HighwayJunctions.Legs(cross, 0, block));
 
         var tee = new InfrastructureNetwork();
         Assert.True(tee.TryConnect(InfrastructureKind.Highway, 0, block, block * 4, block));
         Assert.True(tee.TryConnect(InfrastructureKind.Highway, block * 2, 0, block * 2, block));
         Assert.Equal(3, HighwayJunctions.Legs(tee, block * 2, block));
-        Assert.Contains(HighwayJunctionKind.Trumpet, HighwayJunctions.Choices(3));
-        Assert.Equal(HighwayJunctionKind.GradeSeparated, HighwayJunctions.Effective(HighwayJunctionKind.Trumpet, 4));
+        Assert.Equal("Separated", HighwayJunctions.Label(HighwayJunctionKind.GradeSeparated));
+        Assert.Equal("Connected", HighwayJunctions.Label(HighwayJunctionKind.Connected));
+        Assert.True(HighwayJunctions.TryParse("Cloverleaf", out var legacy));
+        Assert.Equal(HighwayJunctionKind.Connected, legacy);
+        Assert.True(HighwayJunctions.TryParse("Stack", out legacy));
+        Assert.Equal(HighwayJunctionKind.Connected, legacy);
+        Assert.True(HighwayJunctions.TryParse("Trumpet", out legacy));
+        Assert.Equal(HighwayJunctionKind.Connected, legacy);
 
         Assert.Equal(192, HighwayJunctions.FootprintMeters(HighwayJunctionKind.GradeSeparated));
-        Assert.Equal(480, HighwayJunctions.FootprintMeters(HighwayJunctionKind.Trumpet));
-        Assert.Equal(768, HighwayJunctions.FootprintMeters(HighwayJunctionKind.Stack));
-        Assert.Equal(1152, HighwayJunctions.FootprintMeters(HighwayJunctionKind.Cloverleaf));
-        Assert.True(HighwayJunctions.FootprintCells(HighwayJunctionKind.GradeSeparated) < HighwayJunctions.FootprintCells(HighwayJunctionKind.Trumpet));
-        Assert.True(HighwayJunctions.FootprintCells(HighwayJunctionKind.Trumpet) < HighwayJunctions.FootprintCells(HighwayJunctionKind.Stack));
-        Assert.True(HighwayJunctions.FootprintCells(HighwayJunctionKind.Stack) < HighwayJunctions.FootprintCells(HighwayJunctionKind.Cloverleaf));
+        Assert.Equal(768, HighwayJunctions.FootprintMeters(HighwayJunctionKind.Connected));
+        Assert.True(HighwayJunctions.FootprintCells(HighwayJunctionKind.GradeSeparated) < HighwayJunctions.FootprintCells(HighwayJunctionKind.Connected));
 
         var directory = Path.Combine(Path.GetTempPath(), "megablock-tests", Guid.NewGuid().ToString("N"));
         try
@@ -1447,18 +1754,22 @@ public class DocumentTests
             Assert.True(session.TryTraceInfrastructure(block * 2, block));
             Assert.True(session.FinishTrace());
             Assert.False(session.TryJunction(block * 2, block, out _));
-            Assert.True(session.SetHighwayJunction(block * 2, block, HighwayJunctionKind.Trumpet));
-            Assert.False(session.SetHighwayJunction(0, block, HighwayJunctionKind.Stack));
+            Assert.True(session.SetHighwayJunction(block * 2, block, HighwayJunctionKind.Connected));
+            Assert.False(session.SetHighwayJunction(0, block, HighwayJunctionKind.Connected));
             Assert.True(session.TryUndo());
             Assert.False(session.TryJunction(block * 2, block, out _));
-            Assert.True(session.SetHighwayJunction(block * 2, block, HighwayJunctionKind.Cloverleaf));
+            Assert.True(session.SetHighwayJunction(block * 2, block, HighwayJunctionKind.Connected));
 
             ProjectStore.Save(session, directory);
             var json = File.ReadAllText(Path.Combine(directory, "city.json"));
-            Assert.Contains("\"kind\": \"Cloverleaf\"", json);
+            Assert.Contains("\"kind\": \"Connected\"", json);
             var loaded = ProjectStore.Load(directory).Session;
             Assert.True(loaded.TryJunction(block * 2, block, out var kind));
-            Assert.Equal(HighwayJunctionKind.Cloverleaf, kind);
+            Assert.Equal(HighwayJunctionKind.Connected, kind);
+            File.WriteAllText(Path.Combine(directory, "city.json"), json.Replace("\"kind\": \"Connected\"", "\"kind\": \"Cloverleaf\"", StringComparison.Ordinal));
+            var migrated = ProjectStore.Load(directory).Session;
+            Assert.True(migrated.TryJunction(block * 2, block, out var oldKind));
+            Assert.Equal(HighwayJunctionKind.Connected, oldKind);
             Assert.Equal(3, HighwayJunctions.Legs(loaded.City.Infrastructure, block * 2, block));
         }
         finally
@@ -1489,7 +1800,8 @@ public class DocumentTests
         Assert.True(branched.TryConnect(InfrastructureKind.Railway, block, block, block * 2, block));
         Assert.True(branched.TryConnect(InfrastructureKind.Railway, block * 2, block, block * 3, block));
         Assert.True(branched.TryConnect(InfrastructureKind.Aqueduct, block * 2, 0, block * 2, block));
-        Assert.Equal(3, branched.Edges.Count);
+        Assert.Equal(2, branched.Edges.Count);
+        Assert.Contains(branched.Links(), link => link.Kind == InfrastructureKind.Railway && Math.Min(link.X0, link.X1) == 0 && Math.Max(link.X0, link.X1) == block * 3);
         Assert.Contains(branched.Nodes, node => node.X == block * 2 && node.Y == block);
         Assert.DoesNotContain(branched.Nodes, node => node.X == block && node.Y == block);
 
@@ -1538,42 +1850,47 @@ public class DocumentTests
     }
 
     [Fact]
-    public void Crossing_lines_are_cut_at_a_shared_node()
+    public void Only_a_highway_crossing_a_highway_is_cut_at_a_shared_node()
     {
         var block = SimConstants.BlockCells;
         var half = SimConstants.InfrastructureCells;
         var network = new InfrastructureNetwork();
         Assert.True(network.TryConnect(InfrastructureKind.Railway, 0, half, block * 2, half));
         Assert.True(network.TryConnect(InfrastructureKind.Aqueduct, block, 0, block, block * 2));
-        var links = network.Links();
-        Assert.Equal(4, links.Length);
-        Assert.Equal(2, links.Count(link => link.Kind == InfrastructureKind.Railway));
-        Assert.Equal(2, links.Count(link => link.Kind == InfrastructureKind.Aqueduct));
-        Assert.Contains(network.Nodes, node => node.X == block && node.Y == half);
+        Assert.Equal(2, network.Edges.Count);
+        Assert.DoesNotContain(network.Nodes, node => node.X == block && node.Y == half);
         Assert.False(network.TryConnect(InfrastructureKind.Railway, 0, half, block * 2, half));
-        Assert.Equal(4, network.Edges.Count);
 
         var diagonals = new InfrastructureNetwork();
         Assert.True(diagonals.TryConnect(InfrastructureKind.Highway, 0, 0, block, block));
         Assert.True(diagonals.TryConnect(InfrastructureKind.PowerGrid, 0, half, half, 0));
-        Assert.Contains(diagonals.Nodes, node => node.X == half / 2 && node.Y == half / 2);
-        Assert.Equal(4, diagonals.Edges.Count);
+        Assert.DoesNotContain(diagonals.Nodes, node => node.X == half / 2 && node.Y == half / 2);
+        Assert.Equal(2, diagonals.Edges.Count);
+
+        var highways = new InfrastructureNetwork();
+        Assert.True(highways.TryConnect(InfrastructureKind.Highway, 0, half, block * 2, half));
+        Assert.True(highways.TryConnect(InfrastructureKind.Highway, block, 0, block, block * 2));
+        Assert.Equal(4, highways.Edges.Count);
+        Assert.Contains(highways.Nodes, node => node.X == block && node.Y == half);
 
         var raw = new InfrastructureNetwork();
         raw.Restore(
             [
                 new InfrastructureNode(1, 0, half),
-                new InfrastructureNode(2, block * 2, half),
-                new InfrastructureNode(3, block, 0),
-                new InfrastructureNode(4, block, block * 2),
+                new InfrastructureNode(2, block, half),
+                new InfrastructureNode(3, block * 2, half),
+                new InfrastructureNode(4, block, 0),
+                new InfrastructureNode(5, block, block * 2),
             ],
             [
                 new InfrastructureEdge(1, 2, InfrastructureKind.Railway),
-                new InfrastructureEdge(3, 4, InfrastructureKind.Highway),
+                new InfrastructureEdge(2, 3, InfrastructureKind.Railway),
+                new InfrastructureEdge(4, 2, InfrastructureKind.Highway),
+                new InfrastructureEdge(2, 5, InfrastructureKind.Highway),
             ]);
-        raw.SplitCrossings();
-        Assert.Equal(4, raw.Edges.Count);
-        Assert.Contains(raw.Nodes, node => node.X == block && node.Y == half);
+        raw.MergeStraightRuns();
+        Assert.Equal(2, raw.Edges.Count);
+        Assert.DoesNotContain(raw.Nodes, node => node.X == block && node.Y == half);
 
         var directory = Path.Combine(Path.GetTempPath(), "megablock-tests", Guid.NewGuid().ToString("N"));
         try
@@ -1591,10 +1908,10 @@ public class DocumentTests
             ProjectStore.Save(session, directory);
 
             var loaded = ProjectStore.Load(directory).Session.City.Infrastructure;
-            Assert.Equal(4, loaded.Edges.Count);
-            Assert.Contains(loaded.Nodes, node => node.X == block && node.Y == half);
-            Assert.Equal(2, loaded.Links().Count(link => link.Kind == InfrastructureKind.Railway));
-            Assert.Equal(2, loaded.Links().Count(link => link.Kind == InfrastructureKind.Highway));
+            Assert.Equal(2, loaded.Edges.Count);
+            Assert.DoesNotContain(loaded.Nodes, node => node.X == block && node.Y == half);
+            Assert.Single(loaded.Links(), link => link.Kind == InfrastructureKind.Railway);
+            Assert.Single(loaded.Links(), link => link.Kind == InfrastructureKind.Highway);
         }
         finally
         {

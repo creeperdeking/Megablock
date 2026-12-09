@@ -128,7 +128,7 @@ public partial class Main : Control
 
         var place = new Label
         {
-            Text = "Asuncion county, Cabriliosa",
+            Text = "Los Angeles, California",
             MouseFilter = MouseFilterEnum.Ignore,
             VerticalAlignment = VerticalAlignment.Center,
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
@@ -362,6 +362,17 @@ public partial class Main : Control
         _mapView.Resized += PlaceLayers;
         layers.Resized += PlaceLayers;
         PlaceLayers();
+        var compass = new MapCompass { ZIndex = 6 };
+        _mapView.AddChild(compass);
+        void PlaceCompass()
+        {
+            var compassSize = compass.GetCombinedMinimumSize();
+            compass.Size = compassSize;
+            compass.Position = new Vector2(12f, 12f);
+        }
+        _mapView.Resized += PlaceCompass;
+        compass.Resized += PlaceCompass;
+        PlaceCompass();
         _tabs.TabChanged += tab =>
         {
             var previous = _tab;

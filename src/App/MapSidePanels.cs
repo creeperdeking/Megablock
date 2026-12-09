@@ -13,13 +13,14 @@ public partial class InfrastructurePanel : PanelContainer
     private ToolButton _highway = null!;
     private ToolButton _water = null!;
     private ToolButton _power = null!;
-    private ToolButton _dam = null!;
     private ToolButton _deleteArea = null!;
     private ToolButton _measure = null!;
+    private PanelContainer _waterMenu = null!;
     private PanelContainer _powerMenu = null!;
+    private Button _waterLine = null!;
+    private Button _damChoice = null!;
     private Button _powerLine = null!;
     private Button _hydroPlant = null!;
-    private InfrastructureKind _powerKind = InfrastructureKind.PowerGrid;
 
     public void Bind(EditorSession session)
     {
@@ -45,26 +46,26 @@ public partial class InfrastructurePanel : PanelContainer
         AddChild(row);
 
         var group = new ButtonGroup();
-        _select = Tool("Select", "Drag to pan the map. Click a dam to see its length, maximum height, and the water it holds.", ToolGlyph.Select, group);
+        _select = Tool("Select", "Drag to pan the map. Click a dam to see its length, maximum height, the water it holds, and the river flow through it.", ToolGlyph.Select, group);
         _select.Toggled += pressed =>
         {
             if (_syncing || !pressed)
                 return;
-            ClosePowerMenu();
+            CloseMenus();
             _session.UseSelect();
         };
         _railway = KindTool("Railway", InfrastructureKind.Railway, ToolGlyph.Railway, group);
         _highway = KindTool("Highway", InfrastructureKind.Highway, ToolGlyph.Highway, group);
-        _water = KindTool("Water", InfrastructureKind.Aqueduct, ToolGlyph.Water, group);
+        _water = Tool("Water", "Choose an aqueduct or a dam.", ToolGlyph.Water, null);
+        _water.Pressed += OnWaterPressed;
         _power = Tool("Power", "Choose a power line or a hydro plant.", ToolGlyph.Power, null);
         _power.Pressed += OnPowerPressed;
-        _dam = KindTool("Dam", InfrastructureKind.Dam, ToolGlyph.Dam, group);
         _deleteArea = Tool("Delete", "Double-click a line to remove it up to the next bend or junction. Double-click a hydro plant, a dam, or a dam's lake to remove it. Or click two opposite points. Double-click the first point to cancel it. Only the part of a line inside the rectangle is removed. A line that only runs along the edge is kept.", ToolGlyph.Delete, group);
         _deleteArea.Toggled += pressed =>
         {
             if (_syncing || !pressed)
                 return;
-            ClosePowerMenu();
+            CloseMenus();
             _session.UseAreaDelete();
         };
         _measure = Tool("Measure", "Click two cell corners. The line snaps straight or diagonal and shows its length.", ToolGlyph.Measure, group);
@@ -72,7 +73,7 @@ public partial class InfrastructurePanel : PanelContainer
         {
             if (_syncing || !pressed)
                 return;
-            ClosePowerMenu();
+            CloseMenus();
             _session.UseMeasure();
         };
         row.AddChild(_select);
@@ -80,30 +81,53 @@ public partial class InfrastructurePanel : PanelContainer
         row.AddChild(_highway);
         row.AddChild(_water);
         row.AddChild(_power);
-        row.AddChild(_dam);
         row.AddChild(_deleteArea);
         row.AddChild(_measure);
+        _waterMenu = BuildWaterMenu();
         _powerMenu = BuildPowerMenu();
+        GetParent().AddChild(_waterMenu);
         GetParent().AddChild(_powerMenu);
         SetNotifyTransform(true);
         Resized += () =>
         {
+            if (_waterMenu.Visible)
+                PlaceMenu(_waterMenu, _water);
             if (_powerMenu.Visible)
-                PlacePowerMenu();
+                PlaceMenu(_powerMenu, _power);
         };
         SyncSelection();
+    }
+
+    private void OnWaterPressed()
+    {
+        if (_syncing)
+            return;
+        ClosePowerMenu();
+        if (WaterToolActive())
+            _waterMenu.Visible = true;
+        else
+            _waterMenu.Visible = !_waterMenu.Visible;
+        if (_waterMenu.Visible)
+            PlaceMenu(_waterMenu, _water);
+        var tracing = _session.Tool == PaintTool.Infrastructure;
+        var water = tracing && (_session.PlacingInfrastructure == InfrastructureKind.Aqueduct || _session.PlacingInfrastructure == InfrastructureKind.Dam);
+        _syncing = true;
+        _water.SetPressedNoSignal(water || _waterMenu.Visible);
+        _water.QueueRedraw();
+        _syncing = false;
     }
 
     private void OnPowerPressed()
     {
         if (_syncing)
             return;
+        CloseWaterMenu();
         if (PowerToolActive())
             _powerMenu.Visible = true;
         else
             _powerMenu.Visible = !_powerMenu.Visible;
         if (_powerMenu.Visible)
-            PlacePowerMenu();
+            PlaceMenu(_powerMenu, _power);
         var tracing = _session.Tool == PaintTool.Infrastructure;
         var power = tracing && (_session.PlacingInfrastructure == InfrastructureKind.PowerGrid || _session.PlacingInfrastructure == InfrastructureKind.Conduit);
         _syncing = true;
@@ -112,7 +136,33 @@ public partial class InfrastructurePanel : PanelContainer
         _syncing = false;
     }
 
+    private PanelContainer BuildWaterMenu()
+    {
+        var menu = MenuShell();
+        var box = new VBoxContainer();
+        box.AddThemeConstantOverride("separation", 4);
+        _waterLine = MenuChoice("Aqueduct", ToolGlyph.Water, InfrastructureKind.Aqueduct, "Trace an aqueduct. It can start and end on a dam.", UseWater);
+        _damChoice = MenuChoice("Dam", ToolGlyph.Dam, InfrastructureKind.Dam, "Click a point on the terrain. A lake with no river through the dam is drawn checkered, unless an aqueduct feeds it from a higher dam.", UseWater);
+        box.AddChild(_waterLine);
+        box.AddChild(_damChoice);
+        menu.AddChild(box);
+        return menu;
+    }
+
     private PanelContainer BuildPowerMenu()
+    {
+        var menu = MenuShell();
+        var box = new VBoxContainer();
+        box.AddThemeConstantOverride("separation", 4);
+        _powerLine = MenuChoice("Power line", ToolGlyph.Power, InfrastructureKind.PowerGrid, "Trace a power line on the half-block grid.", UsePower);
+        _hydroPlant = MenuChoice("Hydro plant", ToolGlyph.Hydro, InfrastructureKind.Conduit, "Place a half-block plant on a block a river runs through. Click it to run a conduit. Click a conduit to extend it from the nearest end. Select the plant to set its power.", UsePower);
+        box.AddChild(_powerLine);
+        box.AddChild(_hydroPlant);
+        menu.AddChild(box);
+        return menu;
+    }
+
+    private static PanelContainer MenuShell()
     {
         var menu = new PanelContainer
         {
@@ -126,17 +176,14 @@ public partial class InfrastructurePanel : PanelContainer
         panel.ContentMarginTop = 6;
         panel.ContentMarginBottom = 6;
         menu.AddThemeStyleboxOverride("panel", panel);
-        var box = new VBoxContainer();
-        box.AddThemeConstantOverride("separation", 4);
-        _powerLine = PowerChoice("Power line", ToolGlyph.Power, InfrastructureKind.PowerGrid, "Trace a power line on the half-block grid.");
-        _hydroPlant = PowerChoice("Hydro plant", ToolGlyph.Hydro, InfrastructureKind.Conduit, "Place a half-block plant on a block a river runs through. Click it to run a conduit. Click a conduit to extend it from the nearest end. Select the plant to set its power.");
-        box.AddChild(_powerLine);
-        box.AddChild(_hydroPlant);
-        menu.AddChild(box);
         return menu;
     }
 
-    private Button PowerChoice(string caption, ToolGlyph glyph, InfrastructureKind kind, string tooltip)
+    private void UseWater(InfrastructureKind kind) => _session.UseInfrastructure(kind);
+
+    private void UsePower(InfrastructureKind kind) => _session.UseInfrastructure(kind);
+
+    private Button MenuChoice(string caption, ToolGlyph glyph, InfrastructureKind kind, string tooltip, Action<InfrastructureKind> chosen)
     {
         var button = ToolButton.CreateChoice(caption, glyph);
         button.TooltipText = tooltip;
@@ -151,17 +198,31 @@ public partial class InfrastructurePanel : PanelContainer
         {
             if (_syncing)
                 return;
-            _powerKind = kind;
-            _power.Glyph = glyph;
-            _session.UseInfrastructure(kind);
+            chosen(kind);
         };
         button.Toggled += _ => button.QueueRedraw();
         return button;
     }
 
+    private bool WaterToolActive() =>
+        _session.Tool == PaintTool.Infrastructure
+        && (_session.PlacingInfrastructure == InfrastructureKind.Aqueduct || _session.PlacingInfrastructure == InfrastructureKind.Dam);
+
     private bool PowerToolActive() =>
         _session.Tool == PaintTool.Infrastructure
         && (_session.PlacingInfrastructure == InfrastructureKind.PowerGrid || _session.PlacingInfrastructure == InfrastructureKind.Conduit);
+
+    private void CloseMenus()
+    {
+        CloseWaterMenu();
+        ClosePowerMenu();
+    }
+
+    private void CloseWaterMenu()
+    {
+        if (_waterMenu != null)
+            _waterMenu.Visible = false;
+    }
 
     private void ClosePowerMenu()
     {
@@ -169,29 +230,35 @@ public partial class InfrastructurePanel : PanelContainer
             _powerMenu.Visible = false;
     }
 
-    private void PlacePowerMenu()
+    private static void PlaceMenu(PanelContainer menu, Control anchor)
     {
-        var power = _power.GetGlobalRect();
-        var size = _powerMenu.GetCombinedMinimumSize();
-        _powerMenu.Size = size;
-        _powerMenu.GlobalPosition = new Vector2(
-            power.Position.X + (power.Size.X - size.X) * 0.5f,
-            power.Position.Y - size.Y - 8f);
+        var bounds = anchor.GetGlobalRect();
+        var size = menu.GetCombinedMinimumSize();
+        menu.Size = size;
+        menu.GlobalPosition = new Vector2(
+            bounds.Position.X + (bounds.Size.X - size.X) * 0.5f,
+            bounds.Position.Y - size.Y - 8f);
     }
 
     public override void _Input(InputEvent @event)
     {
-        if (_powerMenu == null || !_powerMenu.Visible)
-            return;
         if (@event is not InputEventMouseButton button || !button.Pressed || button.ButtonIndex != MouseButton.Left)
             return;
-        if (PowerToolActive())
-            return;
         var at = GetGlobalMousePosition();
-        if (_powerMenu.GetGlobalRect().HasPoint(at) || _power.GetGlobalRect().HasPoint(at))
-            return;
-        _powerMenu.Visible = false;
-        SyncSelection();
+        var changed = Dismiss(_waterMenu, _water, WaterToolActive(), at);
+        changed |= Dismiss(_powerMenu, _power, PowerToolActive(), at);
+        if (changed)
+            SyncSelection();
+    }
+
+    private static bool Dismiss(PanelContainer? menu, Control anchor, bool keepOpen, Vector2 at)
+    {
+        if (menu == null || !menu.Visible || keepOpen)
+            return false;
+        if (menu.GetGlobalRect().HasPoint(at) || anchor.GetGlobalRect().HasPoint(at))
+            return false;
+        menu.Visible = false;
+        return true;
     }
 
     private ToolButton KindTool(string caption, InfrastructureKind kind, ToolGlyph glyph, ButtonGroup group)
@@ -201,7 +268,7 @@ public partial class InfrastructurePanel : PanelContainer
         {
             if (_syncing || !pressed)
                 return;
-            ClosePowerMenu();
+            CloseMenus();
             _session.UseInfrastructure(kind);
         };
         return button;
@@ -244,25 +311,32 @@ public partial class InfrastructurePanel : PanelContainer
 
     private void SyncSelection()
     {
-        if (_select == null || _railway == null || _highway == null || _water == null || _power == null || _dam == null || _session == null)
+        if (_select == null || _railway == null || _highway == null || _water == null || _power == null || _session == null)
             return;
         _syncing = true;
         var tracing = _session.Tool == PaintTool.Infrastructure;
+        var waterLine = tracing && _session.PlacingInfrastructure == InfrastructureKind.Aqueduct;
+        var dam = tracing && _session.PlacingInfrastructure == InfrastructureKind.Dam;
         var powerLine = tracing && _session.PlacingInfrastructure == InfrastructureKind.PowerGrid;
         var hydro = tracing && _session.PlacingInfrastructure == InfrastructureKind.Conduit;
-        if (powerLine || hydro)
-            _powerKind = _session.PlacingInfrastructure;
-        else if (_powerMenu != null)
+        if (!waterLine && !dam && _waterMenu != null)
+            _waterMenu.Visible = false;
+        if (!powerLine && !hydro && _powerMenu != null)
             _powerMenu.Visible = false;
-        _power.Glyph = _powerKind == InfrastructureKind.Conduit ? ToolGlyph.Hydro : ToolGlyph.Power;
         _select.SetPressedNoSignal(_session.Tool == PaintTool.Select);
         _railway.SetPressedNoSignal(tracing && _session.PlacingInfrastructure == InfrastructureKind.Railway);
         _highway.SetPressedNoSignal(tracing && _session.PlacingInfrastructure == InfrastructureKind.Highway);
-        _water.SetPressedNoSignal(tracing && _session.PlacingInfrastructure == InfrastructureKind.Aqueduct);
-        _power.SetPressedNoSignal(powerLine || hydro || _powerMenu.Visible);
-        _dam.SetPressedNoSignal(tracing && _session.PlacingInfrastructure == InfrastructureKind.Dam);
+        _water.SetPressedNoSignal(waterLine || dam || (_waterMenu != null && _waterMenu.Visible));
+        _power.SetPressedNoSignal(powerLine || hydro || (_powerMenu != null && _powerMenu.Visible));
         _deleteArea.SetPressedNoSignal(_session.Tool == PaintTool.AreaDelete);
         _measure.SetPressedNoSignal(_session.Tool == PaintTool.Measure);
+        if (_waterLine != null)
+        {
+            _waterLine.SetPressedNoSignal(waterLine);
+            _damChoice.SetPressedNoSignal(dam);
+            _waterLine.QueueRedraw();
+            _damChoice.QueueRedraw();
+        }
         if (_powerLine != null)
         {
             _powerLine.SetPressedNoSignal(powerLine);
@@ -271,7 +345,7 @@ public partial class InfrastructurePanel : PanelContainer
             _hydroPlant.QueueRedraw();
         }
         _syncing = false;
-        foreach (var button in new[] { _select, _railway, _highway, _water, _power, _dam, _deleteArea, _measure })
+        foreach (var button in new[] { _select, _railway, _highway, _water, _power, _deleteArea, _measure })
             button.QueueRedraw();
     }
 
@@ -308,10 +382,21 @@ public partial class InfrastructurePanel : PanelContainer
             public override void _Draw()
             {
                 var icon = new Rect2(8, (Size.Y - 28f) * 0.5f, 28, 28);
-                if (Glyph == ToolGlyph.Hydro)
-                    DrawHydro(icon);
-                else
-                    DrawPower(icon);
+                switch (Glyph)
+                {
+                    case ToolGlyph.Water:
+                        DrawWater(icon);
+                        break;
+                    case ToolGlyph.Dam:
+                        DrawDam(icon);
+                        break;
+                    case ToolGlyph.Hydro:
+                        DrawHydro(icon);
+                        break;
+                    default:
+                        DrawPower(icon);
+                        break;
+                }
                 var color = ButtonPressed ? UiKit.Accent : UiKit.Text;
                 DrawString(ThemeDB.FallbackFont, new Vector2(44, Size.Y * 0.5f + 5), Caption, HorizontalAlignment.Left, Size.X - 52, 15, color);
             }
@@ -503,7 +588,7 @@ public partial class MapLayersPanel : PanelContainer
         box.AddChild(Toggle("Rivers", MapLayer.Rivers, "The larger rivers."));
         box.AddChild(Toggle("Contours", MapLayer.Contours, "Every 10 m. Every 50 m is darker. Sea level is a thicker blue line."));
         box.AddChild(Toggle("Blocks", MapLayer.Blocks, "Blocks placed on the map."));
-        box.AddChild(Toggle("Infrastructure", MapLayer.Infrastructure, "Rail, roads, water, power, and dams."));
+        box.AddChild(Toggle("Infrastructure", MapLayer.Infrastructure, "Rail, roads, aqueducts, power, and dams."));
     }
 
     private CheckBox Toggle(string text, MapLayer layer, string tooltip)
@@ -610,5 +695,53 @@ public partial class BlockPalette : PanelContainer
             if (child is SavedRoadCard card)
                 card.SetSelected(card.RoadId == armed);
         }
+    }
+}
+
+/// <summary>
+/// True north on the regional map. The frame is rotated −49°, and rows increase down the screen, so north is 49° clockwise from straight up.
+/// </summary>
+public partial class MapCompass : Control
+{
+    private const float NorthClockwiseDegrees = 49f;
+
+    public override void _Ready()
+    {
+        CustomMinimumSize = new Vector2(120, 120);
+        MouseFilter = MouseFilterEnum.Ignore;
+        TooltipText = "True north. The map is rotated 49° clockwise from north-up.";
+    }
+
+    public override void _Draw()
+    {
+        var center = Size * 0.5f;
+        var northAngle = Mathf.DegToRad(NorthClockwiseDegrees);
+        var north = new Vector2(Mathf.Sin(northAngle), -Mathf.Cos(northAngle));
+        var east = new Vector2(-north.Y, north.X);
+
+        DrawCircle(center, 36f, new Color(UiKit.Panel.R, UiKit.Panel.G, UiKit.Panel.B, 0.94f));
+        DrawArc(center, 36f, 0f, Mathf.Tau, 64, UiKit.PanelEdge, 1.5f, true);
+        DrawLine(center, center - north * 24f, UiKit.Muted, 2f, true);
+        DrawLine(center, center + east * 24f, UiKit.Muted, 2f, true);
+        DrawLine(center, center - east * 24f, UiKit.Muted, 2f, true);
+
+        var tip = center + north * 30f;
+        var left = center - north * 8f + east * 6f;
+        var right = center - north * 8f - east * 6f;
+        DrawColoredPolygon(new[] { tip, left, center - north * 2f, right }, UiKit.Accent);
+        DrawCircle(center, 3.5f, UiKit.Text);
+
+        DrawLetter("N", center + north * 48f, UiKit.Accent);
+        DrawLetter("E", center + east * 48f, UiKit.Muted);
+        DrawLetter("S", center - north * 48f, UiKit.Muted);
+        DrawLetter("W", center - east * 48f, UiKit.Muted);
+    }
+
+    private void DrawLetter(string letter, Vector2 point, Color color)
+    {
+        var font = ThemeDB.FallbackFont;
+        const int fontSize = 15;
+        var text = font.GetStringSize(letter, HorizontalAlignment.Left, -1, fontSize);
+        DrawString(font, point - new Vector2(text.X * 0.5f, -text.Y * 0.32f), letter, HorizontalAlignment.Left, -1, fontSize, color);
     }
 }

@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
 import { PNG } from "pngjs";
 
 // Half-block lattice for the 256×256 block map. Index (i, j) is the point
-// (i/2, j/2) blocks from the north-west corner: block centers, side centers, and corners.
+// (i/2, j/2) blocks from the top-left corner: block centers, side centers, and corners.
 const TILE_DIR = new URL("./tiles/", import.meta.url);
 const GRID = new URL("../../src/metroGrid.json", import.meta.url);
 const COARSE = new URL("../../../../data/terrain/elevation.bin", import.meta.url);

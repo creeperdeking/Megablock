@@ -6,9 +6,9 @@ The county map is colored and contoured from elevation samples taken off Mapzen 
 
 The map is 256 by 256 blocks. A block is 256 cells, and a cell is 3 m, so a block is 768 m on a side. The whole map is about 197 km by 197 km.
 
-The rectangle is rotated −49° and sits on the southern California coast. Its south edge is 33.34° and its west edge is −119.32°. The center of that rectangle is then shifted +8 columns and −18 rows, which is the frame stored in `tools/age-pyramid/src/metroGrid.json`. That file also stores the meters-per-degree scales and the east/north step of one column and one row, so later sampling uses the same frame instead of recomputing it.
+The rectangle is rotated −49° and sits on the southern California coast. Its south edge is 33.34° and its west edge is −119.32°. The center of that rectangle is then shifted +8 columns and +18 rows, which is the frame stored in `tools/age-pyramid/src/metroGrid.json`. Rows increase down the screen. That shift is the same ground the earlier mirrored frame reached by moving −18 rows. The file also stores the meters-per-degree scales and the east/north step of one column and one row, so later sampling uses the same frame instead of recomputing it.
 
-A point on the map is a fractional block position `(fx, fy)`, with `(0, 0)` at the north-west corner and `(256, 256)` at the south-east corner. Its offset from the map center, in blocks, is turned into east and north meters with the stored column and row vectors, then into latitude and longitude by dividing by the scales.
+A point on the map is a fractional block position `(fx, fy)`, with `(0, 0)` at the top-left corner and `(256, 256)` at the bottom-right corner. Columns point 41° east of north and rows point 41° east of south. Its offset from the map center, in blocks, is turned into east and north meters with the stored column and row vectors, then into latitude and longitude by dividing by the scales.
 
 ## The online source
 
@@ -30,7 +30,7 @@ The sample at a latitude and longitude is a bilinear blend of the four surroundi
 
 ## The half-block samples
 
-`tools/age-pyramid/data/metro/resample-half.mjs` samples the same tiles again on a lattice of half a block, 384 m. The grid is 513 by 513 points, because it includes both edges of the map. Index `(i, j)` is the point `(i / 2, j / 2)` blocks from the north-west corner:
+`tools/age-pyramid/data/metro/resample-half.mjs` samples the same tiles again on a lattice of half a block, 384 m. The grid is 513 by 513 points, because it includes both edges of the map. Index `(i, j)` is the point `(i / 2, j / 2)` blocks from the top-left corner:
 
 - an odd column and an odd row is the center of a block
 - an odd column and an even row, or the reverse, is the middle of a side

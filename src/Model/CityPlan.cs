@@ -69,7 +69,8 @@ public sealed class InfrastructureNetwork
     }
 
     /// <summary>
-    /// Cuts every edge that runs across another, so the meeting point is a node both lines use.
+    /// Cuts a highway where another highway crosses it, so the meeting point is a node both use.
+    /// A highway that crosses a railway, a power line, or an aqueduct is left whole.
     /// A line that only touches another at an endpoint is left as it is.
     /// </summary>
     public void SplitCrossings()
@@ -82,6 +83,8 @@ public sealed class InfrastructureNetwork
             {
                 for (var j = i + 1; j < links.Length; j++)
                 {
+                    if (links[i].Kind != InfrastructureKind.Highway || links[j].Kind != InfrastructureKind.Highway)
+                        continue;
                     if (!TrySplitPoint(links[i], links[j], out var x, out var y))
                         continue;
                     if (!SplitLink(links[i], x, y) && !SplitLink(links[j], x, y))
@@ -97,7 +100,9 @@ public sealed class InfrastructureNetwork
     }
 
     /// <summary>
-    /// Joins a straight run that was drawn as several strokes. A node stays when the line bends or another line meets it.
+    /// Joins a straight run that was drawn as several strokes.
+    /// A node stays when that same kind bends or another line of that kind meets it.
+    /// A different kind crossing the run does not keep the node.
     /// </summary>
     public void MergeStraightRuns()
     {
@@ -112,25 +117,39 @@ public sealed class InfrastructureNetwork
     {
         foreach (var node in _nodes.ToArray())
         {
-            var incident = new List<int>();
+            if (node.Anchored)
+                continue;
+            var byKind = new Dictionary<InfrastructureKind, List<int>>();
             for (var index = 0; index < _edges.Count; index++)
             {
                 var edge = _edges[index];
-                if (edge.From == node.Id || edge.To == node.Id)
-                    incident.Add(index);
+                if (edge.From != node.Id && edge.To != node.Id)
+                    continue;
+                if (!byKind.TryGetValue(edge.Kind, out var list))
+                {
+                    list = [];
+                    byKind[edge.Kind] = list;
+                }
+
+                list.Add(index);
             }
 
-            if (incident.Count != 2 || _edges[incident[0]].Kind != _edges[incident[1]].Kind || !StraightThrough(node.Id, incident[0], incident[1]))
-                continue;
-            if (!TryNode(OtherEnd(incident[0], node.Id), out var left) || !TryNode(OtherEnd(incident[1], node.Id), out var right))
-                continue;
+            foreach (var incident in byKind.Values)
+            {
+                if (incident.Count != 2 || !StraightThrough(node.Id, incident[0], incident[1]))
+                    continue;
+                if (!TryNode(OtherEnd(incident[0], node.Id), out var left) || !TryNode(OtherEnd(incident[1], node.Id), out var right))
+                    continue;
+                if (left.Anchored || right.Anchored)
+                    continue;
 
-            var kind = _edges[incident[0]].Kind;
-            _edges.RemoveAt(Math.Max(incident[0], incident[1]));
-            _edges.RemoveAt(Math.Min(incident[0], incident[1]));
-            AddEdge(kind, left.X, left.Y, right.X, right.Y);
-            RemoveNodeIfUnused(node.Id);
-            return true;
+                var kind = _edges[incident[0]].Kind;
+                _edges.RemoveAt(Math.Max(incident[0], incident[1]));
+                _edges.RemoveAt(Math.Min(incident[0], incident[1]));
+                AddEdge(kind, left.X, left.Y, right.X, right.Y);
+                RemoveNodeIfUnused(node.Id);
+                return true;
+            }
         }
 
         return false;
@@ -545,6 +564,28 @@ public sealed class InfrastructureNetwork
         return true;
     }
 
+    /// <summary>
+    /// An aqueduct stretch. An end that is not a grid corner keeps its position, so the line can meet a dam.
+    /// A grid corner uses the existing corner node.
+    /// </summary>
+    public bool TryConnectWater(float x0, float y0, float x1, float y1)
+    {
+        if (Near(x0, x1) && Near(y0, y1))
+            return false;
+        var fromGrid = Whole(x0) && Whole(y0);
+        var toGrid = Whole(x1) && Whole(y1);
+        if (fromGrid && toGrid)
+            return TryConnect(InfrastructureKind.Aqueduct, (int)MathF.Round(x0), (int)MathF.Round(y0), (int)MathF.Round(x1), (int)MathF.Round(y1));
+        var from = fromGrid ? NodeAt((int)MathF.Round(x0), (int)MathF.Round(y0)) : NodeAtAnchored(x0, y0);
+        var to = toGrid ? NodeAt((int)MathF.Round(x1), (int)MathF.Round(y1)) : NodeAtAnchored(x1, y1);
+        if (from == to || HasExactIds(InfrastructureKind.Aqueduct, from, to))
+            return false;
+        _edges.Add(new InfrastructureEdge(from, to, InfrastructureKind.Aqueduct));
+        return true;
+    }
+
+    private static bool Whole(float value) => MathF.Abs(value - MathF.Round(value)) <= 0.001f;
+
     public bool RenameDam(int from, int to, string? name)
     {
         for (var index = 0; index < _edges.Count; index++)
@@ -859,7 +900,7 @@ public static class CityPlan
 
     public static string Label(InfrastructureKind kind) => kind switch
     {
-        InfrastructureKind.Aqueduct => "Water management",
+        InfrastructureKind.Aqueduct => "Aqueduct",
         InfrastructureKind.Highway => "Highway",
         InfrastructureKind.PowerGrid => "Power grid",
         InfrastructureKind.Dam => "Dam",

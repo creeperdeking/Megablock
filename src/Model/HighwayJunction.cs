@@ -1,53 +1,54 @@
 namespace Megablock;
 
-/// <summary>How highways meet at one node. Grade separated is the default: they cross and do not connect.</summary>
+/// <summary>How highways meet at one node. Separated is the default: they cross and do not connect.</summary>
 public enum HighwayJunctionKind
 {
     GradeSeparated,
-    Stack,
-    Cloverleaf,
-    Trumpet,
+    Connected,
 }
 
 public readonly record struct HighwayJunction(int X, int Y, HighwayJunctionKind Kind);
 
 public static class HighwayJunctions
 {
-    public static string Label(HighwayJunctionKind kind) => kind switch
-    {
-        HighwayJunctionKind.Stack => "Stack",
-        HighwayJunctionKind.Cloverleaf => "Cloverleaf",
-        HighwayJunctionKind.Trumpet => "Trumpet",
-        _ => "Grade separated",
-    };
+    public static string Label(HighwayJunctionKind kind) =>
+        kind == HighwayJunctionKind.Connected ? "Connected" : "Separated";
 
     /// <summary>
-    /// Side of the square that reserves the interchange, in cells.
-    /// Grade separated is the overpass only, about 192 m.
-    /// A trumpet is about 480 m, a stack about 768 m, and a cloverleaf about 1152 m.
+    /// Side of the square that reserves the junction, in cells.
+    /// Separated is the overpass only, about 192 m.
+    /// Connected reserves one interchange, about 768 m, without a named layout.
     /// </summary>
-    public static int FootprintCells(HighwayJunctionKind kind) => kind switch
-    {
-        HighwayJunctionKind.Trumpet => 160,
-        HighwayJunctionKind.Stack => 256,
-        HighwayJunctionKind.Cloverleaf => 384,
-        _ => 64,
-    };
+    public static int FootprintCells(HighwayJunctionKind kind) =>
+        kind == HighwayJunctionKind.Connected ? 256 : 64;
 
     public static int FootprintMeters(HighwayJunctionKind kind) =>
         (int)MathF.Round(FootprintCells(kind) * SimConstants.CellSizeMeters);
 
     public static bool IsIntersection(int legs) => legs >= 3;
 
-    public static HighwayJunctionKind[] Choices(int legs)
-    {
-        if (legs == 3)
-            return [HighwayJunctionKind.GradeSeparated, HighwayJunctionKind.Stack, HighwayJunctionKind.Cloverleaf, HighwayJunctionKind.Trumpet];
-        return [HighwayJunctionKind.GradeSeparated, HighwayJunctionKind.Stack, HighwayJunctionKind.Cloverleaf];
-    }
+    public static HighwayJunctionKind[] Choices() =>
+        [HighwayJunctionKind.GradeSeparated, HighwayJunctionKind.Connected];
 
-    public static HighwayJunctionKind Effective(HighwayJunctionKind kind, int legs) =>
-        kind == HighwayJunctionKind.Trumpet && legs != 3 ? HighwayJunctionKind.GradeSeparated : kind;
+    /// <summary>Older saves named a layout. Those are the same choice: the roads connect.</summary>
+    public static bool TryParse(string? text, out HighwayJunctionKind kind)
+    {
+        switch (text)
+        {
+            case "GradeSeparated":
+                kind = HighwayJunctionKind.GradeSeparated;
+                return true;
+            case "Connected":
+            case "Stack":
+            case "Cloverleaf":
+            case "Trumpet":
+                kind = HighwayJunctionKind.Connected;
+                return true;
+            default:
+                kind = HighwayJunctionKind.GradeSeparated;
+                return false;
+        }
+    }
 
     public static int Legs(InfrastructureNetwork network, int x, int y) => Legs(network.Links(), x, y);
 

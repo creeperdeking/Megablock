@@ -37,6 +37,117 @@ public static class Reservoir
     public static (float X, float Y)[][] Water(HalfBlockAltitudes grid, InfrastructureStroke dam) =>
         Lakes(grid, dam).ToArray();
 
+    /// <summary>
+    /// A dam with no river of its own is still supplied when an aqueduct joins it to a higher dam.
+    /// Its highest ground must sit at least <see cref="FreeboardMeters"/> below the other dam's lowest ground.
+    /// </summary>
+    public static bool FedFromHigherDam(HalfBlockAltitudes grid, InfrastructureStroke dam, IReadOnlyList<InfrastructureStroke> dams, IReadOnlyList<InfrastructureStroke> aqueducts)
+    {
+        if (!TryGround(grid, dam, out _, out var highest) || aqueducts.Count == 0)
+            return false;
+        var points = new List<(float X, float Y)>();
+        var parent = new List<int>();
+        int Index(float x, float y)
+        {
+            for (var index = 0; index < points.Count; index++)
+            {
+                if (MathF.Abs(points[index].X - x) <= 0.001f && MathF.Abs(points[index].Y - y) <= 0.001f)
+                    return index;
+            }
+
+            points.Add((x, y));
+            parent.Add(parent.Count);
+            return points.Count - 1;
+        }
+
+        int Find(int index)
+        {
+            while (parent[index] != index)
+            {
+                parent[index] = parent[parent[index]];
+                index = parent[index];
+            }
+
+            return index;
+        }
+
+        void Union(int left, int right)
+        {
+            left = Find(left);
+            right = Find(right);
+            if (left != right)
+                parent[right] = left;
+        }
+
+        foreach (var span in aqueducts)
+            Union(Index(span.X0, span.Y0), Index(span.X1, span.Y1));
+
+        var hits = new List<int>[dams.Count];
+        for (var index = 0; index < dams.Count; index++)
+        {
+            hits[index] = new List<int>();
+            for (var point = 0; point < points.Count; point++)
+            {
+                if (DamFace.Holds(dams[index].X0, dams[index].Y0, dams[index].X1, dams[index].Y1, points[point].X, points[point].Y, 1f))
+                    hits[index].Add(point);
+            }
+
+            for (var extra = 1; extra < hits[index].Count; extra++)
+                Union(hits[index][0], hits[index][extra]);
+        }
+
+        var self = -1;
+        for (var index = 0; index < dams.Count; index++)
+        {
+            if (!SameDam(dams[index], dam))
+                continue;
+            self = index;
+            break;
+        }
+
+        if (self < 0 || hits[self].Count == 0)
+            return false;
+        var component = Find(hits[self][0]);
+        for (var index = 0; index < dams.Count; index++)
+        {
+            if (index == self || hits[index].Count == 0 || Find(hits[index][0]) != component)
+                continue;
+            if (TryGround(grid, dams[index], out var lowest, out _) && highest + FreeboardMeters <= lowest + 0.05f)
+                return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>Lowest and highest ground on the dam chord.</summary>
+    public static bool TryGround(HalfBlockAltitudes grid, InfrastructureStroke dam, out float lowest, out float highest)
+    {
+        lowest = 0f;
+        highest = 0f;
+        var dx = dam.X1 - dam.X0;
+        var dy = dam.Y1 - dam.Y0;
+        var length = MathF.Sqrt(dx * dx + dy * dy);
+        if (length < 1f || !grid.TrySample(dam.X0, dam.Y0, out var start) || !grid.TrySample(dam.X1, dam.Y1, out var end))
+            return false;
+        lowest = MathF.Min(start, end);
+        highest = MathF.Max(start, end);
+        var count = Math.Max(2, (int)MathF.Ceiling(length));
+        for (var index = 1; index < count; index++)
+        {
+            var t = index / (float)count;
+            if (!grid.TrySample(dam.X0 + dx * t, dam.Y0 + dy * t, out var altitude))
+                continue;
+            lowest = MathF.Min(lowest, altitude);
+            highest = MathF.Max(highest, altitude);
+        }
+
+        return true;
+    }
+
+    private static bool SameDam(InfrastructureStroke dam, InfrastructureStroke other) =>
+        MathF.Abs(dam.X0 - other.X0) <= 0.001f && MathF.Abs(dam.Y0 - other.Y0) <= 0.001f && MathF.Abs(dam.X1 - other.X1) <= 0.001f && MathF.Abs(dam.Y1 - other.Y1) <= 0.001f
+        || MathF.Abs(dam.X0 - other.X1) <= 0.001f && MathF.Abs(dam.Y0 - other.Y1) <= 0.001f && MathF.Abs(dam.X1 - other.X0) <= 0.001f && MathF.Abs(dam.Y1 - other.Y0) <= 0.001f;
+
     /// <summary>The crest is the lower abutment. The thalweg is the lowest point on the straight chord.</summary>
     public static bool TryElevations(HalfBlockAltitudes grid, float x0, float y0, float x1, float y1, out float crest, out float thalweg)
     {
@@ -84,15 +195,42 @@ public static class Reservoir
         var dy = dam.Y1 - dam.Y0;
         var length = MathF.Sqrt(dx * dx + dy * dy);
         var slices = new List<FillSlice>();
+        // The drawn pool is the first closed shore. Lower contours that leave it are the long way
+        // around the hillside; counting them makes a small lake outrank a larger dam.
+        (float X, float Y)[][]? basin = null;
+        var basinArea = 0f;
+        var previous = 0f;
         for (var drop = FreeboardMeters; ; drop += DropMeters)
         {
             var level = crest - drop;
             if (level <= thalweg || level <= 0f)
                 break;
-            var lakes = AtLevel(grid, dam.X0, dam.Y0, dx, dy, length, level).ToArray();
-            var area = 0f;
-            foreach (var lake in lakes)
-                area += MathF.Abs(Area(lake)) * SimConstants.CellSizeMeters * SimConstants.CellSizeMeters;
+            var found = AtLevel(grid, dam.X0, dam.Y0, dx, dy, length, level);
+            (float X, float Y)[][] lakes;
+            float area;
+            if (basin == null)
+            {
+                lakes = found.ToArray();
+                area = SquareMeters(lakes);
+                if (lakes.Length > 0 && area > 0f)
+                {
+                    basin = lakes;
+                    basinArea = area;
+                    previous = area;
+                }
+            }
+            else if (TryKeepInside(grid, basin, found, out lakes))
+            {
+                area = MathF.Min(SquareMeters(lakes), previous);
+            }
+            else
+            {
+                (area, lakes) = WettedShore(grid, basin, level);
+                area = MathF.Min(area, MathF.Min(basinArea, previous));
+            }
+
+            if (area > 0f)
+                previous = area;
             slices.Add(new FillSlice(level, area, lakes));
         }
 
@@ -180,6 +318,234 @@ public static class Reservoir
         }
     }
 
+    /// <summary>Polygon area in square meters. Coordinates are cell positions.</summary>
+    private static float SquareMeters(IReadOnlyList<(float X, float Y)[]> lakes)
+    {
+        var area = 0f;
+        var cell = SimConstants.CellSizeMeters;
+        foreach (var lake in lakes)
+            area += MathF.Abs(Area(lake)) * cell * cell;
+        return area;
+    }
+
+    /// <summary>Keeps only shores that stay inside the full pool. The long contour fails this.</summary>
+    private static bool TryKeepInside(
+        HalfBlockAltitudes grid,
+        (float X, float Y)[][] basin,
+        List<(float X, float Y)[]> found,
+        out (float X, float Y)[][] lakes)
+    {
+        var kept = new List<(float X, float Y)[]>();
+        foreach (var lake in found)
+        {
+            if (StaysInBasin(grid, basin, lake))
+                kept.Add(lake);
+        }
+
+        lakes = kept.ToArray();
+        return kept.Count > 0;
+    }
+
+    private static bool StaysInBasin(HalfBlockAltitudes grid, (float X, float Y)[][] basin, (float X, float Y)[] lake)
+    {
+        if (lake.Length < 3)
+            return false;
+        var basinArea = 0f;
+        foreach (var part in basin)
+            basinArea += MathF.Abs(Area(part));
+        if (MathF.Abs(Area(lake)) > basinArea * 1.05f + 1f)
+            return false;
+        foreach (var point in lake)
+        {
+            if (!NearBasin(grid, basin, point))
+                return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>A shore vertex may sit one sample outside the upper waterline and still belong to the pool.</summary>
+    private static bool NearBasin(HalfBlockAltitudes grid, (float X, float Y)[][] basin, (float X, float Y) point)
+    {
+        var margin = (float)grid.Step;
+        (float X, float Y)[] offsets =
+        [
+            (0f, 0f),
+            (margin, 0f),
+            (-margin, 0f),
+            (0f, margin),
+            (0f, -margin),
+        ];
+        foreach (var offset in offsets)
+        {
+            var x = point.X + offset.X;
+            var y = point.Y + offset.Y;
+            foreach (var part in basin)
+            {
+                if (Contains(part, x, y))
+                    return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Surface still inside the full pool: samples below this level.
+    /// The outline is the blocky shore of those samples, for the fill preview.
+    /// </summary>
+    private static (float AreaSquareMeters, (float X, float Y)[][] Lakes) WettedShore(
+        HalfBlockAltitudes grid,
+        (float X, float Y)[][] basin,
+        float level)
+    {
+        var wet = new HashSet<(int Column, int Row)>();
+        foreach (var outline in basin)
+        {
+            if (outline.Length < 3)
+                continue;
+            CollectWet(grid, outline, level, wet);
+        }
+
+        if (wet.Count == 0)
+            return (0f, []);
+
+        var cell = grid.Step * SimConstants.CellSizeMeters;
+        return (wet.Count * cell * cell, TraceWet(wet, grid.Step));
+    }
+
+    private static void CollectWet(HalfBlockAltitudes grid, (float X, float Y)[] outline, float level, HashSet<(int Column, int Row)> wet)
+    {
+        var minX = outline[0].X;
+        var maxX = outline[0].X;
+        var minY = outline[0].Y;
+        var maxY = outline[0].Y;
+        foreach (var point in outline)
+        {
+            minX = MathF.Min(minX, point.X);
+            maxX = MathF.Max(maxX, point.X);
+            minY = MathF.Min(minY, point.Y);
+            maxY = MathF.Max(maxY, point.Y);
+        }
+
+        var step = grid.Step;
+        var row0 = Math.Clamp((int)MathF.Floor(minY / step), 0, grid.Rows - 1);
+        var row1 = Math.Clamp((int)MathF.Ceiling(maxY / step), 0, grid.Rows - 1);
+        var col0 = Math.Clamp((int)MathF.Floor(minX / step), 0, grid.Columns - 1);
+        var col1 = Math.Clamp((int)MathF.Ceiling(maxX / step), 0, grid.Columns - 1);
+        var hits = new List<float>();
+        for (var row = row0; row <= row1; row++)
+        {
+            var y = row * (float)step;
+            hits.Clear();
+            for (var index = 0; index < outline.Length; index++)
+            {
+                var from = outline[index];
+                var to = outline[(index + 1) % outline.Length];
+                if ((from.Y > y) == (to.Y > y))
+                    continue;
+                var t = (y - from.Y) / (to.Y - from.Y);
+                hits.Add(from.X + (to.X - from.X) * t);
+            }
+
+            hits.Sort();
+            for (var index = 0; index + 1 < hits.Count; index += 2)
+            {
+                var left = Math.Max(col0, (int)MathF.Ceiling(hits[index] / step));
+                var right = Math.Min(col1, (int)MathF.Floor(hits[index + 1] / step));
+                for (var column = left; column <= right; column++)
+                {
+                    var meters = grid.Meters[row * grid.Columns + column];
+                    if (meters > 0f && meters < level)
+                        wet.Add((column, row));
+                }
+            }
+        }
+    }
+
+    /// <summary>Outer shore of the wetted samples, as squares one altitude step across.</summary>
+    private static (float X, float Y)[][] TraceWet(HashSet<(int Column, int Row)> wet, int step)
+    {
+        var edges = new HashSet<(int X, int Y, int X2, int Y2)>();
+        foreach (var (column, row) in wet)
+        {
+            var left = column * 2 - 1;
+            var right = column * 2 + 1;
+            var top = row * 2 - 1;
+            var bottom = row * 2 + 1;
+            ToggleEdge(edges, left, top, right, top);
+            ToggleEdge(edges, right, top, right, bottom);
+            ToggleEdge(edges, right, bottom, left, bottom);
+            ToggleEdge(edges, left, bottom, left, top);
+        }
+
+        var next = new Dictionary<(int X, int Y), List<(int X, int Y)>>();
+        foreach (var edge in edges)
+        {
+            var from = (edge.X, edge.Y);
+            if (!next.TryGetValue(from, out var list))
+            {
+                list = [];
+                next[from] = list;
+            }
+
+            list.Add((edge.X2, edge.Y2));
+        }
+
+        var scale = step * 0.5f;
+        (float X, float Y)[]? largest = null;
+        var largestArea = 0f;
+        foreach (var start in edges.ToArray())
+        {
+            if (!edges.Contains(start))
+                continue;
+            var origin = (start.X, start.Y);
+            var from = origin;
+            var loop = new List<(float X, float Y)>();
+            var guard = 0;
+            do
+            {
+                if (!next.TryGetValue(from, out var options))
+                    break;
+                var picked = -1;
+                for (var index = 0; index < options.Count; index++)
+                {
+                    var candidate = options[index];
+                    if (edges.Contains((from.X, from.Y, candidate.X, candidate.Y)))
+                    {
+                        picked = index;
+                        break;
+                    }
+                }
+
+                if (picked < 0)
+                    break;
+                var to = options[picked];
+                edges.Remove((from.X, from.Y, to.X, to.Y));
+                options.RemoveAt(picked);
+                loop.Add((from.X * scale, from.Y * scale));
+                from = to;
+            }
+            while (from != origin && ++guard < wet.Count * 8);
+
+            if (loop.Count < 3)
+                continue;
+            var area = MathF.Abs(Area(loop));
+            if (area <= largestArea)
+                continue;
+            largestArea = area;
+            largest = loop.ToArray();
+        }
+
+        return largest == null ? [] : [largest];
+    }
+
+    private static void ToggleEdge(HashSet<(int X, int Y, int X2, int Y2)> edges, int x, int y, int x2, int y2)
+    {
+        if (!edges.Remove((x2, y2, x, y)))
+            edges.Add((x, y, x2, y2));
+    }
+
     private static List<(float X, float Y)[]> AtLevel(
         HalfBlockAltitudes grid,
         float x0,
@@ -201,21 +567,45 @@ public static class Reservoir
                 || start == goal)
                 continue;
 
+            (float X, float Y)[]? chosen = null;
+            var chosenArea = float.PositiveInfinity;
             foreach (var path in graph.Walks(start, goal))
             {
                 var outline = Outline(pier0, path, pier1);
                 ClearDamCrossings(outline);
                 outline = HoldAgainstDam(grid, outline);
                 Uncross(outline);
-                if (outline.Count < 3 || MathF.Abs(Area(outline)) < grid.Step * grid.Step * 0.25f)
+                var area = MathF.Abs(Area(outline));
+                if (outline.Count < 3 || area < grid.Step * grid.Step * 0.25f || area >= chosenArea)
                     continue;
-                if (!Bowl(grid, outline, level))
+                // The other direction follows the same contour the long way, around land below the crest.
+                // Clipped against the dam, that shore becomes a band running off alongside it.
+                if (ReachesEdge(grid, outline) || !Bowl(grid, outline, level))
                     continue;
-                lakes.Add(outline.ToArray());
+                chosenArea = area;
+                chosen = outline.ToArray();
             }
+
+            if (chosen != null)
+                lakes.Add(chosen);
         }
 
         return lakes;
+    }
+
+    /// <summary>The shore leaves the map, so this side of the contour is not a closed pool.</summary>
+    private static bool ReachesEdge(HalfBlockAltitudes grid, List<(float X, float Y)> outline)
+    {
+        var maxX = (grid.Columns - 1) * (float)grid.Step;
+        var maxY = (grid.Rows - 1) * (float)grid.Step;
+        const float edge = 0.5f;
+        foreach (var point in outline)
+        {
+            if (point.X <= edge || point.Y <= edge || point.X >= maxX - edge || point.Y >= maxY - edge)
+                return true;
+        }
+
+        return false;
     }
 
     /// <summary>
