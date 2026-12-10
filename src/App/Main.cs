@@ -16,6 +16,8 @@ public partial class Main : Control
     private SubViewport _trafficViewport = null!;
     private SubViewportContainer _trafficHost = null!;
     private int _trafficTab = -1;
+    private TrafficPanel _trafficPanel = null!;
+    private TrafficDemandResult? _trafficResult;
     private Label _coords = null!;
     private PanelContainer _mapHover = null!;
     private Label _mapHoverText = null!;
@@ -355,9 +357,9 @@ public partial class Main : Control
         _tabs.AddChild(trafficPage);
         _trafficTab = trafficPage.GetIndex();
         _tabs.SetTabTitle(_trafficTab, "Traffic simulation");
-        var trafficPanel = new TrafficPanel();
-        trafficPanel.Bind(_session.City.Traffic, Persist);
-        trafficPage.AddChild(trafficPanel);
+        _trafficPanel = new TrafficPanel();
+        _trafficPanel.Bind(_session.City.Traffic, Persist);
+        trafficPage.AddChild(_trafficPanel);
         _trafficHost = new SubViewportContainer
         {
             Stretch = true,
@@ -484,6 +486,18 @@ public partial class Main : Control
                 return;
             _mapHoverText.Text = text;
             PlaceMapHover();
+        };
+        _trafficPanel.CalculateRequested += CalculateTraffic;
+        _trafficPanel.OverlayChanged += () =>
+        {
+            _canvas.SetTrafficView(_trafficPanel.Hour, _trafficPanel.ShowSaturation);
+            RefreshTrafficStatus();
+        };
+        _canvas.ParcelChosen += ShowTrafficBlock;
+        _canvas.HoverChanged += text =>
+        {
+            if (_tab == _trafficTab)
+                _trafficPanel.ShowRoad(text.StartsWith("Assigned demand") ? text : "");
         };
 
         _roads = new RoadPalette(_dataDirectory);
@@ -712,6 +726,54 @@ public partial class Main : Control
         _canvas.Host = host;
         _canvas.SetProcess(true);
         _canvas.UseView(city);
+        _canvas.ShowTraffic = traffic;
+    }
+
+    private void CalculateTraffic()
+    {
+        _trafficResult = TrafficDemand.Compile(_session.City, _session.Library);
+        _canvas.SetTraffic(_trafficResult);
+        _canvas.SetTrafficView(_trafficPanel.Hour, _trafficPanel.ShowSaturation);
+        _trafficPanel.ShowBlock("Click a block to see where its workers and shoppers go. The brightest road is the free-flow route to its largest workplace in another block.");
+        RefreshTrafficStatus();
+    }
+
+    private void ShowTrafficBlock(int index)
+    {
+        if (_trafficResult == null || index < 0 || index >= _trafficResult.Blocks.Length)
+            return;
+        _trafficPanel.ShowBlock(TrafficText.Block(_trafficResult, index));
+        var remote = default((int Destination, double Workers));
+        foreach (var trip in _trafficResult.Blocks[index].Workplaces)
+        {
+            if (trip.Destination == index)
+                continue;
+            remote = trip;
+            break;
+        }
+
+        var edges = remote.Workers > 0
+            ? _trafficResult.Path(index, remote.Destination, returning: false)
+            : Array.Empty<int>();
+        _canvas.ShowRoute(index, edges);
+    }
+
+    private void RefreshTrafficStatus()
+    {
+        if (_trafficPanel == null)
+            return;
+        if (_trafficResult == null)
+        {
+            _trafficPanel.SetStatus("Calculate traffic to assign weekday demand for this city.");
+            return;
+        }
+
+        var stamp = TrafficStamp.Capture(_session.City, _session.Library, _session.City.Traffic);
+        var stale = stamp != _trafficResult.Stamp;
+        var peak = 0d;
+        foreach (var volume in _trafficResult.Volumes)
+            peak = Math.Max(peak, volume.VehiclesPerHour(_trafficPanel.Hour, _session.City.Traffic));
+        _trafficPanel.SetStatus(TrafficText.Summary(_trafficResult) + $" Peak this hour {peak:N0} veh/h." + (stale ? " Out of date — calculate again." : ""));
     }
 
     private void OnSessionChanged(SessionNotice notice)
@@ -720,6 +782,7 @@ public partial class Main : Control
         RefreshPopulation();
         _panel.Apply(notice);
         _canvas.Apply(notice);
+        RefreshTrafficStatus();
         if (notice.Persist)
             Persist();
     }

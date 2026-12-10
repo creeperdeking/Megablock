@@ -1,0 +1,58 @@
+{
+  "id": "615b6873558b40849e4be7d3d0bb8ea0",
+  "name": "Boulevard 4 lanes",
+  "speed": 1,
+  "divider": 5,
+  "lanes": [
+    {
+      "kind": 5,
+      "paved": 3,
+      "grass": 0
+    },
+    {
+      "kind": 13,
+      "paved": 0,
+      "grass": 3
+    },
+    {
+      "kind": 9,
+      "paved": 2.5,
+      "grass": 0
+    },
+    {
+      "kind": 0,
+      "paved": 3,
+      "grass": 0
+    },
+    {
+      "kind": 0,
+      "paved": 3,
+      "grass": 0
+    },
+    {
+      "kind": 0,
+      "paved": 3,
+      "grass": 0
+    },
+    {
+      "kind": 0,
+      "paved": 3,
+      "grass": 0
+    },
+    {
+      "kind": 9,
+      "paved": 2.5,
+      "grass": 0
+    },
+    {
+      "kind": 13,
+      "paved": 0,
+      "grass": 3
+    },
+    {
+      "kind": 5,
+      "paved": 3,
+      "grass": 0
+    }
+  ]
+}

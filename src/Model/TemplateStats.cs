@@ -8,7 +8,8 @@ public readonly record struct TemplateStats(
     double OfficeJobs = 0,
     double CommercialJobs = 0,
     double IndustrialJobs = 0,
-    double ServicesJobs = 0)
+    double ServicesJobs = 0,
+    double CommercialFloorM2 = 0)
 {
     public static TemplateStats Zero => new(0, 0, 0, 0);
 
@@ -20,5 +21,6 @@ public readonly record struct TemplateStats(
         a.OfficeJobs + b.OfficeJobs,
         a.CommercialJobs + b.CommercialJobs,
         a.IndustrialJobs + b.IndustrialJobs,
-        a.ServicesJobs + b.ServicesJobs);
+        a.ServicesJobs + b.ServicesJobs,
+        a.CommercialFloorM2 + b.CommercialFloorM2);
 }

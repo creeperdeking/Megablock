@@ -59,6 +59,13 @@ public partial class WorldCanvas : Node2D
     private bool _showInfrastructure = true;
     private ViewLayer _plate = null!;
     private ViewLayer _guides = null!;
+    private ViewLayer _trafficLayer = null!;
+    private TrafficDemandResult? _traffic;
+    private int _trafficHour = 8;
+    private bool _trafficSaturation;
+    private bool _showTraffic;
+    private int _selectedParcel = -1;
+    private int[] _trafficHighlight = Array.Empty<int>();
     private ViewLayer _roads = null!;
     private StampOverlay _overlay = null!;
     public HighwayJunctionMenu? JunctionMenu { get; set; }
@@ -200,6 +207,10 @@ public partial class WorldCanvas : Node2D
             TextureFilter = TextureFilterEnum.LinearWithMipmaps,
         };
         AddChild(_roads);
+
+        _trafficLayer = new ViewLayer { Name = "Traffic", Host = this, Kind = ViewLayer.LayerKind.Traffic, ZIndex = 4 };
+        _trafficLayer.Visible = false;
+        AddChild(_trafficLayer);
 
         _overlay = new StampOverlay { Name = "StampGhost", Canvas = this, ZIndex = 10 };
         _overlay.TextureFilter = TextureFilterEnum.Nearest;
@@ -396,6 +407,45 @@ public partial class WorldCanvas : Node2D
         SetVisible(_plate, block);
         SetVisible(_guides, block && Session.Editing != null);
         SetVisible(_roads, block && Session.Editing != null);
+        if (_trafficLayer != null)
+            SetVisible(_trafficLayer, city && _showTraffic);
+    }
+
+    public bool ShowTraffic
+    {
+        get => _showTraffic;
+        set
+        {
+            _showTraffic = value;
+            if (_trafficLayer == null)
+                return;
+            _trafficLayer.Visible = value && _showCity;
+            _trafficLayer.QueueRedraw();
+        }
+    }
+
+    public event Action<int>? ParcelChosen;
+
+    public void SetTraffic(TrafficDemandResult? result)
+    {
+        _traffic = result;
+        _selectedParcel = -1;
+        _trafficHighlight = Array.Empty<int>();
+        _trafficLayer?.QueueRedraw();
+    }
+
+    public void SetTrafficView(int hour, bool saturation)
+    {
+        _trafficHour = Math.Clamp(hour, 0, 23);
+        _trafficSaturation = saturation;
+        _trafficLayer?.QueueRedraw();
+    }
+
+    public void ShowRoute(int parcel, int[] edges)
+    {
+        _selectedParcel = parcel;
+        _trafficHighlight = edges;
+        _trafficLayer?.QueueRedraw();
     }
 
     private static void SetVisible(CanvasItem item, bool visible)
@@ -595,6 +645,22 @@ public partial class WorldCanvas : Node2D
             _localMouse = Host.GetLocalMousePosition();
 
         if (@event is InputEventMouseButton && (Info?.ContainsLocal(_localMouse) == true || HydroMenu?.ContainsLocal(_localMouse) == true))
+            return;
+
+        if (_showTraffic && @event is InputEventMouseButton trafficButton && trafficButton.ButtonIndex == MouseButton.Left)
+        {
+            if (trafficButton.Pressed && _traffic != null && _camera != null)
+            {
+                var world = ScreenToWorld(_localMouse, _camera.Zoom.X) / ViewScale.CellPixels;
+                var parcel = _traffic.ParcelAt(world.X, world.Y);
+                if (parcel >= 0)
+                    ParcelChosen?.Invoke(parcel);
+            }
+
+            return;
+        }
+
+        if (_showTraffic && @event is InputEventMouseButton { ButtonIndex: MouseButton.Right })
             return;
 
         if (@event is InputEventMouseMotion motion && _selectDown)
@@ -2722,6 +2788,18 @@ public partial class WorldCanvas : Node2D
 
         if (Session.Mode == EditorMode.City)
         {
+            if (_showTraffic && _traffic != null && _camera != null)
+            {
+                var world = ScreenToWorld(local, _camera.Zoom.X) / ViewScale.CellPixels;
+                var reach = 14f / Mathf.Max(_camera.Zoom.X, 0.0001f) / ViewScale.CellPixels;
+                var link = _traffic.Graph.HitLink(world.X, world.Y, reach);
+                if (link >= 0)
+                {
+                    SetHover(TrafficText.Edge(_traffic, link, _trafficHour, Session.City.Traffic));
+                    return;
+                }
+            }
+
             SetHover(MapCursor.Describe(x, y, Session.City.Width, Session.City.Height, Session.City.HalfBlockAltitudes));
             return;
         }
@@ -3229,6 +3307,113 @@ public partial class WorldCanvas : Node2D
 
     private static Color ToColor(Rgba color) => new(color.R / 255f, color.G / 255f, color.B / 255f, color.A / 255f);
 
+    private void DrawTraffic(CanvasItem item)
+    {
+        var result = _traffic;
+        if (result == null || _camera == null)
+            return;
+        var settings = Session.City.Traffic;
+        var pixels = ViewScale.CellPixels;
+        var block = SimConstants.BlockCells * pixels;
+        var lane = block * 0.1f;
+        var shift = block * 0.085f;
+        var highlight = new HashSet<int>(_trafficHighlight);
+        for (var index = 0; index < result.Graph.Links.Length; index++)
+        {
+            var demand = result.Volumes[index].VehiclesPerHour(_trafficHour, settings);
+            var capacity = result.Graph.Links[index].CapacityPerHour;
+            var color = _trafficSaturation
+                ? SaturationColor(capacity > 0d ? demand / capacity : null)
+                : DemandColor(demand);
+            DrawTrafficLink(item, result, index, color, lane * DemandScale(demand), shift, pixels, arrow: demand >= 0.5);
+        }
+
+        foreach (var index in highlight)
+        {
+            if (index < 0 || index >= result.Graph.Links.Length)
+                continue;
+            DrawTrafficLink(item, result, index, UiKit.Accent, lane * 1.15f, shift, pixels, arrow: true);
+        }
+
+        if (_selectedParcel >= 0 && _selectedParcel < result.Parcels.Length)
+        {
+            var parcel = result.Parcels[_selectedParcel];
+            var rect = new Rect2(parcel.X * pixels, parcel.Y * pixels, parcel.Width * pixels, parcel.Height * pixels);
+            item.DrawRect(rect, new Color(UiKit.Accent, 0.95f), false, block * 0.012f);
+        }
+    }
+
+    private static void DrawTrafficLink(
+        CanvasItem item,
+        TrafficDemandResult result,
+        int index,
+        Color color,
+        float width,
+        float shift,
+        float pixels,
+        bool arrow)
+    {
+        var link = result.Graph.Links[index];
+        var from = result.Graph.Nodes[link.From];
+        var to = result.Graph.Nodes[link.To];
+        var start = new Vector2((float)from.XCells, (float)from.YCells) * pixels;
+        var end = new Vector2((float)to.XCells, (float)to.YCells) * pixels;
+        var delta = end - start;
+        if (delta.LengthSquared() < 1f)
+            return;
+        var dir = delta.Normalized();
+        var right = new Vector2(-dir.Y, dir.X);
+        start += right * shift;
+        end += right * shift;
+        var half = right * (width * 0.5f);
+        item.DrawPolygon(
+            new[] { start - half, start + half, end + half, end - half },
+            new[] { color, color, color, color });
+        if (!arrow || delta.Length() < width * 2.5f)
+            return;
+        var tip = start.Lerp(end, 0.62f) + dir * width * 0.9f;
+        var back = tip - dir * width * 1.7f;
+        var wing = right * width * 0.95f;
+        item.DrawPolygon(new[] { tip, back + wing, back - wing }, new[] { color, color, color });
+    }
+
+    private static Color DemandColor(double vehicles)
+    {
+        if (vehicles < 0.5)
+            return new Color(0.75f, 0.78f, 0.82f, 0.55f);
+        if (vehicles < 500d)
+            return new Color(0.55f, 0.78f, 0.98f, 0.95f);
+        if (vehicles < 1000d)
+            return new Color(0.25f, 0.48f, 0.86f, 0.98f);
+        return new Color(0.08f, 0.16f, 0.48f);
+    }
+
+    private static float DemandScale(double vehicles)
+    {
+        if (vehicles < 0.5)
+            return 0.55f;
+        if (vehicles < 500d)
+            return 0.85f;
+        if (vehicles < 1000d)
+            return 1.1f;
+        return 1.35f;
+    }
+
+    private static Color SaturationColor(double? ratio)
+    {
+        if (ratio == null)
+            return new Color(0.62f, 0.66f, 0.70f, 0.4f);
+        if (ratio < 0.5)
+            return new Color(0.32f, 0.70f, 0.36f, 0.95f);
+        if (ratio < 0.75)
+            return new Color(0.72f, 0.78f, 0.28f, 0.95f);
+        if (ratio < 0.9)
+            return new Color(0.90f, 0.55f, 0.18f, 0.98f);
+        if (ratio <= 1d)
+            return new Color(0.82f, 0.22f, 0.16f);
+        return new Color(0.42f, 0.07f, 0.07f);
+    }
+
     private sealed partial class ViewLayer : Node2D
     {
         public enum LayerKind
@@ -3239,6 +3424,7 @@ public partial class WorldCanvas : Node2D
             Plate,
             Guides,
             Roads,
+            Traffic,
         }
 
         public WorldCanvas Host = null!;
@@ -3262,6 +3448,9 @@ public partial class WorldCanvas : Node2D
                     break;
                 case LayerKind.Roads:
                     Host.DrawRoadLayer(this);
+                    break;
+                case LayerKind.Traffic:
+                    Host.DrawTraffic(this);
                     break;
                 default:
                     Host.DrawGuides(this);

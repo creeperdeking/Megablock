@@ -914,6 +914,14 @@ public static class ProjectStore
         ShoppingCarModePercent = traffic.ShoppingCarModePercent,
         WorkOccupantsPerVehicle = traffic.WorkOccupantsPerVehicle,
         ShoppingOccupantsPerVehicle = traffic.ShoppingOccupantsPerVehicle,
+        TauWorkSeconds = traffic.TauWorkSeconds,
+        TauShopSeconds = traffic.TauShopSeconds,
+        AccessSeconds = traffic.AccessSeconds,
+        IntrablockSeconds = traffic.IntrablockSeconds,
+        BoulevardSpeedKmh = traffic.BoulevardSpeedKmh,
+        BoulevardLanesPerDirection = traffic.BoulevardLanesPerDirection,
+        BoulevardVehiclesPerHourPerLane = traffic.BoulevardVehiclesPerHourPerLane,
+        ShoppingReturnDelayHours = traffic.ShoppingReturnDelayHours,
         ToWork = traffic.ToWork.ToArray(),
         FromWork = traffic.FromWork.ToArray(),
         Shopping = traffic.Shopping.ToArray(),
@@ -930,6 +938,22 @@ public static class ProjectStore
         traffic.ShoppingCarModePercent = ClampPercent(dto.ShoppingCarModePercent);
         traffic.WorkOccupantsPerVehicle = Math.Clamp(dto.WorkOccupantsPerVehicle, 1d, 8d);
         traffic.ShoppingOccupantsPerVehicle = Math.Clamp(dto.ShoppingOccupantsPerVehicle, 1d, 8d);
+        if (dto.TauWorkSeconds is > 0)
+            traffic.TauWorkSeconds = dto.TauWorkSeconds.Value;
+        if (dto.TauShopSeconds is > 0)
+            traffic.TauShopSeconds = dto.TauShopSeconds.Value;
+        if (dto.AccessSeconds is >= 0)
+            traffic.AccessSeconds = dto.AccessSeconds.Value;
+        if (dto.IntrablockSeconds is > 0)
+            traffic.IntrablockSeconds = dto.IntrablockSeconds.Value;
+        if (dto.BoulevardSpeedKmh is > 0)
+            traffic.BoulevardSpeedKmh = dto.BoulevardSpeedKmh.Value;
+        if (dto.BoulevardLanesPerDirection is > 0)
+            traffic.BoulevardLanesPerDirection = dto.BoulevardLanesPerDirection.Value;
+        if (dto.BoulevardVehiclesPerHourPerLane is > 0)
+            traffic.BoulevardVehiclesPerHourPerLane = dto.BoulevardVehiclesPerHourPerLane.Value;
+        if (dto.ShoppingReturnDelayHours is int delay)
+            traffic.ShoppingReturnDelayHours = delay;
         ReadCurve(traffic.ToWork, dto.ToWork);
         ReadCurve(traffic.FromWork, dto.FromWork);
         ReadCurve(traffic.Shopping, dto.Shopping);
@@ -959,6 +983,14 @@ public static class ProjectStore
         public double ShoppingCarModePercent { get; set; }
         public double WorkOccupantsPerVehicle { get; set; }
         public double ShoppingOccupantsPerVehicle { get; set; }
+        public double? TauWorkSeconds { get; set; }
+        public double? TauShopSeconds { get; set; }
+        public double? AccessSeconds { get; set; }
+        public double? IntrablockSeconds { get; set; }
+        public double? BoulevardSpeedKmh { get; set; }
+        public int? BoulevardLanesPerDirection { get; set; }
+        public double? BoulevardVehiclesPerHourPerLane { get; set; }
+        public int? ShoppingReturnDelayHours { get; set; }
         public double[]? ToWork { get; set; }
         public double[]? FromWork { get; set; }
         public double[]? Shopping { get; set; }

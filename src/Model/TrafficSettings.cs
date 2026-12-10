@@ -15,6 +15,30 @@ public sealed class TrafficSettings
     public double ShoppingCarModePercent { get; set; } = 70;
     public double WorkOccupantsPerVehicle { get; set; } = 1.2;
     public double ShoppingOccupantsPerVehicle { get; set; } = 1.5;
+
+    /// <summary>Provisional. How quickly work trips fade with free-flow time. 1,200 s is 20 minutes.</summary>
+    public double TauWorkSeconds { get; set; } = 1200;
+
+    /// <summary>Provisional. Shopping fades faster than work. 480 s is 8 minutes.</summary>
+    public double TauShopSeconds { get; set; } = 480;
+
+    /// <summary>Provisional. Time to reach the boulevard from inside a block, each way.</summary>
+    public double AccessSeconds { get; set; } = 45;
+
+    /// <summary>Provisional. Generalized time of a trip that stays inside one block.</summary>
+    public double IntrablockSeconds { get; set; } = 120;
+
+    /// <summary>Provisional free-flow speed of a block-edge boulevard.</summary>
+    public double BoulevardSpeedKmh { get; set; } = 50;
+
+    /// <summary>Provisional lanes in one direction. A boulevard is two-way, so the street has twice this.</summary>
+    public int BoulevardLanesPerDirection { get; set; } = 2;
+
+    /// <summary>Provisional nominal capacity. Not a measured urban capacity.</summary>
+    public double BoulevardVehiclesPerHourPerLane { get; set; } = 1600;
+
+    /// <summary>Shopping returns leave this many hours after the outbound departure. Midnight wraps.</summary>
+    public int ShoppingReturnDelayHours { get; set; } = 1;
     public double[] ToWork { get; } = Curve(
         (5, 2), (6, 12), (7, 35), (8, 35), (9, 12), (10, 4));
     public double[] FromWork { get; } = Curve(
@@ -81,6 +105,25 @@ public sealed class TrafficSettings
             hours[target] += drift;
         else
             hours[index] = Math.Clamp(hours[index] + drift, 0d, 100d);
+    }
+
+    /// <summary>Share of a curve that falls in the hour, as a fraction of the day. A zero total contributes nothing.</summary>
+    public static double Fraction(double[] hours, int hour)
+    {
+        if (hours.Length != Hours || hour < 0 || hour >= Hours)
+            return 0d;
+        var sum = 0d;
+        for (var index = 0; index < Hours; index++)
+            sum += Math.Max(0d, hours[index]);
+        return sum <= 1e-12 ? 0d : Math.Max(0d, hours[hour]) / sum;
+    }
+
+    public double ShoppingReturnFraction(int hour)
+    {
+        var delay = ShoppingReturnDelayHours % Hours;
+        if (delay < 0)
+            delay += Hours;
+        return Fraction(Shopping, (hour - delay + Hours) % Hours);
     }
 
     private static double[] Curve(params (int Hour, double Percent)[] points)

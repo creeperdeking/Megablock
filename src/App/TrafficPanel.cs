@@ -12,9 +12,33 @@ public partial class TrafficPanel : PanelContainer
     private readonly SpinBox _workOccupants = OccupantSpin(1.2);
     private readonly SpinBox _shoppingOccupants = OccupantSpin(1.5);
     private readonly DepartureGraph _graph = new();
+    private readonly HSlider _hour = new() { MinValue = 0, MaxValue = 23, Step = 1, Value = 8, SizeFlagsHorizontal = SizeFlags.ExpandFill };
+    private readonly Label _clock;
+    private readonly Label _status;
+    private readonly Label _legend;
+    private readonly Label _blockReport;
+    private readonly Label _roadReport;
+    private readonly Button _saturation;
+    private readonly SpinBox _tauWork = NumberSpin(60, 7200, 1200, 60, true);
+    private readonly SpinBox _tauShop = NumberSpin(60, 7200, 480, 60, true);
+    private readonly SpinBox _access = NumberSpin(0, 600, 45, 5, true);
+    private readonly SpinBox _inside = NumberSpin(1, 1800, 120, 15, true);
+    private readonly SpinBox _speed = NumberSpin(10, 130, 50, 5, true);
+    private readonly SpinBox _lanes = NumberSpin(1, 6, 2, 1, true);
+    private readonly SpinBox _perLane = NumberSpin(100, 4000, 1600, 50, true);
+    private readonly SpinBox _delay = NumberSpin(0, 12, 1, 1, true);
+
+    private const string DemandLegend = "Assigned traffic demand, in vehicles per hour. Gray is none, light blue is under 500, blue is 500 to 1,000, and dark blue is above 1,000. The colors stay fixed across the day.";
+    private const string SaturationLegend = "Nominal saturation is assigned demand divided by a provisional capacity, 1,600 vehicles per hour per lane unless you change it. Green is under 50%, then yellow-green, orange, red, and dark red above 100%. This is not a queue or a measured speed.";
     private TrafficSettings? _settings;
     private Action? _persist;
     private bool _applying;
+
+    public event Action? CalculateRequested;
+    public event Action? OverlayChanged;
+
+    public int Hour => (int)Math.Round(_hour.Value);
+    public bool ShowSaturation => _saturation.ButtonPressed;
 
     public TrafficPanel()
     {
@@ -36,6 +60,39 @@ public partial class TrafficPanel : PanelContainer
         scroll.AddChild(column);
 
         column.AddChild(UiKit.Title("Traffic"));
+        var calculate = UiKit.MakeButton("Calculate traffic");
+        calculate.CustomMinimumSize = new Vector2(0, 36);
+        calculate.Pressed += () => CalculateRequested?.Invoke();
+        column.AddChild(calculate);
+
+        var clockRow = new HBoxContainer();
+        clockRow.AddThemeConstantOverride("separation", 8);
+        _clock = UiKit.Body("08:00");
+        _clock.CustomMinimumSize = new Vector2(64, 0);
+        clockRow.AddChild(_clock);
+        clockRow.AddChild(_hour);
+        column.AddChild(clockRow);
+
+        var modes = new HBoxContainer();
+        modes.AddThemeConstantOverride("separation", 8);
+        var modeGroup = new ButtonGroup();
+        var demand = UiKit.MakeButton("Assigned demand", toggle: true, group: modeGroup);
+        _saturation = UiKit.MakeButton("Nominal saturation", toggle: true, group: modeGroup);
+        demand.ButtonPressed = true;
+        demand.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        _saturation.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        modes.AddChild(demand);
+        modes.AddChild(_saturation);
+        column.AddChild(modes);
+        _legend = UiKit.Body(DemandLegend, muted: true);
+        column.AddChild(_legend);
+        _status = UiKit.Body("Calculate traffic to assign weekday demand for this city.", muted: true);
+        column.AddChild(_status);
+        _blockReport = UiKit.Body("Click a block to see where its workers and shoppers go.");
+        column.AddChild(_blockReport);
+        _roadReport = UiKit.Body("");
+        column.AddChild(_roadReport);
+
         column.AddChild(UiKit.Body("Employed resident %"));
         column.AddChild(_employed);
         column.AddChild(UiKit.Body("Workers attending their workplace on a typical weekday %"));
@@ -54,7 +111,43 @@ public partial class TrafficPanel : PanelContainer
             "Work covers the trip to work and the trip home. Shopping covers leaving for shopping.",
             muted: true));
         column.AddChild(ModeTable(_workCar, _shoppingCar, _workOccupants, _shoppingOccupants));
+        column.AddChild(UiKit.Body("Provisional. These defaults are uncalibrated.", muted: true));
+        column.AddChild(UiKit.Body("Work time sensitivity (seconds)"));
+        column.AddChild(_tauWork);
+        column.AddChild(UiKit.Body("Shopping time sensitivity (seconds)"));
+        column.AddChild(_tauShop);
+        column.AddChild(UiKit.Body("Access time (seconds)"));
+        column.AddChild(_access);
+        column.AddChild(UiKit.Body("Inside-block time (seconds)"));
+        column.AddChild(_inside);
+        column.AddChild(UiKit.Body("Boulevard speed (km/h)"));
+        column.AddChild(_speed);
+        column.AddChild(UiKit.Body("Lanes per direction"));
+        column.AddChild(_lanes);
+        column.AddChild(UiKit.Body("Nominal vehicles per hour per lane"));
+        column.AddChild(_perLane);
+        column.AddChild(UiKit.Body("Shopping return delay (hours)"));
+        column.AddChild(_delay);
 
+        _hour.ValueChanged += value =>
+        {
+            _clock.Text = $"{(int)Math.Round(value):00}:00";
+            OverlayChanged?.Invoke();
+        };
+        demand.Toggled += pressed =>
+        {
+            if (!pressed)
+                return;
+            _legend.Text = DemandLegend;
+            OverlayChanged?.Invoke();
+        };
+        _saturation.Toggled += pressed =>
+        {
+            if (!pressed)
+                return;
+            _legend.Text = SaturationLegend;
+            OverlayChanged?.Invoke();
+        };
         _employed.ValueChanged += value => Commit(settings => settings.EmployedResidentPercent = value);
         _attendance.ValueChanged += value => Commit(settings => settings.WorkplaceAttendancePercent = value);
         _shopping.ValueChanged += value => Commit(settings => settings.ShoppingVisitsPercent = value);
@@ -62,8 +155,26 @@ public partial class TrafficPanel : PanelContainer
         _shoppingCar.ValueChanged += value => Commit(settings => settings.ShoppingCarModePercent = value);
         _workOccupants.ValueChanged += value => Commit(settings => settings.WorkOccupantsPerVehicle = value);
         _shoppingOccupants.ValueChanged += value => Commit(settings => settings.ShoppingOccupantsPerVehicle = value);
-        _graph.Changed += () => _persist?.Invoke();
+        _tauWork.ValueChanged += value => Commit(settings => settings.TauWorkSeconds = value);
+        _tauShop.ValueChanged += value => Commit(settings => settings.TauShopSeconds = value);
+        _access.ValueChanged += value => Commit(settings => settings.AccessSeconds = value);
+        _inside.ValueChanged += value => Commit(settings => settings.IntrablockSeconds = value);
+        _speed.ValueChanged += value => Commit(settings => settings.BoulevardSpeedKmh = value);
+        _lanes.ValueChanged += value => Commit(settings => settings.BoulevardLanesPerDirection = (int)Math.Round(value));
+        _perLane.ValueChanged += value => Commit(settings => settings.BoulevardVehiclesPerHourPerLane = value);
+        _delay.ValueChanged += value => Commit(settings => settings.ShoppingReturnDelayHours = (int)Math.Round(value));
+        _graph.Changed += () =>
+        {
+            _persist?.Invoke();
+            OverlayChanged?.Invoke();
+        };
     }
+
+    public void SetStatus(string text) => _status.Text = text;
+
+    public void ShowBlock(string text) => _blockReport.Text = text;
+
+    public void ShowRoad(string text) => _roadReport.Text = text;
 
     public void Bind(TrafficSettings settings, Action persist)
     {
@@ -77,6 +188,14 @@ public partial class TrafficPanel : PanelContainer
         _shoppingCar.Value = settings.ShoppingCarModePercent;
         _workOccupants.Value = settings.WorkOccupantsPerVehicle;
         _shoppingOccupants.Value = settings.ShoppingOccupantsPerVehicle;
+        _tauWork.Value = settings.TauWorkSeconds;
+        _tauShop.Value = settings.TauShopSeconds;
+        _access.Value = settings.AccessSeconds;
+        _inside.Value = settings.IntrablockSeconds;
+        _speed.Value = settings.BoulevardSpeedKmh;
+        _lanes.Value = settings.BoulevardLanesPerDirection;
+        _perLane.Value = settings.BoulevardVehiclesPerHourPerLane;
+        _delay.Value = settings.ShoppingReturnDelayHours;
         _graph.Settings = settings;
         _applying = false;
         _graph.QueueRedraw();
@@ -88,6 +207,23 @@ public partial class TrafficPanel : PanelContainer
             return;
         edit(_settings);
         _persist?.Invoke();
+        OverlayChanged?.Invoke();
+    }
+
+    private static SpinBox NumberSpin(double min, double max, double value, double step, bool rounded)
+    {
+        return new SpinBox
+        {
+            MinValue = min,
+            MaxValue = max,
+            Step = step,
+            Value = value,
+            Rounded = rounded,
+            AllowGreater = false,
+            AllowLesser = false,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            CustomMinimumSize = new Vector2(0, 36),
+        };
     }
 
     private static SpinBox PercentSpin(double value)

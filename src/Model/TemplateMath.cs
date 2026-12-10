@@ -13,6 +13,8 @@ public static class TemplateMath
             {
                 var area = cellArea * cell.Floors;
                 tally.Floor += area;
+                if (cell.Use == BuildingUse.Commercial)
+                    tally.CommercialFloor += area;
                 switch (cell.Use)
                 {
                     case BuildingUse.Office:
@@ -42,6 +44,8 @@ public static class TemplateMath
         {
             var area = zone.RealAreaM2 * zone.Floors;
             tally.Floor += area;
+            if (zone.Use == BuildingUse.Commercial)
+                tally.CommercialFloor += area;
             if (zone.JobsPerSquareMeter > 0f)
                 tally.AddJobs(zone.Use, zone.RealAreaM2 * zone.JobsPerSquareMeter);
             if (zone.PeoplePerSquareMeter > 0f)
@@ -79,6 +83,7 @@ public static class TemplateMath
             tally.Commercial += stamped.Stats.CommercialJobs;
             tally.Industry += stamped.Stats.IndustrialJobs;
             tally.Services += stamped.Stats.ServicesJobs;
+            tally.CommercialFloor += stamped.Stats.CommercialFloorM2;
             tally.Road += stamped.Stats.RoadCapacityPerHour;
         }
 
@@ -90,7 +95,8 @@ public static class TemplateMath
             tally.Office,
             tally.Commercial,
             tally.Industry,
-            tally.Services));
+            tally.Services,
+            tally.CommercialFloor));
     }
 
     private struct JobTally
@@ -103,6 +109,7 @@ public static class TemplateMath
         public double Commercial;
         public double Industry;
         public double Services;
+        public double CommercialFloor;
 
         public void AddJobs(BuildingUse use, double amount)
         {
