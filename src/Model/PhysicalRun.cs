@@ -4,6 +4,8 @@ namespace Megablock;
 
 public sealed class PhysicalOptions
 {
+    internal bool ActivityDay { get; init; }
+    internal TourRoute[]? FixtureTours { get; init; }
     public ExogenousOffer[] Offers { get; init; } = Array.Empty<ExogenousOffer>();
     public GreenPatch[] Greens { get; init; } = Array.Empty<GreenPatch>();
 }
@@ -72,6 +74,7 @@ public sealed class PhysicalRunInput
     public double PolicyRejected { get; private set; }
     public double ServedVehicles { get; private set; }
     public double ZeroRoadVehicles { get; private set; }
+    internal bool ActivityDay { get; private set; }
     public ServedTour[] Tours { get; private set; } = Array.Empty<ServedTour>();
     public int[] LinkCommodityStart { get; private set; } = Array.Empty<int>();
     public int[] LinkCommodityCount { get; private set; } = Array.Empty<int>();
@@ -103,11 +106,15 @@ public sealed class PhysicalRunInput
             Settings = settings,
             LinkCount = graph.Links.Length,
         };
+        input.ActivityDay = options.ActivityDay;
+        if (input.ActivityDay && options.Offers.Length != 0)
+            throw new ArgumentException("Activity days cannot include exogenous offers.");
         var plan = TrafficDemand.CompileRoutes(demand, settings);
+        var planned = options.FixtureTours ?? plan.Tours;
         input.Unserviceable = plan.Unserviceable;
         input.Intrablock = CountIntrablock(demand, settings);
         var destinations = new HashSet<int>();
-        foreach (var tour in plan.Tours)
+        foreach (var tour in planned)
         {
             destinations.Add(tour.Home);
             destinations.Add(tour.Activity);
@@ -123,10 +130,10 @@ public sealed class PhysicalRunInput
 
         var failure = new List<string>();
         var tours = new List<ServedTour>();
-        foreach (var tour in plan.Tours)
+        foreach (var tour in planned)
         {
             var depart = input.Routing.Departure(graph, tour.Home, tour.Activity);
-            if (depart.Unserved > 0d)
+            if (depart.Unserved > 0d || (input.ActivityDay && input.Routing.Departure(graph, tour.Activity, tour.Home).Unserved > 0))
             {
                 input.PolicyRejected += tour.Daily;
                 continue;
@@ -282,11 +289,21 @@ public sealed class PhysicalRunInput
         for (var bin = 0; bin < injections.Length; bin++)
             injections[bin] = new List<PlannedInjection>();
 
+        var returnSources = new List<PlannedInjection>();
         for (var index = 0; index < input.Tours.Length; index++)
         {
             var tour = input.Tours[index];
             if (tour.Daily <= 0d)
                 continue;
+            if (input.ActivityDay)
+            {
+                foreach (var (link, fraction) in routing.Departure(graph, tour.Destination, tour.Home).Roads)
+                {
+                    if (fraction <= 0) continue;
+                    Mark(link, tour.Home, (byte)(tour.Work ? 0 : 1), 1);
+                    returnSources.Add(new(index, link, 1, fraction));
+                }
+            }
             var curve = tour.Work ? workCurve : shopCurve;
             var purpose = (byte)(tour.Work ? 0 : 1);
             for (var bin = 0; bin < TrafficSettings.Steps; bin++)
@@ -451,7 +468,7 @@ public sealed class PhysicalRunInput
 
         var queueIndex = new Dictionary<long, int>();
         var queues = new List<QueueModel>();
-        foreach (var binList in injections)
+        foreach (var binList in injections.Append(returnSources))
         {
             foreach (var injection in binList)
             {

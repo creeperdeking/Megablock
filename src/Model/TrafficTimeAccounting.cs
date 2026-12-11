@@ -50,6 +50,18 @@ public sealed class TrafficTimeAccounting
         _road = initialRoad;
     }
 
+    internal void BeginWindow()
+    {
+        Total = default;
+        Direct = SourceAdmitted = QueueCleanup = 0;
+        Array.Clear(BySource);
+        Array.Clear(Bins);
+        Array.Clear(PeakQueue);
+        Array.Clear(EndRoad);
+        Array.Clear(EndQueue);
+        // Keep _previous and _road for the first trapezoid after midnight.
+    }
+
     public void Queue(int bin, int source, double h, double available, double held)
     {
         var before = _previous[source];

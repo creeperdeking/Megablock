@@ -47,7 +47,7 @@ public class TrafficStudy
         }
     }
 
-    private static TrafficDemandResult Small(TrafficSettings settings)
+    internal static TrafficDemandResult Small(TrafficSettings settings)
     {
         var parcels = Enumerable.Range(0, 25).Select(i => new TrafficParcel(i % 5 * 256, i / 5 * 256,
             256, 256, i % 2 == 0 ? 400 : 0, i % 2 == 1 ? 400 : 0, i == 12 ? 2000 : 0)).ToArray();
@@ -134,7 +134,15 @@ public class TrafficStudy
         clock.Restart();
         var input = PhysicalRunInput.Compile(demand, settings);
         Assert.Null(input.Failure);
-        var run = Start(input, model, bins);
+        double grants = 0, arrivals = 0;
+        bool audit = id.StartsWith("audit", StringComparison.Ordinal);
+        void Count(BoundaryEvent e)
+        {
+            if (e.Kind == BoundaryKind.Admission) grants += e.Vehicles;
+            else arrivals += e.Vehicles;
+        }
+        var run = audit ? new MulticommodityLtmRun(input, new LtmOptions {
+            Bins = bins, StepCap = int.Parse(model[1..]), Observe = Count }) : Start(input, model, bins);
         var setup = clock.Elapsed.TotalSeconds;
         var wall = new double[bins];
         var physics = new double[bins];
@@ -164,6 +172,11 @@ public class TrafficStudy
         var r = run.Finish();
         Assert.False(r.Failed, r.Failure);
         Assert.Equal(bins, r.CompletedBins);
+        if (audit)
+        {
+            Assert.Equal(r.Time.SourceAdmitted,grants,7);
+            Assert.Equal(r.Arrivals,arrivals,7);
+        }
         Assert.InRange(Math.Abs(r.Residual), 0, LinkTolerance.Network(r.Scheduled));
         Assert.InRange(Math.Abs(r.Time.Total.RoadVehicleSeconds - r.RoadTime.Sum()), 0, 1e-4);
         Assert.InRange(Math.Abs(r.Time.Total.QueueVehicleSeconds - r.Time.BySource.Sum(s => s.QueueVehicleSeconds)), 0, 1e-4);

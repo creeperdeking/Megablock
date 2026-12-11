@@ -47,12 +47,12 @@ public sealed class DynamicProgress
     public void AdvanceTo(int completed) => Volatile.Write(ref _completed, completed);
 }
 
-public enum TrafficMode { OutboundOnly }
+public enum TrafficMode { OutboundOnly, ActivityDay }
 
 public enum BoundaryKind { Admission, Arrival, DirectArrival }
 
 public readonly record struct BoundaryEvent(BoundaryKind Kind, double EndSeconds, int AccessLink,
-    int Destination, byte Purpose, byte Leg, double Vehicles);
+    int Destination, byte Purpose, byte Leg, double Vehicles, int Slot = -1, int Step = -1, int Tour = -1);
 
 public static class TrafficSimulation
 {
@@ -61,18 +61,22 @@ public static class TrafficSimulation
     public static double LeftBudget(double green, double dt) => 0.5d * ThroughBudget(green, dt);
 
     public static TrafficReport Run(TrafficDemandResult demand, TrafficSettings settings,
-        DynamicProgress? progress = null, Action<BoundaryEvent>? observe = null)
+        DynamicProgress? progress = null, Action<BoundaryEvent>? observe = null,
+        TrafficMode mode = TrafficMode.OutboundOnly, int warmupDays = 0)
     {
-        var input = PhysicalRunInput.Compile(demand, settings);
+        if (warmupDays is < 0 or > 1 || (mode != TrafficMode.ActivityDay && warmupDays != 0))
+            throw new ArgumentOutOfRangeException(nameof(warmupDays));
+        var input = PhysicalRunInput.Compile(demand, settings.Snapshot(),
+            new PhysicalOptions { ActivityDay = mode == TrafficMode.ActivityDay });
         if (input.Failure != null)
-            return new TrafficReport { Stamp = demand.Stamp, Failed = true, Failure = input.Failure };
-        var run = new MulticommodityLtmRun(input, new LtmOptions { Observe = observe });
-        progress?.Prepare(TrafficSettings.Steps * run.Grid.StepsPerBin, run.Grid.StepsPerBin);
+            return new TrafficReport { Mode = mode, WarmupDays = warmupDays, Stamp = demand.Stamp, Failed = true, Failure = input.Failure };
+        var run = new MulticommodityLtmRun(input, new LtmOptions { Observe = observe, WarmupDays = warmupDays });
+        progress?.Prepare((1 + warmupDays) * TrafficSettings.Steps * run.Grid.StepsPerBin, run.Grid.StepsPerBin);
         int step = 0;
         while (true)
         {
             if (progress?.Cancelled == true)
-                return new TrafficReport { Stamp = demand.Stamp, Cancelled = true };
+                return new TrafficReport { Mode = mode, WarmupDays = warmupDays, Stamp = demand.Stamp, Cancelled = true };
             if (!run.Advance()) return run.Finish();
             progress?.AdvanceTo(++step);
         }

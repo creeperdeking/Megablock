@@ -7,6 +7,7 @@ internal sealed class LtmOptions
     public double StepCap { get; init; } = 10;
     public Action<BoundaryEvent>? Observe { get; init; }
     public int Bins { get; init; } = TrafficSettings.Steps;
+    public int WarmupDays { get; init; }
     public bool CheckEveryStep { get; init; }
     public bool DiagnosticTrace { get; init; }
     public IReadOnlySet<int>? DiagnosticLinks { get; init; }
@@ -25,6 +26,11 @@ public readonly record struct LtmWork(long Links, long ActiveLinks, long Reads, 
 /// leg and fixed movement. Eligible labels mix proportionally, without chronological FIFO.</summary>
 internal sealed class MulticommodityLtmRun
 {
+    internal readonly ActivityLedger? Activity;
+    private readonly Action<int,double> _offer, _complete;
+    private readonly double[] _cumulativeArrivals;
+    private double _offerError, _arrivalError;
+    private double _initial, _startScheduled, _startArrived;
     private readonly PhysicalRunInput _input;
     private readonly LtmOptions _options;
     private readonly LinkBoundaries _links;
@@ -93,6 +99,16 @@ internal sealed class MulticommodityLtmRun
             + 8L * (keys * (Bins + 5) + 3L*n*Bins);
         _pending = new MaturityCalendar(input.Commodities, _links.Forward,
             PhysicalRunInput.MemoryCeiling - bytes, _options.DiagnosticTrace, _options.DiagnosticLinks);
+        _offer = Offer;
+        _complete = CompleteDirect;
+        if (_options.WarmupDays is < 0 or > 1 || _options.WarmupDays > 0 && !input.ActivityDay ||
+            input.ActivityDay && _options.SourceRates != null) throw new ArgumentException("Invalid day options.");
+        if (input.ActivityDay)
+        {
+            Activity = new ActivityLedger(input,_links,1+_options.WarmupDays,keys,_options.Observe,
+                PhysicalRunInput.MemoryCeiling - bytes - _pending.Bytes,_options.Service);
+            bytes += Activity.Report.EstimatedBytes;
+        }
         _release = Release;
         _inspect = Inspect;
         _nodes = new UrbanNodeAllocator(input, _links.Links, _options.Service,
@@ -114,6 +130,9 @@ internal sealed class MulticommodityLtmRun
         HeldByKey = new double[keys];
         _ledger = new double[slots];
         _series = new TrafficReport {
+            Mode = input.ActivityDay ? TrafficMode.ActivityDay : TrafficMode.OutboundOnly,
+            WarmupDays = _options.WarmupDays, Activity = Activity?.Report,
+            Unserviceable = input.Unserviceable, Intrablock = input.Intrablock, PolicyRejected = input.PolicyRejected,
             Stamp = input.Demand.Stamp, LinkCount = n, LinkSlots = slots, SlotCount = slots, StepSeconds = Grid.StepSeconds,
             LimitingLink = Grid.ShortestLink, StepsPerBin = Grid.StepsPerBin, EstimatedBytes = bytes + _pending.Bytes,
             Time = new TrafficTimeAccounting(sources, Bins), Storage = _links.Links.Select(l => l.Storage).ToArray(),
@@ -121,6 +140,7 @@ internal sealed class MulticommodityLtmRun
             Admitted = new double[n*Bins], Discharge = new double[n*Bins], RoadTime = new double[n*Bins],
             ArrivalsByKey = new double[keys], BinArrivals = new double[keys*Bins], LiveAtBin = new int[Bins]
         };
+        _cumulativeArrivals = _options.WarmupDays == 0 ? Arrivals : new double[keys];
         _series = _series with { SetupSeconds = input.SetupSeconds + Seconds(Stopwatch.GetTimestamp() - start) };
     }
 
@@ -158,8 +178,9 @@ internal sealed class MulticommodityLtmRun
 
     public bool Advance()
     {
-        int bin = CompletedBins;
-        if (bin >= _options.Bins) return false;
+        if (CompletedBins >= _options.Bins + Bins*_options.WarmupDays) return false;
+        int bin = CompletedBins % Bins;
+        if (_step == Bins * Grid.StepsPerBin) BeginWindow();
         if (_options.DiagnosticTrace)
         {
             if (_options.DiagnosticLinks == null) Array.Clear(_matured);
@@ -170,7 +191,8 @@ internal sealed class MulticommodityLtmRun
         if (_step == 0) _clock.Start();
         var h = Grid.StepSeconds;
         long mark = Stopwatch.GetTimestamp();
-        if (_options.SourceRates is { } rates)
+        if (Activity != null) Activity.Begin(_step,_offer);
+        else if (_options.SourceRates is { } rates)
         {
             for (int q = 0; q < rates.Length; q++)
                 Offer(q, RateSchedule.Integral(rates[q], _step*h, (_step+1)*h));
@@ -178,7 +200,7 @@ internal sealed class MulticommodityLtmRun
         else
             foreach (var (queue, rate) in _input.QueueRates[bin])
                 Offer(queue, h * rate);
-        foreach (var (d, p, l, rate) in _input.DirectRates[bin])
+        if (Activity == null) foreach (var (d, p, l, rate) in _input.DirectRates[bin])
         {
             var key = Key(d, p, l);
             double amount = h * rate;
@@ -202,10 +224,20 @@ internal sealed class MulticommodityLtmRun
         _peak = Math.Max(_peak, _pending.Resident + _live.Count);
         _commitTicks += Lap(ref mark);
         bool boundary = (_step + 1) % Grid.StepsPerBin == 0;
-        if (boundary || _options.CheckEveryStep) Check();
+        if (Activity != null)
+        {
+            long activityStart = Stopwatch.GetTimestamp();
+            Publish(Activity.Receive,bin,h);
+            Activity.Commit((_step+1)*h,_complete);
+            Activity.Report.AttributionSeconds += Stopwatch.GetElapsedTime(activityStart).TotalSeconds;
+        }
+        else if (_options.Observe is { } observe) Publish(observe,bin,h);
+        if (boundary || _options.CheckEveryStep)
+        {
+            Check();
+            Activity?.Audit(OfferedByKey,_cumulativeArrivals,_source,boundary);
+        }
         _step++;
-        if (_options.Observe is { } observe)
-            Publish(observe, bin, h);
         if (boundary)
         {
             foreach (var q in _waiting)
@@ -224,21 +256,21 @@ internal sealed class MulticommodityLtmRun
     // Publish only committed grants. Internal road transfers are neither departures nor arrivals.
     private void Publish(Action<BoundaryEvent> observe, int bin, double h)
     {
-        double end = _step * h;
-        foreach (var (d, p, l, rate) in _input.DirectRates[bin])
-            if (rate > 0) observe(new(BoundaryKind.DirectArrival, end, -1, d, p, l, rate * h));
+        double end = (_step+1) * h;
+        if (Activity == null) foreach (var (d, p, l, rate) in _input.DirectRates[bin])
+            if (rate > 0) observe(new(BoundaryKind.DirectArrival, end, -1, d, p, l, rate * h, Step: _step));
         foreach (ref readonly var r in Requests)
         {
             if (r.Amount <= 0) continue;
             if (r.From < 0)
             {
                 ref readonly var q = ref _input.Queues[r.Index];
-                observe(new(BoundaryKind.Admission, end, r.To, q.Destination, q.Purpose, q.Leg, r.Amount));
+                observe(new(BoundaryKind.Admission, end, r.To, q.Destination, q.Purpose, q.Leg, r.Amount, r.Index, _step));
             }
             else if (r.To < 0)
             {
                 ref readonly var c = ref _input.Commodities[r.Index];
-                observe(new(BoundaryKind.Arrival, end, r.From, c.Destination, c.Purpose, c.Leg, r.Amount));
+                observe(new(BoundaryKind.Arrival, end, r.From, c.Destination, c.Purpose, c.Leg, r.Amount, r.Index, _step));
             }
         }
     }
@@ -250,6 +282,31 @@ internal sealed class MulticommodityLtmRun
         return mark - start;
     }
 
+    private void BeginWindow()
+    {
+        _startScheduled = _scheduled;
+        _startArrived = _arrived;
+        _initial = _road + _queued;
+        _series.Time.BeginWindow();
+        Array.Clear(_series.Admitted);
+        Array.Clear(_series.Discharge);
+        Array.Clear(_series.RoadTime);
+        Array.Clear(_series.EndStock);
+        Array.Clear(_series.EndQueueByLink);
+        Array.Clear(_series.BinArrivals);
+        Array.Clear(Arrivals);
+        Array.Clear(_series.LiveAtBin);
+    }
+
+    private void CompleteDirect(int key, double mass)
+    {
+        if (Activity == null) _scheduled += mass;
+        else Accumulate(ref _scheduled, ref _offerError, mass);
+        OfferedByKey[key] += mass;
+        _series.Time.Direct += mass;
+        Arrive(key, CompletedBins % Bins, mass);
+    }
+
     private void Offer(int q, double mass)
     {
         if (mass == 0) return;
@@ -257,7 +314,8 @@ internal sealed class MulticommodityLtmRun
         if (_source[q] == 0) _waiting.Add(q);
         _source[q] += mass;
         OfferedByKey[_queueKey[q]] += mass;
-        _scheduled += mass;
+        if (Activity == null) _scheduled += mass;
+        else Accumulate(ref _scheduled, ref _offerError, mass);
     }
 
     private void Release(int slot, double mass)
@@ -377,10 +435,21 @@ internal sealed class MulticommodityLtmRun
         live.RemoveRange(write, live.Count - write);
     }
 
+    // Full days add many small cohort shares. Compensate global totals without changing physical grants.
+    private static void Accumulate(ref double sum, ref double error, double mass)
+    {
+        double y = mass - error;
+        double next = sum + y;
+        error = (next - sum) - y;
+        sum = next;
+    }
+
     private void Arrive(int key, int bin, double amount)
     {
-        _arrived += amount;
+        if (Activity == null) _arrived += amount;
+        else Accumulate(ref _arrived, ref _arrivalError, amount);
         Arrivals[key] += amount;
+        if (_options.WarmupDays != 0) _cumulativeArrivals[key] += amount;
         _series.BinArrivals[key * Bins + bin] += amount;
     }
 
@@ -452,9 +521,19 @@ internal sealed class MulticommodityLtmRun
         Array.Clear(_held);
         Array.Clear(HeldByKey);
         _pending.Inspect(_step, _inspect);
+        if (Activity != null)
+        {
+            Array.Clear(Activity.Report.PendingByKey);
+            Array.Clear(Activity.Report.EligibleByKey);
+        }
         for (int k = 0; k < _key.Length; k++)
         {
             var stock = _transit[k] + _eligible[k];
+            if (Activity != null)
+            {
+                Activity.Report.PendingByKey[_key[k]] += _transit[k];
+                Activity.Report.EligibleByKey[_key[k]] += _eligible[k];
+            }
             if (_options.CheckEveryStep && Math.Abs(stock - _ledger[k]) > 1e-9)
                 throw new InvalidOperationException($"Slot {k} step {_step} disagrees with its admission ledger.");
             _held[_input.Commodities[k].Link] += stock;
@@ -469,7 +548,7 @@ internal sealed class MulticommodityLtmRun
         foreach (var q in _waiting) HeldByKey[_queueKey[q]] += _source[q];
         for (int k = 0; k < HeldByKey.Length; k++)
         {
-            var gap = Math.Abs(OfferedByKey[k] - (HeldByKey[k] + Arrivals[k]));
+            var gap = Math.Abs(OfferedByKey[k] - (HeldByKey[k] + _cumulativeArrivals[k]));
             MaxKeyResidual = Math.Max(MaxKeyResidual, gap);
             if (!(gap <= LinkTolerance.Network(OfferedByKey[k])))
                 throw new InvalidOperationException($"Destination key {k} step {_step} residual {gap}.");
@@ -484,7 +563,8 @@ internal sealed class MulticommodityLtmRun
     {
         _clock.Stop();
         return _series with {
-            CompletedBins = CompletedBins, Scheduled = _scheduled, Arrivals = _arrived, Road = _road, Queued = _queued,
+            CompletedBins = Math.Max(0,CompletedBins - Bins*_options.WarmupDays), Initial = _initial,
+            Scheduled = _scheduled - _startScheduled, Arrivals = _arrived - _startArrived, Road = _road, Queued = _queued,
             FallbackSteps = _nodes.FallbackSteps,
             MaxResidual = _maxResidual,
             ElapsedSeconds = _clock.Elapsed.TotalSeconds, ScheduleSeconds = Seconds(_scheduleTicks),
