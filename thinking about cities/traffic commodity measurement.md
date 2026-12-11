@@ -4,7 +4,7 @@ December 2026. The exact-continuation gate below failed, and the revised destina
 
 ## Update — shared destination policy (6B.2 and 6B.3)
 
-Reference freeze is commit `0c42a8b`. The shared policy is `DestinationRouting` in the working tree after that commit. It is not wired into the day solver. Stages 6C–6F are not started.
+Reference freeze is commit `0c42a8b`. The shared policy is commit `6619536`, described in `traffic destination routing.md`. It is not wired into the day solver. Stages 6C–6F are not started.
 
 The old origin-based split and the new shared policy are the same route on this save. Across 377,029 outbound choice lists on the loaded city (6,480 tours, 208 destination policies):
 
