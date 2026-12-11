@@ -87,6 +87,7 @@ public sealed class MulticommodityLtmRun : IOutboundRun
         _nodes = new UrbanNodeAllocator(input, _links.Links, _options.Service);
         _key = input.Commodities.Select(c => Key(c.Destination, c.Purpose, c.Leg)).ToArray();
         _queueKey = input.Queues.Select(c => Key(c.Destination, c.Purpose, c.Leg)).ToArray();
+        ValidateTransitions();
         _live = new List<int>(slots);
         _waiting = new List<int>(sources);
         _eligible = new double[slots];
@@ -107,6 +108,38 @@ public sealed class MulticommodityLtmRun : IOutboundRun
             ArrivalsByKey = new double[keys], BinArrivals = new double[keys*Bins], LiveAtBin = new int[Bins]
         };
         _series = _series with { SetupSeconds = input.SetupSeconds + Seconds(Stopwatch.GetTimestamp() - start) };
+    }
+
+    private void ValidateTransitions()
+    {
+        void Validate(int link, int key, int start, int count)
+        {
+            double sum = 0;
+            for (int j = 0; j < count; j++)
+            {
+                var t = _input.Transitions[start+j];
+                if (_key[t.TargetSlot] != key || _input.Commodities[t.TargetSlot].Link != link ||
+                    !double.IsFinite(t.Probability) || t.Probability < 0)
+                    throw new ArgumentException("Transition changes destination, purpose, leg or committed link.");
+                sum += t.Probability;
+            }
+            if (Math.Abs(1 - sum) > 1e-12) throw new ArgumentException("Incomplete entry split.");
+        }
+        for (int k = 0; k < _key.Length; k++)
+        {
+            var c = _input.Commodities[k];
+            var node = _input.Demand.Graph.Links[c.Link].To;
+            bool legal = false;
+            foreach (var (next, p) in _input.Routing.Choices(c.Destination, node))
+                if (next == c.Next && p > 0) legal = true;
+            if (!legal) throw new ArgumentException("Illegal sink or committed movement.");
+            if (c.Next >= 0) Validate(c.Next, _key[k], c.TransitionStart, c.TransitionCount);
+        }
+        for (int q = 0; q < _queueKey.Length; q++)
+        {
+            var source = _input.Queues[q];
+            Validate(source.Link, _queueKey[q], source.TransitionStart, source.TransitionCount);
+        }
     }
 
     public bool Advance()
@@ -243,6 +276,7 @@ public sealed class MulticommodityLtmRun : IOutboundRun
             {
                 ref readonly var c = ref _input.Commodities[r.Index];
                 _eligible[r.Index] -= a;
+                if (_options.CheckEveryStep) _ledger[r.Index] -= a;
                 _links.Leave[r.From] += a;
                 if (r.To < 0) Arrive(_key[r.Index], bin, a);
                 else Branch(c.TransitionStart, c.TransitionCount, a);
@@ -289,6 +323,7 @@ public sealed class MulticommodityLtmRun : IOutboundRun
             var part = j == count - 1 ? remaining : Math.Min(remaining, amount * t.Probability);
             remaining -= part;
             _pending.Admit(_step, t.TargetSlot, part);
+            if (_options.CheckEveryStep) _ledger[t.TargetSlot] += part;
             _transitions++;
         }
         if (remaining != 0) throw new InvalidOperationException("Missing downstream split.");
@@ -304,9 +339,11 @@ public sealed class MulticommodityLtmRun : IOutboundRun
         _pending.Inspect(_step, _inspect);
         for (int k = 0; k < _key.Length; k++)
         {
-            _ledger[k] = _transit[k] + _eligible[k];
-            _held[_input.Commodities[k].Link] += _ledger[k];
-            HeldByKey[_key[k]] += _ledger[k];
+            var stock = _transit[k] + _eligible[k];
+            if (_options.CheckEveryStep && Math.Abs(stock - _ledger[k]) > 1e-9)
+                throw new InvalidOperationException($"Slot {k} step {_step} disagrees with its admission ledger.");
+            _held[_input.Commodities[k].Link] += stock;
+            HeldByKey[_key[k]] += stock;
         }
         for (int i = 0; i < _held.Length; i++)
         {

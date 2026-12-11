@@ -123,6 +123,38 @@ public class CommodityLtmTests
     }
 
     [Fact]
+    public void Purpose_leg_direct_and_return_keys_are_distinct_and_order_invariant()
+    {
+        var graph = BoulevardGraph.FromDirected(new[] { (0d,0d), (1d,0d) },
+            new[] { (0,1,384d,14d,3600d), (1,0,384d,14d,3600d) },
+            new[] { (0,0), (1,1), (2,0) }, 3, 10, 30);
+        var input = Compile(graph, new[] {
+            new ExogenousOffer(0,1,true,false,0,200), new ExogenousOffer(0,1,false,false,0,400),
+            new ExogenousOffer(0,1,true,true,0,300), new ExogenousOffer(0,2,true,false,0,150)
+        });
+        var left = new MulticommodityLtmRun(input, new LtmOptions { Bins = 3, CheckEveryStep = true });
+        var right = new MulticommodityLtmRun(input, new LtmOptions { Bins = 3, ReverseRequests = true, CheckEveryStep = true });
+        while (left.Advance())
+        {
+            Assert.True(right.Advance());
+            for (int i = 0; i < left.Arrivals.Length; i++)
+                Near(left.Arrivals[i], right.Arrivals[i]);
+        }
+        var report = left.Finish();
+        Near(200, report.Arrival(1,0,0));
+        Near(400, report.Arrival(1,1,0));
+        Near(300, report.Arrival(1,0,1));
+        Near(150, report.Time.Direct);
+        Near(900, report.Time.SourceAdmitted);
+        Near(1050, report.BinArrivals.Sum());
+        Near(0, left.HeldByKey.Sum());
+        Assert.Equal(report.Time.Total.RoadVehicleSeconds, report.RoadTime.Sum(), 6);
+        Assert.Equal(report.Time.Total.QueueVehicleSeconds, report.Time.BySource.Sum(s => s.QueueVehicleSeconds), 6);
+        input.Transitions[0] = new SlotTransition { TargetSlot = 2, Probability = 1 };
+        Assert.Throws<ArgumentException>(() => new MulticommodityLtmRun(input));
+    }
+
+    [Fact]
     public void Closed_links_preserve_queues_and_service_validation_is_shared()
     {
         var input = Chain(1, 2, capacity: 0);
