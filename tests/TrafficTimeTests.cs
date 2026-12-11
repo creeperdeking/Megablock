@@ -55,10 +55,22 @@ public class TrafficTimeTests
         Assert.Equal(tiny.Time.Total.LegacyRawQueueSeconds, 5 * tiny.Time.QueueCleanup, 14);
     }
 
-    internal static PhysicalRunInput Fixture(double h, double capacity, double vehicles)
+    [Fact]
+    public void Empty_slots_do_not_reappear_when_the_other_buffer_is_reused()
     {
+        var input = Fixture(5, 3600, 300, oneTick: true);
+        var report = AggregateRun.Run(input, 3);
+        Assert.False(report.Failed, report.Failure);
+        Assert.InRange(report.MaxResidual, 0, 1e-8);
+        Assert.Equal(120, report.Arrival(1, 0, 0), 8);
+        Assert.Equal(480, report.Arrival(1, 1, 0), 8);
+    }
+
+    internal static PhysicalRunInput Fixture(double h, double capacity, double vehicles, bool oneTick = false)
+    {
+        var length = oneTick ? 100d : 400d;
         var graph = BoulevardGraph.FromDirected(new[] { (0d, 0d), (1d, 0d) },
-            new[] { (0, 1, 400d, 20d, capacity), (1, 0, 400d, 20d, 3600d) },
+            new[] { (0, 1, length, 20d, capacity), (1, 0, length, 20d, 3600d) },
             new[] { (0, 0), (1, 1), (2, 0) }, 3, 10, 30);
         var settings = new TrafficSettings();
         var demand = TrafficDemand.Solve(graph, Enumerable.Range(0, 3)
@@ -66,6 +78,7 @@ public class TrafficTimeTests
         return PhysicalRunInput.Compile(demand, settings, new PhysicalOptions {
             Resolution = new CtmResolution { CellTargetMeters = 400, MaxStepSeconds = h },
             Offers = new[] { new ExogenousOffer(0, 1, true, false, 0, vehicles * 0.4),
+                new ExogenousOffer(0, 1, false, false, 1, oneTick ? vehicles : 0),
                 new ExogenousOffer(0, 1, false, false, 0, vehicles * 0.6),
                 new ExogenousOffer(0, 2, true, false, 0, vehicles) }
         });

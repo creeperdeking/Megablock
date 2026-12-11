@@ -9,13 +9,14 @@ namespace Megablock;
 /// </summary>
 public sealed class CtmResolution
 {
+    public bool MatchLinkTriangle { get; init; }
     public double CellTargetMeters { get; init; } = RoadFlow.TargetCellMeters;
     public double MaxStepSeconds { get; init; } = 5d;
 
     public static CtmResolution Standard { get; } = new();
 
     public bool IsStandard =>
-        Math.Abs(CellTargetMeters - RoadFlow.TargetCellMeters) < 1e-9
+        !MatchLinkTriangle && Math.Abs(CellTargetMeters - RoadFlow.TargetCellMeters) < 1e-9
         && Math.Abs(MaxStepSeconds - 5d) < 1e-12;
 }
 
@@ -313,6 +314,12 @@ public sealed class PhysicalRunInput
             var edge = graph.Links[link];
             var speed = edge.TimeSeconds > 1e-9 ? edge.LengthMeters / edge.TimeSeconds : 0d;
             var parts = RoadFlow.Split(edge.LengthMeters, speed, edge.CapacityPerHour, resolution.CellTargetMeters);
+            if (resolution.MatchLinkTriangle && parts.Length > 0 && parts[0].Capacity > 0)
+            {
+                var part = parts[0];
+                var triangle = LinkDiagram.Capped(edge.LengthMeters, speed, part.Wave, part.JamDensity, part.Capacity);
+                Array.Fill(parts, FlowCell.Create(part.Length, speed, triangle.Capacity, wave: triangle.WaveSpeed));
+            }
             if (parts.Length == 0)
                 continue;
             input.LinkFirst[link] = cells.Count;

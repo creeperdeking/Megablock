@@ -32,7 +32,7 @@ public class ScalarLtmBenchTests
         note.AppendLine(TimeLink("ring 5000m 24h", new[] { Highway(5000d) }, offer, Array.Empty<RatePiece>(), 86400d, 5d, true));
         note.AppendLine(TimeLongCtm("ctm 2000m 24h", 2000d, 86400d));
         note.AppendLine(TimeLongCtm("ctm 5000m 24h", 5000d, 86400d));
-        File.WriteAllText(Path.Combine(Path.GetTempPath(), "megablock-7ab-bench-small.txt"), note.ToString());
+        File.WriteAllText(Path.Combine(Path.GetTempPath(), "megablock-7b5-bench-small.txt"), note.ToString());
     }
 
     [Fact]
@@ -45,8 +45,8 @@ public class ScalarLtmBenchTests
         note.AppendLine(TimeCorridor("ring 1792 links 2h", 112, 16, 7200d, 5d));
         note.AppendLine(TimeCorridor("ring 1792 links 24h", 112, 16, 86400d, 5d));
         note.AppendLine(TimeCtm("ctm 1792 links 2h", 112, 16, 4, 7200d, 5d));
-        note.AppendLine(TimeCtm("ctm 1792 links 24h", 112, 16, 4, 86400d, 5d, repeats: 1));
-        File.WriteAllText(Path.Combine(Path.GetTempPath(), "megablock-7ab-bench-city.txt"), note.ToString());
+        note.AppendLine(TimeCtm("ctm 1792 links 24h", 112, 16, 4, 86400d, 5d));
+        File.WriteAllText(Path.Combine(Path.GetTempPath(), "megablock-7b5-bench-city.txt"), note.ToString());
     }
 
     [Fact]

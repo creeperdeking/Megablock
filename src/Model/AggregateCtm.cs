@@ -72,7 +72,15 @@ public sealed class AggregateReport
 /// Destination-aggregated cell transmission. One stock per cell, destination, purpose,
 /// leg, and committed next link. The step reads the whole state, then writes the next one.
 /// </summary>
-public sealed class AggregateRun
+public interface IOutboundRun
+{
+    bool Advance();
+    int CompletedBins { get; }
+    double PhysicsSeconds { get; }
+    AggregateReport Finish();
+}
+
+public sealed class AggregateRun : IOutboundRun
 {
     private readonly PhysicalRunInput _input;
     private readonly TrafficTimeAccounting _time;
@@ -190,6 +198,7 @@ public sealed class AggregateRun
     }
 
     public int Step => _step;
+    public double PhysicsSeconds => _physicsTicks / (double)Stopwatch.Frequency;
     public int CompletedBins => _completed;
     public bool Cancelled => _cancelled;
     public double Scheduled => _scheduled;
@@ -858,6 +867,10 @@ public sealed class AggregateRun
         var written = _stock[other];
         foreach (var cell in _active)
         {
+            // Generation stamps initialize writes, but readers scan the whole cell.
+            // Clear vacated slots before this buffer becomes writable again.
+            var model = _input.Cells[cell];
+            Array.Clear(_stock[_cur], model.SlotBase, model.SlotCount);
             _total[cell] = 0d;
             _send[cell] = 0d;
             _receive[cell] = _input.Cells[cell].EmptyReceive;
