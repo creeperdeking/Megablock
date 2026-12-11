@@ -2,7 +2,7 @@
 
 11 December 2026. A scalar link-transmission model now sits beside the cell model. It is a headless experiment on homogeneous links and one-in/one-out corridors. The game still runs `DynamicDay.Run`. Nothing here is a multicommodity city time, and nothing here replaces the aggregate cell solver.
 
-The Stage 6C baseline, including the \(10^{-8}\) stock cleanup, is commit `21e0dca`. The single-link model is commit `0f3648e`. The corridor tests, the comparison, and this note are the following commit on `main`.
+The Stage 6C baseline, including the \(10^{-8}\) stock cleanup, is commit `21e0dca`. The single-link model is commit `0f3648e`. The corridor tests, the comparison, and this note are commit `9c82263`.
 
 ## Hardware and commands
 
