@@ -1,0 +1,342 @@
+using System.Diagnostics;
+
+namespace Megablock;
+
+public sealed class LtmOptions
+{
+    public double StepCap { get; init; } = 5;
+    public int Bins { get; init; } = TrafficSettings.Steps;
+    public bool CheckEveryStep { get; init; }
+    public bool ReverseRequests { get; init; }
+    public BoundaryService[] Service { get; init; } = Array.Empty<BoundaryService>();
+    // Optional fixture rates indexed by compiled source queue, replacing bin rates.
+    public RatePiece[][]? SourceRates { get; init; }
+}
+
+public readonly record struct LtmWork(long Links, long ActiveLinks, long Reads, long Maturities,
+    long EligibleVisits, long QueueVisits, long Requests, long Transitions, int Pending, int Eligible,
+    int Buckets, double Budgets, double Maturity, double Grants, double Commit, double Diagnostics);
+
+/// <summary>Cold, outbound link transmission. A slot identifies a destination, purpose,
+/// leg and fixed movement. Eligible labels mix proportionally, without chronological FIFO.</summary>
+public sealed class MulticommodityLtmRun : IOutboundRun
+{
+    private readonly PhysicalRunInput _input;
+    private readonly LtmOptions _options;
+    private readonly LinkBoundaries _links;
+    private readonly MaturityCalendar _pending;
+    private readonly Action<int, double> _release, _inspect;
+    private readonly UrbanNodeAllocator _nodes;
+    private readonly AggregateReport _series;
+    private readonly int[] _key, _queueKey;
+    private readonly double[] _eligible, _eligibleTotal, _held, _available, _source, _transit, _ledger;
+    private readonly List<int> _live, _waiting;
+    private readonly Stopwatch _clock = new();
+    private readonly int _open;
+    private int _step, _peak, _peakEligible;
+    private long _scheduleTicks, _budgetTicks, _maturityTicks, _grantTicks, _commitTicks, _checkTicks;
+    private long _transitions, _visits, _queues, _activeLinks;
+    private double _scheduled, _arrived, _queued, _road, _maxResidual;
+    private const int Bins = TrafficSettings.Steps;
+
+    public int CompletedBins => _step / Grid.StepsPerBin;
+    public TimeGrid Grid => _links.Grid;
+    public double PhysicsSeconds => Seconds(_budgetTicks + _maturityTicks + _grantTicks + _commitTicks);
+    public double[] OfferedByKey { get; }
+    public double[] HeldByKey { get; }
+    public double[] Arrivals => _series.ArrivalsByKey;
+    public int Pending => _pending.Resident;
+    public int PeakPending => _pending.Peak;
+    public int PeakEligible => _peakEligible;
+    public long CalendarBytes => _pending.Bytes;
+    public long HistoryBytes => _links.HistoryBytes;
+    public long Guards => _links.Guards;
+    public double MaxExcess => _links.MaxExcess;
+    public double MaxKeyResidual { get; private set; }
+    public double MaxEligibilityError { get; private set; }
+    public int Reconciliations { get; private set; }
+    public LtmWork[] Work { get; } = new LtmWork[Bins];
+    internal LinkBoundaries Boundaries => _links;
+    internal ReadOnlySpan<LinkRequest> Requests => _nodes.Requests.AsSpan(0, _nodes.Count);
+    internal ReadOnlySpan<double> Eligible => _eligible;
+    internal ReadOnlySpan<double> Queues => _source;
+    private static double Seconds(long ticks) => ticks / (double)Stopwatch.Frequency;
+    private static int Key(int destination, byte purpose, byte leg) => destination * 4 + purpose * 2 + leg;
+
+    public MulticommodityLtmRun(PhysicalRunInput input, LtmOptions? options = null)
+    {
+        long start = Stopwatch.GetTimestamp();
+        _input = input;
+        _options = options ?? new LtmOptions();
+        if (input.Failure != null || !input.LinkOnly || input.Seeds.Length != 0 || _options.Bins is < 1 or > Bins)
+            throw new ArgumentException(input.Failure ?? "Compile a cold link-only input and select 1–144 bins.");
+        if (_options.SourceRates is { } rates)
+        {
+            if (rates.Length != input.Queues.Length) throw new ArgumentException("Expected one schedule per source.");
+            if (!ScalarLtmEngine.TryPieces(rates, "offer", out var error)) throw new ArgumentException(error);
+        }
+        _links = new LinkBoundaries(input.Demand.Graph.Links, _options.StepCap);
+        int n = input.LinkCount, slots = input.LinkSlots, sources = input.Queues.Length;
+        _open = _links.Links.Count(l => !l.Closed);
+        int keys = Math.Max(input.Demand.Blocks.Length, input.Demand.Graph.Gates.Length) * 4;
+        long bytes = input.EstimatedBytes + _links.HistoryBytes + 512L*n + 96L*slots + 160L*sources
+            + 8L * (keys * (Bins + 5) + 3L*n*Bins);
+        _pending = new MaturityCalendar(input.Commodities, _links.Forward, PhysicalRunInput.MemoryCeiling - bytes);
+        _release = Release;
+        _inspect = Inspect;
+        _nodes = new UrbanNodeAllocator(input, _links.Links, _options.Service);
+        _key = input.Commodities.Select(c => Key(c.Destination, c.Purpose, c.Leg)).ToArray();
+        _queueKey = input.Queues.Select(c => Key(c.Destination, c.Purpose, c.Leg)).ToArray();
+        _live = new List<int>(slots);
+        _waiting = new List<int>(sources);
+        _eligible = new double[slots];
+        _transit = new double[slots];
+        _eligibleTotal = new double[n];
+        _held = new double[n];
+        _source = new double[sources];
+        _available = new double[sources];
+        OfferedByKey = new double[keys];
+        HeldByKey = new double[keys];
+        _ledger = new double[slots];
+        _series = new AggregateReport {
+            LinkCount = n, LinkSlots = slots, SlotCount = slots, StepSeconds = Grid.StepSeconds,
+            StepsPerBin = Grid.StepsPerBin, EstimatedBytes = bytes + _pending.Bytes,
+            Time = new TrafficTimeAccounting(sources, Bins), Storage = _links.Links.Select(l => l.Storage).ToArray(),
+            EndStock = new double[n*Bins], EndQueueByLink = new double[n*Bins],
+            Admitted = new double[n*Bins], Discharge = new double[n*Bins], RoadTime = new double[n*Bins],
+            ArrivalsByKey = new double[keys], BinArrivals = new double[keys*Bins], LiveAtBin = new int[Bins]
+        };
+        _series = _series with { SetupSeconds = input.SetupSeconds + Seconds(Stopwatch.GetTimestamp() - start) };
+    }
+
+    public bool Advance()
+    {
+        int bin = CompletedBins;
+        if (bin >= _options.Bins) return false;
+        if (_step == 0) _clock.Start();
+        var h = Grid.StepSeconds;
+        long mark = Stopwatch.GetTimestamp();
+        if (_options.SourceRates is { } rates)
+        {
+            for (int q = 0; q < rates.Length; q++)
+                Offer(q, ScalarLtmEngine.Integral(rates[q], _step*h, (_step+1)*h));
+        }
+        else
+            foreach (var (queue, rate) in _input.QueueRates[bin])
+                Offer(queue, h * rate);
+        foreach (var (d, p, l, rate) in _input.DirectRates[bin])
+        {
+            var key = Key(d, p, l);
+            double amount = h * rate;
+            _scheduled += amount;
+            _series.Time.Direct += amount;
+            OfferedByKey[key] += amount;
+            Arrive(key, bin, amount);
+        }
+        _scheduleTicks += Lap(ref mark);
+        _pending.Mature(_step, _release);
+        _peakEligible = Math.Max(_peakEligible, _live.Count);
+        _maturityTicks += Lap(ref mark);
+        _links.Read(_step);
+        _budgetTicks += Lap(ref mark);
+        Request(bin, h);
+        _nodes.Allocate(_step, bin, h, _links.Receiving);
+        _grantTicks += Lap(ref mark);
+        Apply(bin, h);
+        _road = _links.Commit(_step, bin, _series);
+        _series.Time.Commit(bin, h, _road, _queued);
+        _peak = Math.Max(_peak, _pending.Resident + _live.Count);
+        _commitTicks += Lap(ref mark);
+        bool boundary = (_step + 1) % Grid.StepsPerBin == 0;
+        if (boundary || _options.CheckEveryStep) Check();
+        _step++;
+        if (boundary)
+        {
+            foreach (var q in _waiting)
+                _series.EndQueueByLink[_input.Queues[q].Link * Bins + bin] += _source[q];
+            _series.LiveAtBin[bin] = Pending + _live.Count;
+            _checkTicks += Lap(ref mark);
+            Work[bin] = new LtmWork((long)_step * _input.LinkCount, _activeLinks, 2L*_step*_open,
+                _pending.Delivered, _visits, _queues, _nodes.Visits, _transitions, Pending, _live.Count,
+                _pending.NonemptyBuckets, Seconds(_budgetTicks), Seconds(_maturityTicks), Seconds(_grantTicks),
+                Seconds(_commitTicks), Seconds(_checkTicks));
+        }
+        else if (_options.CheckEveryStep) _checkTicks += Lap(ref mark);
+        return true;
+    }
+
+    private static long Lap(ref long mark)
+    {
+        long start = mark;
+        mark = Stopwatch.GetTimestamp();
+        return mark - start;
+    }
+
+    private void Offer(int q, double mass)
+    {
+        if (mass == 0) return;
+        if (mass < 0 || !double.IsFinite(mass)) throw new InvalidOperationException("Invalid demand.");
+        if (_source[q] == 0) _waiting.Add(q);
+        _source[q] += mass;
+        OfferedByKey[_queueKey[q]] += mass;
+        _scheduled += mass;
+    }
+
+    private void Release(int slot, double mass)
+    {
+        if (_eligible[slot] == 0) _live.Add(slot);
+        _eligible[slot] += mass;
+    }
+
+    private void Request(int bin, double h)
+    {
+        _nodes.Count = 0;
+        Array.Clear(_eligibleTotal);
+        foreach (int k in _live) _eligibleTotal[_input.Commodities[k].Link] += _eligible[k];
+        for (int i = 0; i < _input.LinkCount; i++)
+        {
+            var total = _eligibleTotal[i];
+            if (total > 0 || _links.A[i] != _links.B[i]) _activeLinks++;
+            var gap = Math.Abs(total - _links.Uncapped[i]);
+            MaxEligibilityError = Math.Max(MaxEligibilityError, gap);
+            var tol = LinkTolerance.Link(_links.A[i], _links.B[i], _links.Links[i].Storage);
+            if (gap > tol) throw new InvalidOperationException($"Link {i} step {_step}: eligibility error {gap}.");
+            // Subtracting large cumulative counts can leave a last-bit shortfall.
+            // Use the independently conserved stock only when capacity also permits it.
+            double send = _links.Sending[i];
+            if (send < total && total <= _links.Links[i].Capacity * h && total - send <= tol)
+            {
+                send = total;
+                Reconciliations++;
+            }
+            _eligibleTotal[i] = send < total ? send / total : 1;
+        }
+        _visits += _live.Count;
+        _queues += _waiting.Count;
+        foreach (int k in _live)
+        {
+            ref readonly var c = ref _input.Commodities[k];
+            _nodes.Add(k, c.Link, c.Next, c.SignalGroup, _eligible[k] * _eligibleTotal[c.Link]);
+        }
+        foreach (int q in _waiting)
+        {
+            _available[q] = _source[q];
+            _nodes.Add(q, -1, _input.Queues[q].Link, 0, _source[q]);
+        }
+        if (_options.ReverseRequests) Array.Reverse(_nodes.Requests, 0, _nodes.Count);
+    }
+
+    private void Apply(int bin, double h)
+    {
+        foreach (ref readonly var r in Requests)
+        {
+            var a = r.Amount;
+            if (a == 0) continue;
+            if (r.From < 0)
+            {
+                ref readonly var q = ref _input.Queues[r.Index];
+                _source[r.Index] -= a;
+                _series.Time.SourceAdmitted += a;
+                Branch(q.TransitionStart, q.TransitionCount, a);
+            }
+            else
+            {
+                ref readonly var c = ref _input.Commodities[r.Index];
+                _eligible[r.Index] -= a;
+                _links.Leave[r.From] += a;
+                if (r.To < 0) Arrive(_key[r.Index], bin, a);
+                else Branch(c.TransitionStart, c.TransitionCount, a);
+            }
+            if (r.To >= 0) _links.Enter[r.To] += a;
+        }
+        _queued = 0;
+        for (int j = 0; j < _waiting.Count; j++)
+        {
+            int q = _waiting[j];
+            _series.Time.Queue(bin, q, h, _available[q], _source[q]);
+            _queued += _source[q];
+        }
+        Compact(_waiting, _source);
+        Compact(_live, _eligible);
+    }
+
+    private static void Compact(List<int> live, double[] stock)
+    {
+        int write = 0;
+        for (int i = 0; i < live.Count; i++)
+        {
+            int k = live[i];
+            if (stock[k] == 0) continue;
+            if (!(stock[k] > 0) || !double.IsFinite(stock[k])) throw new InvalidOperationException("Invalid slot mass.");
+            live[write++] = k;
+        }
+        live.RemoveRange(write, live.Count - write);
+    }
+
+    private void Arrive(int key, int bin, double amount)
+    {
+        _arrived += amount;
+        Arrivals[key] += amount;
+        _series.BinArrivals[key * Bins + bin] += amount;
+    }
+
+    private void Branch(int start, int count, double amount)
+    {
+        var remaining = amount;
+        for (int j = 0; j < count; j++)
+        {
+            ref readonly var t = ref _input.Transitions[start + j];
+            var part = j == count - 1 ? remaining : Math.Min(remaining, amount * t.Probability);
+            remaining -= part;
+            _pending.Admit(_step, t.TargetSlot, part);
+            _transitions++;
+        }
+        if (remaining != 0) throw new InvalidOperationException("Missing downstream split.");
+    }
+
+    private void Inspect(int k, double value) => _transit[k] += value;
+
+    private void Check()
+    {
+        Array.Clear(_transit);
+        Array.Clear(_held);
+        Array.Clear(HeldByKey);
+        _pending.Inspect(_step, _inspect);
+        for (int k = 0; k < _key.Length; k++)
+        {
+            _ledger[k] = _transit[k] + _eligible[k];
+            _held[_input.Commodities[k].Link] += _ledger[k];
+            HeldByKey[_key[k]] += _ledger[k];
+        }
+        for (int i = 0; i < _held.Length; i++)
+        {
+            var diff = Math.Abs(_held[i] - (_links.A[i] - _links.B[i]));
+            if (diff > LinkTolerance.Link(_links.A[i], _links.B[i], _links.Links[i].Storage))
+                throw new InvalidOperationException($"Link {i} step {_step} stock error {diff}.");
+        }
+        foreach (var q in _waiting) HeldByKey[_queueKey[q]] += _source[q];
+        for (int k = 0; k < HeldByKey.Length; k++)
+        {
+            var gap = Math.Abs(OfferedByKey[k] - (HeldByKey[k] + Arrivals[k]));
+            MaxKeyResidual = Math.Max(MaxKeyResidual, gap);
+            if (!(gap <= LinkTolerance.Network(OfferedByKey[k])))
+                throw new InvalidOperationException($"Destination key {k} step {_step} residual {gap}.");
+        }
+        var residual = Math.Abs(_scheduled - (_queued + _road + _arrived));
+        _maxResidual = Math.Max(_maxResidual, residual);
+        if (!(residual <= LinkTolerance.Network(_scheduled)))
+            throw new InvalidOperationException($"Network residual {residual} at step {_step}.");
+    }
+
+    public AggregateReport Finish()
+    {
+        _clock.Stop();
+        return _series with {
+            CompletedBins = CompletedBins, Scheduled = _scheduled, Arrivals = _arrived, Road = _road, Queued = _queued,
+            MaxResidual = _maxResidual, QueueVehicleSeconds = _series.Time.Total.LegacyRawQueueSeconds,
+            ElapsedSeconds = _clock.Elapsed.TotalSeconds, ScheduleSeconds = Seconds(_scheduleTicks),
+            PhysicsSeconds = PhysicsSeconds, CommodityVisits = _visits, NodeRequests = _nodes.Visits,
+            TransitionApplies = _transitions, PeakLiveSlots = _peak
+        };
+    }
+}

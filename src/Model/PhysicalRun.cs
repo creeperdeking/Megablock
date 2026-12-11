@@ -22,6 +22,7 @@ public sealed class CtmResolution
 
 public sealed class PhysicalOptions
 {
+    public bool LinkOnly { get; init; }
     public CtmResolution Resolution { get; init; } = CtmResolution.Standard;
     public ExogenousOffer[] Offers { get; init; } = Array.Empty<ExogenousOffer>();
     public GreenPatch[] Greens { get; init; } = Array.Empty<GreenPatch>();
@@ -114,6 +115,7 @@ public sealed class PhysicalRunInput
     public double MaxCellMeters { get; private set; }
     public int CellCount { get; private set; }
     public int LinkCount { get; private set; }
+    public bool LinkOnly { get; private set; }
     public int LinkSlots { get; private set; }
     public int SlotCount { get; private set; }
     public int TransitionCount { get; private set; }
@@ -164,6 +166,7 @@ public sealed class PhysicalRunInput
             Settings = settings,
             Resolution = options.Resolution,
             LinkCount = graph.Links.Length,
+            LinkOnly = options.LinkOnly,
             Seeds = options.Seeds,
         };
         var plan = TrafficDemand.CompileRoutes(demand, settings);
@@ -244,7 +247,17 @@ public sealed class PhysicalRunInput
         }
 
         input.Tours = tours.ToArray();
-        BuildGeometry(input, options.Resolution, failure);
+        if (input.LinkOnly)
+        {
+            if (options.Seeds.Length != 0)
+                failure.Add("A cold link run cannot seed stock without admission history.");
+            input.LinkFirst = Enumerable.Range(0, input.LinkCount).ToArray();
+            input.NodeJunction = Enumerable.Repeat(-1, graph.Nodes.Length).ToArray();
+            for (int j = 0; j < demand.Junctions.Length; j++)
+                input.NodeJunction[demand.Junctions[j].Node] = j;
+        }
+        else
+            BuildGeometry(input, options.Resolution, failure);
         BuildGreens(input, failure);
         foreach (var patch in options.Greens)
         {
@@ -674,7 +687,7 @@ public sealed class PhysicalRunInput
         }
 
         input.Cells = models;
-        input.SlotCount = slot;
+        input.SlotCount = input.LinkOnly ? commodities.Count : slot;
         input.LinkSlots = commodities.Count;
         var transitions = new List<SlotTransition>();
         for (var index = 0; index < commodities.Count; index++)
@@ -864,7 +877,7 @@ public sealed class PhysicalRunInput
                 continue;
             }
 
-            var target = input.Cells[input.LinkFirst[link]].SlotBase + local;
+            var target = (input.LinkOnly ? input.LinkCommodityStart[link] : input.Cells[input.LinkFirst[link]].SlotBase) + local;
             transitions.Add(new SlotTransition { TargetSlot = target, Probability = probability });
         }
 

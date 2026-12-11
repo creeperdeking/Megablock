@@ -2,7 +2,7 @@ using System.Diagnostics;
 
 namespace Megablock;
 
-public sealed class AggregateReport
+public sealed record AggregateReport
 {
     public TrafficTimeAccounting Time { get; init; } = null!;
     public double[] BinArrivals { get; init; } = Array.Empty<double>();
@@ -53,6 +53,10 @@ public sealed class AggregateReport
 
     public double EndStockOf(int link, int bin) => At(EndStock, link, bin);
 
+    public double DischargePerHour(int link, int bin) => DischargeOf(link, bin) * TrafficSettings.StepsPerHour;
+    public double MeanOccupancy(int link, int bin) => (uint)link < (uint)Storage.Length && Storage[link] > 0
+        ? At(RoadTime, link, bin) / (RoadFlow.BinSeconds * Storage[link]) : double.NaN;
+
     public double Arrival(int destination, byte purpose, byte leg)
     {
         var index = ((destination * 2 + purpose) * 2) + leg;
@@ -68,10 +72,6 @@ public sealed class AggregateReport
     }
 }
 
-/// <summary>
-/// Destination-aggregated cell transmission. One stock per cell, destination, purpose,
-/// leg, and committed next link. The step reads the whole state, then writes the next one.
-/// </summary>
 public interface IOutboundRun
 {
     bool Advance();
@@ -143,6 +143,8 @@ public sealed class AggregateRun : IOutboundRun
 
     private AggregateRun(PhysicalRunInput input, int maxBins, double timeLimitSeconds, bool recordDetail)
     {
+        if (input.LinkOnly)
+            throw new ArgumentException("Aggregate CTM requires cell geometry.");
         _input = input;
         var bins = maxBins > 0 ? Math.Min(maxBins, TrafficSettings.Steps) : TrafficSettings.Steps;
         _limit = bins * Math.Max(1, input.StepsPerBin);
