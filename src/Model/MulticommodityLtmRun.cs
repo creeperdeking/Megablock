@@ -14,6 +14,8 @@ internal sealed class LtmOptions
     public BoundaryService[] Service { get; init; } = Array.Empty<BoundaryService>();
     // Optional fixture rates indexed by compiled source queue, replacing bin rates.
     public RatePiece[][]? SourceRates { get; init; }
+    /// <summary>Study multiplier on compiled exogenous queue and direct rates. One leaves production offers unchanged.</summary>
+    public double OfferScale { get; init; } = 1;
 }
 
 public readonly record struct LtmWork(long Links, long ActiveLinks, long Reads, long Maturities,
@@ -193,11 +195,11 @@ internal sealed class MulticommodityLtmRun
         }
         else
             foreach (var (queue, rate) in _input.QueueRates[bin])
-                Offer(queue, h * rate);
+                Offer(queue, h * rate * _options.OfferScale);
         if (Activity == null) foreach (var (d, p, l, rate) in _input.DirectRates[bin])
         {
             var key = Key(d, p, l);
-            double amount = h * rate;
+            double amount = h * rate * _options.OfferScale;
             _scheduled += amount;
             _series.Time.Direct += amount;
             OfferedByKey[key] += amount;

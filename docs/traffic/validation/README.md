@@ -91,4 +91,4 @@ Performance/credibility are a trade-off only **after hard correctness**. If an a
 
 ## Strategic scenarios
 
-GP-S01 through GP-S09 live in [strategic/scenarios.json](strategic/scenarios.json). They cover free-flow profiles, independent point queues and the experimental point-queue loader. A virtual queue cannot pass a spatial spillback assertion; those rows stay `NOT_REPRESENTED`. A missing metropolitan comparison stays `NOT_MEASURED`. Instructions and the recommendation are in [strategic/README.md](strategic/README.md) and [the Stage 6F report](../stage6f1-6f5-results.md).
+GP-S01 through GP-S09 live in [strategic/scenarios.json](strategic/scenarios.json). They cover free-flow profiles, independent point queues and the experimental point-queue loader. A virtual queue cannot pass a spatial spillback assertion; those rows stay `NOT_REPRESENTED`. A missing causal metropolitan comparison stays `NOT_MEASURED`. Exogenous city loading is in [the Stage 6F.5A report](../stage6f5a-results.md). Instructions and the earlier recommendation are in [strategic/README.md](strategic/README.md) and [the Stage 6F report](../stage6f1-6f5-results.md).

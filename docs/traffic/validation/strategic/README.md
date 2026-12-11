@@ -32,7 +32,7 @@ dotnet test tests/Megablock.Tests.csproj --nologo --filter FullyQualifiedName~St
 
 GP-S01 through GP-S09 are listed in `scenarios.json`. The normal suite also runs `TrafficRegistryTests.StrategicScenariosKeepTheirClaims`.
 
-Do not start a metropolitan LTM day from this study. The binding trace and the city candidate runs are `NOT_MEASURED`.
+Stage 6F.5A measured exogenous city loading. The report is [stage6f5a-results.md](../../stage6f5a-results.md). Full-scale outbound C is performance limited. The binding trace and any causal city score stay `NOT_MEASURED`. Do not start a new endogenous metropolitan LTM day from this study.
 
 ## Reading a result
 

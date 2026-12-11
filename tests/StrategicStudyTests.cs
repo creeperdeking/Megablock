@@ -2,7 +2,7 @@ using Xunit;
 
 namespace Megablock.Tests;
 
-public class StrategicStudyTests
+public partial class StrategicStudyTests
 {
     private const double Day = 86400d;
 

@@ -26,11 +26,15 @@ public static class FreeFlowProfile
     }
 
     public static Result Propagate(
-        BoulevardGraph graph, int origin, int destination, IReadOnlyList<RateInterval> departure, double horizon)
+        BoulevardGraph graph, int origin, int destination, IReadOnlyList<RateInterval> departure, double horizon) =>
+        Propagate(graph, DestinationRouting.Compile(graph, new[] { destination }), origin, destination, departure, horizon);
+
+    public static Result Propagate(
+        BoulevardGraph graph, DestinationRouting routing, int origin, int destination,
+        IReadOnlyList<RateInterval> departure, double horizon)
     {
         if (!(horizon > 0d))
             throw new ArgumentException("The horizon must be positive.");
-        var routing = DestinationRouting.Compile(graph, new[] { destination });
         var entry = new List<RateInterval>[graph.Links.Length];
         for (var link = 0; link < entry.Length; link++)
             entry[link] = new List<RateInterval>();
@@ -60,6 +64,40 @@ public static class FreeFlowProfile
         var direct = plan.ZeroRoad > 0d
             ? RateSegments.Shift(RateSegments.Scale(departure, plan.ZeroRoad), Math.Max(0d, connector))
             : Array.Empty<RateInterval>();
+        var earliest = Earliest(graph, routing, origin, destination);
+        return Complete(graph, routing, destination, entry, direct, offered, earliest, earliest, horizon);
+    }
+
+    public static Result PropagateInjected(
+        BoulevardGraph graph, DestinationRouting routing, int destination,
+        IReadOnlyList<(int Link, RateInterval[] Profile)> injections, RateInterval[] direct, double horizon)
+    {
+        if (!(horizon > 0d))
+            throw new ArgumentException("The horizon must be positive.");
+        var entry = new List<RateInterval>[graph.Links.Length];
+        for (var link = 0; link < entry.Length; link++)
+            entry[link] = new List<RateInterval>();
+        var offered = RateSegments.Integral(direct, 0d, horizon);
+        var earliest = double.PositiveInfinity;
+        foreach (var (link, profile) in injections)
+        {
+            if ((uint)link >= (uint)entry.Length || profile.Length == 0)
+                continue;
+            entry[link].AddRange(profile);
+            offered += RateSegments.Integral(profile, 0d, horizon);
+            earliest = Math.Min(earliest, routing.RemainingSeconds(destination, graph.Links[link].From));
+        }
+
+        if (double.IsPositiveInfinity(earliest))
+            earliest = 0d;
+        return Complete(graph, routing, destination, entry, direct, offered, earliest, 0d, horizon);
+    }
+
+    private static Result Complete(
+        BoulevardGraph graph, DestinationRouting routing, int destination,
+        List<RateInterval>[] entry, RateInterval[] direct, double offered, double earliest, double directEarliest, double horizon)
+    {
+        var connector = (uint)destination < (uint)graph.Gates.Length ? graph.Gates[destination].ConnectorSeconds : 0d;
         var sink = new List<RateInterval>();
         var lost = 0d;
         var order = Enumerable.Range(0, graph.Links.Length)
@@ -123,9 +161,8 @@ public static class FreeFlowProfile
         }
 
         var sinkProfile = RateSegments.Normalize(sink);
-        var earliest = Earliest(graph, routing, origin, destination);
         var early = sinkProfile.Any(piece => piece.Rate > 0d && piece.Start < earliest - 1e-6)
-            || direct.Any(piece => piece.Rate > 0d && piece.Start < earliest - 1e-6);
+            || direct.Any(piece => piece.Rate > 0d && piece.Start < directEarliest - 1e-6);
         return new Result
         {
             Sink = sinkProfile,

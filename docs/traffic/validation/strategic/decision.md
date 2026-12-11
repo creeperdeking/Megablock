@@ -8,8 +8,8 @@ C also does not represent the failures that need the LTM. A closed turn leaves t
 
 The toy round trip releases its return only after the activity arrival plus ten seconds, and a blocked outbound creates no return. That is one vehicle and one origin. It is not a weekday activity ledger.
 
-City-scale C is not started. Wiring it to the Stage 6D ledger would be the deferred activity redesign, and there is no measured list of binding city resources to score it against. The retained cold day stays the LTM reference. GP-027 stays unmeasured.
+Stage 6F.5A then loaded exogenous city days on C and on D. See `docs/traffic/stage6f5a-results.md`. C finishes the free-flow rows and hits the 300 s guard at full-scale outbound once virtual queues appear. That is a loading result, not a causal ranking. Wiring C to the Stage 6D ledger is still the deferred activity redesign. There is still no measured list of binding city resources. The retained cold day stays the LTM reference. GP-027 stays unmeasured.
 
-Do not start Stage 6F.6 from this result. Do not add a solver selector, a highway, or congestion-aware routing on the strength of these fixtures.
+Do not start Stage 6F.5B, 6F.5C, or 6F.6 from these results. Do not add a solver selector, a highway, or congestion-aware routing. The production engine remains the LTM.
 
 Next evidence, if the study continues: an opt-in LTM binding trace that does not change grants, then a predeclared city intervention set, then a city exogenous C run only if its event count stays far below the LTM slot scan.

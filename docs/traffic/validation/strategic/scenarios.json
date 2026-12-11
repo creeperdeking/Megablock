@@ -72,12 +72,12 @@
   {
     "id": "GP-S08",
     "title": "Frozen metropolitan comparison",
-    "result": "NOT_MEASURED",
+    "result": "CHARACTERIZATION",
     "engines": ["A", "B", "B0", "C", "D"],
-    "claim": "NOT_MEASURED",
+    "claim": "PERFORMANCE_LIMITED",
     "test": "StrategicStudyTests.StudyHashAndMetropolitanGap",
-    "invariants": "The retained cold-day export is identified by hash. Missing candidate scores stay NOT_MEASURED rather than zero.",
-    "limitations": "No instrumented LTM binding trace and no candidate-versus-city score in this study."
+    "invariants": "The retained cold-day export is identified by hash. Missing candidate scores stay NOT_MEASURED rather than zero. Exogenous city loading is recorded in metropolitan-manifest.json.",
+    "limitations": "Stage 6F.5A measured exogenous loading. Full-scale outbound C aborted at the 300 s guard. Causality remains NOT_MEASURED. No spillback and no production switch."
   },
   {
     "id": "GP-S09",

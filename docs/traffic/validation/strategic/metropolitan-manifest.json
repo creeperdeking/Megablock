@@ -1,0 +1,32 @@
+{
+  "study": "6F.5A",
+  "mixPolicy": "Event-driven proportional mix, refreshed at every committed timestamp. Inherited from the point-queue loader. Not a 600 s frozen mix.",
+  "shoppingWrap": "ShopBack uses ShoppingReturnFraction: the shopping curve shifted by ShoppingReturnDelayHours and wrapped with modulo into the same day. Mass in the steps before that delay is the wrapped portion. It is an exogenous offer, not parked stock.",
+  "metropolitanCausality": "NOT_MEASURED",
+  "limitations": ["NO_SPILLBACK", "VIRTUAL_QUEUE", "EXOGENOUS_OFFERS"],
+  "guards": {
+    "reviewSeconds": 120,
+    "abortSeconds": 300,
+    "indexedBytes": 536870912,
+    "workingSetBytes": 1610612736,
+    "eventLimit": 100000000,
+    "noProgressRounds": 10000,
+    "dAbortSeconds": 1200
+  },
+  "reference": {
+    "tag": "archive/traffic-ltm10-stage6e-reference",
+    "commit": "ea14c74a99e3e7c7352d0d5207b1a1490a1e7610",
+    "cityInput": "9F3AC3E2A49F36AEAC69B9ECBDA0C5D05BB3A2769A8B41510EEA9E605EEE0F4F"
+  },
+  "recommendation": "PERFORMANCE_LIMITED",
+  "rows": {
+    "M01": "COMPLETED",
+    "M02": "COMPLETED",
+    "M03": "COMPLETED",
+    "M04": "COMPLETED",
+    "M05": "ABORTED_TIME",
+    "M06": "COMPLETED",
+    "M07": "COMPLETED",
+    "M08": "NOT_RUN_GUARD"
+  }
+}
