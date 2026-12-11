@@ -1,0 +1,564 @@
+[
+  {
+    "id": "GP-001",
+    "title": "Uncongested boulevard and pulse",
+    "status": "ACTIVE",
+    "requires": [
+      "LTM",
+      "physical offers"
+    ],
+    "tier": "fast",
+    "mode": "fixed_routing",
+    "test": "TrafficGameplayTests.FreePulse",
+    "baseline": "Uncongested boulevard and pulse. One standard 384 m link, no signal restriction, 0.5 veh/s offer for 600 s, then no demand and drain. Use L10 and a finer safe step.",
+    "intervention": "halve step to 5 s",
+    "metrics": "cumulative exit, mean road seconds",
+    "assertions": [
+      "Offer 300 vehicles, no sustained queue, no discharge before free-flow eligibility, arrival cumulative agrees with interpolated delayed admissions, all drain, mean road time near 27.648 s (analytical aligned fixture and appropriate fractional grid oracle). For an aligned 100 m/10 m/s pulse at 5 s retain existing exact test. No unexplained free-flow congestion."
+    ],
+    "tolerances": "LinkTolerance and analytical fixture bounds, see validation README",
+    "limitations": "Outbound only. No empirical calibration."
+  },
+  {
+    "id": "GP-002",
+    "title": "Closure, finite storage and recovery",
+    "status": "ACTIVE",
+    "requires": [
+      "LTM",
+      "physical offers"
+    ],
+    "tier": "fast",
+    "mode": "fixed_routing",
+    "test": "TrafficGameplayTests.ClosedSink",
+    "baseline": "Closure, finite storage and recovery. Standard link, 0.8 veh/s for 600 s, sink closed for first 600 s, reopen to normal service, continue until drain.",
+    "intervention": "restore sink service at 600 s",
+    "metrics": "storage, queue, recovery time",
+    "assertions": [
+      "No exit during closure; storage ≤107.52, external stock grows once filling limits admission. Discharge on reopening does not instantaneously restore upstream room; receiving follows delayed B history. 480 offered vehicles eventually arrive, no loss; check analytic envelope and report recovery timing."
+    ],
+    "tolerances": "LinkTolerance and analytical fixture bounds, see validation README",
+    "limitations": "Outbound only. No empirical calibration."
+  },
+  {
+    "id": "GP-003",
+    "title": "Capacity reduction and widening",
+    "status": "ACTIVE",
+    "requires": [
+      "LTM",
+      "physical offers"
+    ],
+    "tier": "fast",
+    "mode": "fixed_routing",
+    "test": "TrafficGameplayTests.Widening",
+    "baseline": "Capacity reduction and widening. Two serial homogeneous links, upstream C=1, downstream C=0.5 veh/s, source 0.8 veh/s for a sufficiently long fixed interval (e.g. 1,200 s) and recovery. Repeat downstream C=0.75 with a physically consistent triangular diagram.",
+    "intervention": "raise downstream capacity from 0.5 to 0.75 veh/s",
+    "metrics": "second-bin discharge, waiting",
+    "assertions": [
+      "Binding downstream link limits throughput and causes upstream congestion. Increasing capacity reduces upstream excess delay or increases departures during loading; predeclare meaningful ≥5% effect in at least one targeted metric, all drain, restore exact baseline when reverted. This uses a capacity override fixture, not a claim that the player can already widen a road."
+    ],
+    "tolerances": "LinkTolerance and analytical fixture bounds, see validation README",
+    "limitations": "Outbound only. No empirical calibration."
+  },
+  {
+    "id": "GP-004",
+    "title": "Oversaturated signal and capacity relief",
+    "status": "ACTIVE",
+    "requires": [
+      "LTM",
+      "physical offers"
+    ],
+    "tier": "fast",
+    "mode": "fixed_routing",
+    "test": "TrafficGameplayTests.MovementRelief",
+    "baseline": "50 m crossing arms, 420 through vehicles in bin 0, fixed 0.8 green, explicit 0.4 veh/s movement cap",
+    "intervention": "raise through cap from 0.4 to 0.6 veh/s",
+    "metrics": "through grants, departures, waiting",
+    "assertions": [
+      "Through group service not exceeded; queue forms upstream, intervention reduces queue burden or improves discharge, no extra service for unrelated phases. Record whether direct movement cap or feasible signal change was used. Repeat restoring old cap."
+    ],
+    "tolerances": "LinkTolerance and analytical fixture bounds, see validation README",
+    "limitations": "Outbound only. No empirical calibration."
+  },
+  {
+    "id": "GP-005",
+    "title": "Shared approach with blocked turn",
+    "status": "ACTIVE",
+    "requires": [
+      "LTM",
+      "physical offers"
+    ],
+    "tier": "fast",
+    "mode": "fixed_routing",
+    "test": "TrafficGameplayTests.ForkRecovery",
+    "baseline": "Shared approach with blocked turn. Existing two-branch fork, 300 vehicles/branch plus 480 competing access trips over 600 s; close one branch, reopen and drain.",
+    "intervention": "reopen turn at 600 s",
+    "metrics": "trunk storage, held, completions",
+    "assertions": [
+      "Closed branch has zero completions; open branch may bypass under the documented mixing rule; interference develops through shared storage and receiving constraint. No independent full storage for each branch. On reopening all 1,080 can complete with sufficient time. Do not require CTM/strict FIFO throughput. Preserve existing grant-level movement tests."
+    ],
+    "tolerances": "LinkTolerance and analytical fixture bounds, see validation README",
+    "limitations": "Outbound only. No empirical calibration."
+  },
+  {
+    "id": "GP-006",
+    "title": "Shared access competition and time-step screen",
+    "status": "ACTIVE",
+    "requires": [
+      "LTM",
+      "physical offers"
+    ],
+    "tier": "fast",
+    "mode": "fixed_routing",
+    "test": "FocusedControls.CommonGridBranchAndAccess",
+    "baseline": "Shared access competition and time-step screen. Existing fork at 0.4 and 0.6 veh/s branch service; L10 vs L5, optional finer diagnostic.",
+    "intervention": "vary branch capacity and step",
+    "metrics": "trunk exits by 600 s",
+    "assertions": [
+      "Common receiver cap applies to all road/source requests; no duplicate capacity or route changes. Baseline 288.75 vs 307.74 trunk departures at 600 s for L5/L10 on the previously reported 0.4 fixture (verify exact fixture). Characterize differences with the local sensitivity policy; faster step is not a correctness defect by itself."
+    ],
+    "tolerances": "LinkTolerance and analytical fixture bounds, see validation README",
+    "limitations": "Outbound only. No empirical calibration."
+  },
+  {
+    "id": "GP-007",
+    "title": "Signal movement competition and oversaturation",
+    "status": "ACTIVE",
+    "requires": [
+      "LTM",
+      "physical offers"
+    ],
+    "tier": "fast",
+    "mode": "fixed_routing",
+    "test": "UrbanNodeTests.Equal_requests_obey_signal_budgets_and_fallback",
+    "baseline": "Signal movement competition and oversaturation. Existing 2.5/2.5 left/through request test, shared receiver, opposing approaches, missing phase and partial service interval.",
+    "intervention": "change greens and receiving supply",
+    "metrics": "movement grants, fallback count",
+    "assertions": [
+      "Exact independent grant oracle (e.g. at 5 s, greens 0.2/0.4 give 0.5 and 2.0 veh); two sources competing for 4 spaces grant 2 each when requests are equal. Fallback counts demand once per approach group, closed movement remains closed, partial service integrated only once. Check order independence and finite physical service under oversaturation."
+    ],
+    "tolerances": "LinkTolerance and analytical fixture bounds, see validation README",
+    "limitations": "Outbound only. No empirical calibration.",
+    "companions": [
+      "UrbanNodeTests.Independent_opposing_budgets_and_shared_source_receiver",
+      "UrbanNodeTests.Signal_then_shared_cap_then_receiver_never_redistributes"
+    ]
+  },
+  {
+    "id": "GP-008",
+    "title": "Locked ring vs genuine recovery",
+    "status": "ACTIVE",
+    "requires": [
+      "LTM",
+      "physical offers"
+    ],
+    "tier": "fast",
+    "mode": "fixed_routing",
+    "test": "TrafficGameplayTests.RingWithEgress",
+    "baseline": "Four 100 m roads in a directed ring, 600 vehicles per origin. Two-link trips held for 100 s fill every receiver.",
+    "intervention": "allow first-link exits, open sinks at 100 s",
+    "metrics": "held, road, arrivals",
+    "assertions": [
+      "At genuine storage deadlock transfers may stop; all road and held inventories stay accounted. Do not teleport/remove mass to recover. With sufficient reachable egress and an appropriate route, physically propagate recovery. Label the deadlock and compare genuine threshold-tail defect separately."
+    ],
+    "tolerances": "LinkTolerance and analytical fixture bounds, see validation README",
+    "limitations": "Outbound only. No empirical calibration.",
+    "companions": [
+      "UrbanLtmTests.Consistent_past_admissions_can_gridlock_a_cycle_without_losing_mass"
+    ]
+  },
+  {
+    "id": "GP-009",
+    "title": "Short link and long homogeneous road",
+    "status": "ACTIVE",
+    "requires": [
+      "LTM",
+      "physical offers"
+    ],
+    "tier": "fast",
+    "mode": "fixed_routing",
+    "test": "UrbanLtmTests.Signal_recovery_keeps_long_and_short_links_whole",
+    "companions": [
+      "TrafficGameplayTests.SafeGrid"
+    ],
+    "baseline": "50 m connector at 20 m/s plus 200 m arms. Single 50 m, 2 km and 5 km roads at 50 km/h independently check the L10 grid.",
+    "intervention": "vary connector length",
+    "metrics": "step, arrivals, history",
+    "assertions": [
+      "Actual step respects min(tauF,tauB); no omitted short links or forced 10 s. Long road remains one LTM link with bounded history and correct delay/storage. This is highway-compatible physics, not a highway merge or built-highway feature."
+    ],
+    "tolerances": "LinkTolerance and analytical fixture bounds, see validation README",
+    "limitations": "Outbound only. No empirical calibration."
+  },
+  {
+    "id": "GP-010",
+    "title": "Demand concentration",
+    "status": "ACTIVE",
+    "requires": [
+      "LTM",
+      "physical offers"
+    ],
+    "tier": "fast",
+    "mode": "fixed_routing",
+    "test": "TrafficGameplayTests.Concentration",
+    "baseline": "Demand concentration. Small network feeding one activity/access via a known bottleneck; compare low offer below service with a higher offer above service, fixed routes and service.",
+    "intervention": "raise offer from 180 to 480",
+    "metrics": "admissions, delays, queue",
+    "assertions": [
+      "Increased offered trips produce pressure on the identified bottleneck, not unexplained distant queues; all offers accounted. Report throughput, held/road stocks and delay per journey. Use direct physical offers now; end-to-end zoning test is GP-015."
+    ],
+    "tolerances": "LinkTolerance and analytical fixture bounds, see validation README",
+    "limitations": "Outbound only. No empirical calibration."
+  },
+  {
+    "id": "GP-011",
+    "title": "Parallel legal route / road addition",
+    "status": "ACTIVE",
+    "requires": [
+      "LTM",
+      "demand compiler"
+    ],
+    "tier": "fast",
+    "mode": "end_to_end",
+    "test": "TrafficGameplayTests.ParallelRoutes",
+    "baseline": "Parallel legal route / road addition. Small graph with one corridor and an added equal-free-flow-cost parallel path, capacity arranged so one corridor is binding at given demand. Recompile shared destination routing for each topology.",
+    "intervention": "add equal-cost path",
+    "metrics": "route shares, queue",
+    "assertions": [
+      "New route receives legal assigned share according to destination DAG, eligible demand distributes, targeted corridor burden improves if capacities allow. A strictly longer alternative may receive zero demand with current free-flow routing; that is a documented limitation, not dynamic rerouting. Keep a fixed-route control."
+    ],
+    "tolerances": "LinkTolerance and analytical fixture bounds, see validation README",
+    "limitations": "Outbound only. No empirical calibration."
+  },
+  {
+    "id": "GP-012",
+    "title": "Route closure/removal and unreachable demand",
+    "status": "ACTIVE",
+    "requires": [
+      "LTM",
+      "demand compiler"
+    ],
+    "tier": "fast",
+    "mode": "end_to_end",
+    "test": "TrafficGameplayTests.ParallelRoutes",
+    "baseline": "Route closure/removal and unreachable demand. Remove a road in a small graph with legal alternative; second case removes all routes to destination. Recompile demand/routing.",
+    "intervention": "remove first path, then disconnect destination",
+    "metrics": "surviving flow, rejection",
+    "assertions": [
+      "No traversals of removed road, alternative takes legal trips or demand is explicitly unserviceable. Physical closure without reroute instead retains blocked demand; distinguish two interventions. No forced travel through block interiors."
+    ],
+    "tolerances": "LinkTolerance and analytical fixture bounds, see validation README",
+    "limitations": "Disconnected explicit OD fails compilation with a no-path diagnostic. No player road-edit UI involved."
+  },
+  {
+    "id": "GP-013",
+    "title": "Low-density and fractional demand",
+    "status": "ACTIVE",
+    "requires": [
+      "LTM",
+      "physical offers"
+    ],
+    "tier": "fast",
+    "mode": "fixed_routing",
+    "test": "TrafficGameplayTests.FractionalGrants",
+    "baseline": "Low-density and fractional demand. Very small positive offers, multiple destination labels, zero-road branch if supported, exact service threshold and actual closed movement.",
+    "intervention": "close sink for both bins",
+    "metrics": "direct and road grants by key",
+    "assertions": [
+      "Fractional conservation, correct arrival keys, no early maturity or invented completions. Characterize known open-phase threshold starvation explicitly and preserve a regression for eventual correction; actually closed movement must remain at zero service. Activate zero-stranding acceptance before full-day release."
+    ],
+    "tolerances": "LinkTolerance and analytical fixture bounds, see validation README",
+    "limitations": "Open phase starvation is characterized separately. Zero stranding required for full-day release.",
+    "companions": [
+      "UrbanNodeTests.Tiny_residual_needs_a_phase_even_when_it_triggers_fallback"
+    ]
+  },
+  {
+    "id": "GP-014",
+    "title": "Metropolitan outbound smoke and sensitivity",
+    "status": "ACTIVE",
+    "requires": [
+      "LTM",
+      "demand compiler",
+      "Uniform zoning save matching baseline-manifest.json"
+    ],
+    "tier": "benchmark",
+    "mode": "end_to_end",
+    "test": "TrafficStudy.ColdRun",
+    "baseline": "Metropolitan outbound smoke and sensitivity. Hashed 208-block Uniform zoning save, cold 144 bins, L10; L5 for diagnostic comparison, L20 only if a later decision requests it.",
+    "intervention": "compare frozen L10 and retained finer-grid diagnostics",
+    "metrics": "time, memory, arrivals, access stock, occupancy",
+    "assertions": [
+      "Hard ledger and storage/capacity pass, sensible congestion and binding constraint summaries, report arrival fraction, road/held time, per-access sensitivity, map and timing. Preserve historical L10 refactor baseline. No requirement to match historical CTM maps. Opt-in benchmark, not a fast CI test."
+    ],
+    "tolerances": "LinkTolerance and analytical fixture bounds, see validation README",
+    "limitations": "Outbound only. Finer-grid comparison uses retained local evidence. No empirical reference."
+  },
+  {
+    "id": "GP-015",
+    "title": "Employment density and concentrated land use",
+    "status": "ACTIVE",
+    "requires": [
+      "LTM",
+      "demand compiler"
+    ],
+    "tier": "fast",
+    "mode": "end_to_end",
+    "test": "TrafficGameplayTests.JobsAndMode",
+    "baseline": "480 workers, all jobs behind a 0.5 veh/s access, 100% attendance and car share",
+    "intervention": "move 240 of 480 jobs to second branch",
+    "metrics": "workers, OD, held seconds",
+    "assertions": [
+      "Change employment attraction/capacity while controlling households, attendance, mode and other settings. Actual OD/demand changes are explainable; report trip distribution and relevant access congestion. Do not assume a universal increase in total traffic when jobs merely redistribute."
+    ],
+    "tolerances": "LinkTolerance and analytical fixture bounds, see validation README",
+    "limitations": "Outbound only. No empirical calibration."
+  },
+  {
+    "id": "GP-016A",
+    "title": "Work car share",
+    "status": "ACTIVE",
+    "requires": [
+      "LTM",
+      "demand compiler"
+    ],
+    "tier": "fast",
+    "mode": "end_to_end",
+    "test": "TrafficGameplayTests.JobsAndMode",
+    "baseline": "480 workers, fixed occupancy and attendance, 100% car share",
+    "intervention": "halve work car share to 50%",
+    "metrics": "assigned workers, scheduled vehicles, wait",
+    "assertions": [
+      "lower car share holding person trips, occupancy and other inputs fixed reduces offered cars by the expected ratio and relieves a binding car bottleneck. Activate A now using real demand compiler."
+    ],
+    "tolerances": "LinkTolerance and analytical fixture bounds, see validation README",
+    "limitations": "Outbound only. No empirical calibration."
+  },
+  {
+    "id": "GP-016B",
+    "title": "Transit response",
+    "status": "NOT_IMPLEMENTED",
+    "requires": [
+      "Real mode choice responding to transit access and capacity"
+    ],
+    "tier": "fast",
+    "mode": "end_to_end",
+    "test": null,
+    "baseline": "Matched land use without transit service",
+    "intervention": "Introduce transit access and capacity through the mode choice model",
+    "metrics": "person trips, mode shares, shifted trips, delay",
+    "assertions": [
+      "new transit capacity/access changes mode choice through the actual model, not an arbitrary subtraction of cars; compare demand changes and delays, including shifted trips."
+    ],
+    "tolerances": "LinkTolerance and analytical fixture bounds, see validation README",
+    "limitations": "Requires Real mode choice responding to transit access and capacity"
+  },
+  {
+    "id": "GP-017",
+    "title": "Endogenous return trips and blocked home origin",
+    "status": "NOT_IMPLEMENTED",
+    "requires": [
+      "Stage 6D admission/arrival attribution and return scheduler."
+    ],
+    "tier": "fast",
+    "mode": "end_to_end",
+    "test": null,
+    "baseline": "Cold two-home commute and shopping, common destination",
+    "intervention": "Block one origin before admission, then downstream after admission. Include late arrival and midnight cases",
+    "metrics": "admitted cohorts, attribution error, parking, credited releases, unpaid demand, carryover",
+    "assertions": [
+      "Work/shop returns ≤ credited actual activity arrivals by eligible cohort, no same-step release, blocked zero-admission home gets zero return credits, test both admitted-but-differently-delayed origins and attribution uncertainty. Balance complete-day tour inventory including parking and unpaid return requests. Test late arrivals, midnight carryover, cold/optional warm-up, no artificial prior-day stock."
+    ],
+    "tolerances": "LinkTolerance and analytical fixture bounds, see validation README",
+    "limitations": "Requires Stage 6D admission/arrival attribution and return scheduler."
+  },
+  {
+    "id": "GP-018",
+    "title": "Representative weekday and access",
+    "status": "NOT_IMPLEMENTED",
+    "requires": [
+      "Stage 6D plus complete-day UI/reporting."
+    ],
+    "tier": "fast",
+    "mode": "end_to_end",
+    "test": null,
+    "baseline": "Validated activity day with fixed profiles",
+    "intervention": "Shift the commute peak and undo the edit, compare safe grids",
+    "metrics": "arrival windows, home completions, peak delay, carryover, UI response and runtime",
+    "assertions": [
+      "Morning outbound and later return traffic with credible congestion and complete physical/activity ledgers. Record remaining stocks at midnight, access delays, arrival windows, departure-profile edit invalidation, no stale result. Benchmark L10; L5 reference sensitivity as needed. Do not force all trips to finish by midnight."
+    ],
+    "tolerances": "LinkTolerance and analytical fixture bounds, see validation README",
+    "limitations": "Requires Stage 6D plus complete-day UI/reporting."
+  },
+  {
+    "id": "GP-019",
+    "title": "Intersection turning lane improvement",
+    "status": "NOT_IMPLEMENTED",
+    "requires": [
+      "explicit finite turning-pocket geometry or validated lane-interference representation."
+    ],
+    "tier": "fast",
+    "mode": "end_to_end",
+    "test": null,
+    "baseline": "Shared through lanes with a blocked turn",
+    "intervention": "Add a finite turn pocket at fixed through capacity",
+    "metrics": "storage, through service, spillback, delay",
+    "assertions": [
+      "Same demand/routes, fixed through lanes; compare with/without specified pocket length. Extra storage exactly lane length × per-lane jam density, service accounted once, physical spillback when pocket fills, credible relief of through interference where geometry permits. Retain existing no-pocket characterization; no invented pocket capacity in current city."
+    ],
+    "tolerances": "LinkTolerance and analytical fixture bounds, see validation README",
+    "limitations": "Requires explicit finite turning-pocket geometry or validated lane-interference representation."
+  },
+  {
+    "id": "GP-020",
+    "title": "Player road widening",
+    "status": "NOT_IMPLEMENTED",
+    "requires": [
+      "actual road capacity/lane controls wired to topology, storage, signal and routing."
+    ],
+    "tier": "fast",
+    "mode": "end_to_end",
+    "test": null,
+    "baseline": "Binding player-built corridor",
+    "intervention": "Widen one segment and undo the change",
+    "metrics": "storage, capacity, signal allocation, route shares, displaced delay",
+    "assertions": [
+      "Physical capacity and storage consistent with changed cross-section, binding corridor relief, signal/downstream bottleneck may limit gain; report displaced congestion. GP-003 tests physics already; this case verifies full feature integration."
+    ],
+    "tolerances": "LinkTolerance and analytical fixture bounds, see validation README",
+    "limitations": "Requires actual road capacity/lane controls wired to topology, storage, signal and routing."
+  },
+  {
+    "id": "GP-021",
+    "title": "Congestion-aware parallel corridor",
+    "status": "NOT_IMPLEMENTED",
+    "requires": [
+      "congestion-aware routing / iterative assignment."
+    ],
+    "tier": "fast",
+    "mode": "end_to_end",
+    "test": null,
+    "baseline": "Short congested corridor and longer uncongested route under fixed costs",
+    "intervention": "Enable generalized-cost assignment",
+    "metrics": "route shares, travel cost, convergence, local and network delay",
+    "assertions": [
+      "Provide a longer free-flow alternative with lower congested cost; suitable trips redistribute when generalized cost justifies it. Legal committed routes and conserved demand; report network-wide and local effects, convergence/stability, not an assumption that all traffic reroutes instantly. Test demand and route-cache invalidation."
+    ],
+    "tolerances": "LinkTolerance and analytical fixture bounds, see validation README",
+    "limitations": "Requires congestion-aware routing / iterative assignment."
+  },
+  {
+    "id": "GP-022",
+    "title": "Highway bypass",
+    "status": "NOT_IMPLEMENTED",
+    "requires": [
+      "legal highway links, entry/exit connectors, explicit merge/diverge types and routing."
+    ],
+    "tier": "fast",
+    "mode": "end_to_end",
+    "test": null,
+    "baseline": "Fixed urban OD without bypass",
+    "intervention": "Add a bypass with legal ramps, then reassign",
+    "metrics": "flow by route, urban delay, ramp and downstream queues",
+    "assertions": [
+      "Compare no bypass to a bypass with suitable faster/less costly routes. Demand shifts on compatible OD pairs; urban corridor relief where feasible, show ramp and downstream queues. No access to freeway except designated entry points, no at-grade shortcuts, no capacity multiplication through shared bottlenecks. Test fixed routing physical mechanism before rerouting."
+    ],
+    "tolerances": "LinkTolerance and analytical fixture bounds, see validation README",
+    "limitations": "Requires legal highway links, entry/exit connectors, explicit merge/diverge types and routing."
+  },
+  {
+    "id": "GP-023",
+    "title": "Highway entrance and merge",
+    "status": "NOT_IMPLEMENTED",
+    "requires": [
+      "explicit merge allocator with priorities and shared downstream supply."
+    ],
+    "tier": "fast",
+    "mode": "end_to_end",
+    "test": null,
+    "baseline": "Loaded mainline",
+    "intervention": "Add a competing ramp under fixed OD then recompile",
+    "metrics": "priority shares, combined grants, spillback, access time",
+    "assertions": [
+      "Mainline and ramp compete for common receiving capacity; total grant respects capacity, ramp can queue/spill back, no teleporting, priorities deterministic and documented. Add entrance under fixed OD then recompile routes; evaluate access gains and possible mainline degradation."
+    ],
+    "tolerances": "LinkTolerance and analytical fixture bounds, see validation README",
+    "limitations": "Requires explicit merge allocator with priorities and shared downstream supply."
+  },
+  {
+    "id": "GP-024",
+    "title": "Highway exit and ramp spillback",
+    "status": "NOT_IMPLEMENTED",
+    "requires": [
+      "legal diverge and finite ramp/turn storage, validated movement interference rule."
+    ],
+    "tier": "fast",
+    "mode": "end_to_end",
+    "test": null,
+    "baseline": "Loaded freeway without exit",
+    "intervention": "Open a finite exit ramp then block its downstream service",
+    "metrics": "exit grants, accessible trips, ramp storage, through delay",
+    "assertions": [
+      "Access to destination improves where available; blocked exit cannot receive traffic; shared-lane interference and spillback credible for stipulated geometry. Freeway through flow need not be entirely blocked by a dedicated ramp queue until appropriate physical limits. No demand or capacity duplication."
+    ],
+    "tolerances": "LinkTolerance and analytical fixture bounds, see validation README",
+    "limitations": "Requires legal diverge and finite ramp/turn storage, validated movement interference rule."
+  },
+  {
+    "id": "GP-025",
+    "title": "Internal block permeability",
+    "status": "NOT_IMPLEMENTED",
+    "requires": [
+      "compiled block paths/access or internal network with shared resource constraints."
+    ],
+    "tier": "fast",
+    "mode": "end_to_end",
+    "test": null,
+    "baseline": "Block with one congested legal access",
+    "intervention": "Add a legal shared internal path",
+    "metrics": "route shares, reachable activities, aggregate grants and delay",
+    "assertions": [
+      "Add a legal internal connection or access to a congested block; route options and accessible activities change where relevant. Shared bottleneck capacity/storage counted once even across alternative paths. No unapproved centroid shortcuts or fictitious free capacity."
+    ],
+    "tolerances": "LinkTolerance and analytical fixture bounds, see validation README",
+    "limitations": "Requires compiled block paths/access or internal network with shared resource constraints."
+  },
+  {
+    "id": "GP-026",
+    "title": "City growth and runtime scalability",
+    "status": "NOT_IMPLEMENTED",
+    "requires": [
+      "deterministic larger legal city generators and usable full-day model."
+    ],
+    "tier": "benchmark",
+    "mode": "end_to_end",
+    "test": null,
+    "baseline": "Deterministic legal 500-block weekday",
+    "intervention": "Scale to 1000 blocks at matched density",
+    "metrics": "links, slots, OD density, step, runtime, memory and congestion",
+    "assertions": [
+      "Benchmark 500/1,000 blocks, then larger as practical; report links, commodities, OD density, actual h, runtime, memory and congestion separately. No extrapolation from small fixtures as measured city runtime. Start generator now only if inexpensive; full-day variant activates after 6D."
+    ],
+    "tolerances": "LinkTolerance and analytical fixture bounds, see validation README",
+    "limitations": "Requires deterministic larger legal city generators and usable full-day model."
+  },
+  {
+    "id": "GP-027",
+    "title": "Independent broad empirical calibration",
+    "status": "NOT_IMPLEMENTED",
+    "requires": [
+      "comparable observation dataset, corresponding model geography/period/demand or a documented benchmark with credible independent reference."
+    ],
+    "tier": "empirical",
+    "mode": "observed_data",
+    "test": null,
+    "baseline": "Matched observed journeys on calibration geography and period",
+    "intervention": "Evaluate separately held-out observations",
+    "metrics": "mean time, delay distribution, throughput, hotspot extent and uncertainty",
+    "assertions": [
+      "Compare journey times, travel-delay distribution, throughput and bottleneck locations/queue extent at compatible scope. Report calibration data separately from validation data and uncertainty. Use the validation README broad targets as screening values, not proof of precise forecast accuracy. If no comparable data, mark NOT_MEASURED; do not make up reference numbers."
+    ],
+    "tolerances": "LinkTolerance and analytical fixture bounds, see validation README",
+    "limitations": "Requires comparable observation dataset, corresponding model geography/period/demand or a documented benchmark with credible independent reference."
+  }
+]

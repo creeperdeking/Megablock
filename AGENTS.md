@@ -40,3 +40,35 @@ The current capture always opens the Block editor tab. To check the map, or anot
 ## Panning and zooming
 
 A performance problem while panning the map is also a zooming problem, and the reverse. When you investigate one, measure the other before you stop. Both move the camera, and both have to refresh anything whose position, width, or spacing is defined in screen pixels.
+
+## Traffic simulation: design and acceptance policy
+
+### Product objective
+This is a strategic city-building game. The traffic model must produce believable aggregate travel times and congestion, credible bottlenecks, and credible consequences of player decisions. Prefer the simplest and fastest model that achieves this. Perfect reproduction of individual vehicle trajectories, turn queues, exact congestion episode timings, or historical solver output is not required. Performance and scalability are first-class design constraints. Do not sacrifice fundamental conservation or capacity rules for speed.
+
+### Active engine and scope
+Use the mixed multicommodity LTM as the sole active road propagation engine, with a nominal maximum step of 10 s, reduced for the shortest characteristic travel time and aligned to the 600 s reporting grid. Keep finer steps of the same implementation for testing. CTM is historical and archived in Git; do not restore it, add a CTM option, or require CTM parity. Do not implement strict FIFO, lane changes, explicit pocket geometry, agent simulation, or alternate physical engines without evidence of a material gameplay problem and an explicit design decision. Future infrastructure may require new node types and shared resource constraints; validate these as features, not as excuses to redesign propagation.
+
+### Non-negotiable correctness
+- Conserve fractional vehicles globally and by applicable destination/purpose/leg and activity ledger. Record numerical removals explicitly. Do not create trips from denied offers, rounding losses or scheduled return demand alone.
+- Enforce actual road storage, sending, receiving and node service capacities and legal routing. No negative stocks or unphysical mass transfer beyond documented floating-point tolerance. Congestion and recovery propagate with physical travel and backward-wave delays. Preserve closed-road and closed-movement semantics.
+- Freeze input/prior state, allocate once and commit simultaneously. A movement or lane group must not consume the same shared resource twice. Record actual grants, not repeated attempts, for admission and arrival accounting.
+- Return journeys require actual activity arrival credits; do not manufacture return vehicles. Statistical origin attribution must be constrained and tested. Keep data and result semantics explicit.
+- Use SI units in physics and explicit conversion at interfaces. Distinguish offered demand, admission, discharge, completed trips, occupancy, travel time and corrected external waiting. Never present unvalidated proxies as measured speed or real-world accuracy.
+
+### Acceptance hierarchy
+1. Hard physical, routing, accounting and analytical fixture checks must pass. Preserve deterministic same-configuration refactor regressions and physical invariants.
+2. Gameplay: believable city-scale delays and congestion, identifiable demand/service/supply constraints, credible response to infrastructure or land-use interventions. Test bottlenecks, access competition and meaningful before/after changes. Congestion may move elsewhere; do not demand that every road improve.
+3. Sensitivity: prefer stable aggregate outcomes under reasonable numerical settings. Use a finer LTM step as a diagnostic, not empirical truth. Assess local differences by their absolute size, affected demand and gameplay consequences; do not automatically reject a model for small absolute differences with large percentages. Investigate substantial, unexplained hotspot changes.
+4. Performance: among candidates satisfying 1–3, choose the fastest and simplest. Profile representative workloads before optimizing. Prefer bounded indexed state, no routine heap allocation/sorting or repeated scans of traffic in transit; preserve measured behaviour during exact optimizations.
+
+### Numerical targets and evidence
+The gameplay validation registry specifies metrics, tolerance formulas, scenario-specific direction/range tests and performance targets. These are engineering targets, not professional calibration standards. Broad travel-time and delay calibration targets apply only when credible, comparable independent reference data exist. Mark unavailable empirical validation as not measured, never as passed. Do not substitute CTM or a finer step for real-world observations. Do not enforce old CTM comparison gates or attempt to match every individual link's inventory or exact queue duration. Do not silently relax hard tolerances, regenerate golden results or weaken a scenario after seeing its outcome; document and justify intentional changes.
+
+### Workflow for every traffic feature
+- Add or extend a deterministic gameplay scenario with a predeclared hypothesis, controlled baseline/intervention and measured metrics. Retain existing hard-physics tests. Separate fixed-routing physics tests from end-to-end rerouting/demand response tests.
+- Test supported features now and register unavailable ones as NOT_IMPLEMENTED with a prerequisite and acceptance specification; no fake passing tests. When implementing a prerequisite, activate its scenarios in the same change.
+- Run normal regressions and appropriate opt-in benchmarks; state revision, input hashes, actual step, run scope, repeats, timing boundaries, allocation and measurement limitations. Report pending/held/stranded stock and unserviceable demand; do not equate complete outbound simulation with full-day activity traffic.
+- Prefer a bounded investigation with an explicit decision. Do not defer core gameplay features indefinitely to refine solver realism. Do not add a new model solely to resolve differences between numerical approximations.
+
+Current next milestone: Stage 6D activity/return accounting on LTM10, then complete weekday validation, commodity propagation optimization if justified, congestion-aware routing and highway infrastructure. See docs/traffic/validation/README.md for the permanent gameplay scenarios.
