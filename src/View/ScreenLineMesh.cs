@@ -17,6 +17,7 @@ public static class ScreenLineMesh
 
         uniform float screen_width = 2.0;
         uniform vec4 line_color : source_color = vec4(1.0, 1.0, 1.0, 1.0);
+        uniform float vertex_colors = 0.0;
 
         void vertex() {
             vec2 basis = (CANVAS_MATRIX * MODEL_MATRIX * vec4(1.0, 0.0, 0.0, 0.0)).xy;
@@ -25,7 +26,7 @@ public static class ScreenLineMesh
         }
 
         void fragment() {
-            COLOR = line_color;
+            COLOR = mix(line_color, COLOR, vertex_colors);
         }
         """;
 
@@ -39,12 +40,13 @@ public static class ScreenLineMesh
         return material;
     }
 
-    public static ArrayMesh? FromPolylines(IReadOnlyList<Vector2[]> lines) => FromPolylines(lines, null);
+    public static ArrayMesh? FromPolylines(IReadOnlyList<Vector2[]> lines) => FromPolylines(lines, null, null);
 
     /// <summary>
     /// <paramref name="widthScales"/> multiplies the material width per line. One means the uniform stroke.
+    /// <paramref name="colors"/> tints each line when the material's vertex_colors uniform is 1.
     /// </summary>
-    public static ArrayMesh? FromPolylines(IReadOnlyList<Vector2[]> lines, IReadOnlyList<float>? widthScales)
+    public static ArrayMesh? FromPolylines(IReadOnlyList<Vector2[]> lines, IReadOnlyList<float>? widthScales, IReadOnlyList<Color>? colors = null)
     {
         var count = 0;
         for (var lineIndex = 0; lineIndex < lines.Count; lineIndex++)
@@ -61,19 +63,31 @@ public static class ScreenLineMesh
             return null;
 
         Allocate(count, out var vertices, out var uvs, out var indices);
+        var painted = colors == null ? null : new Color[count * 4];
         var quad = 0;
         for (var lineIndex = 0; lineIndex < lines.Count; lineIndex++)
         {
             var line = lines[lineIndex];
             var scale = widthScales != null && lineIndex < widthScales.Count ? widthScales[lineIndex] : 1f;
+            var color = colors != null && lineIndex < colors.Count ? colors[lineIndex] : Colors.White;
             for (var index = 1; index < line.Length; index++)
             {
-                if (WriteQuad(vertices, uvs, indices, quad, line[index - 1], line[index], scale))
-                    quad++;
+                if (!WriteQuad(vertices, uvs, indices, quad, line[index - 1], line[index], scale))
+                    continue;
+                if (painted != null)
+                {
+                    var vertex = quad * 4;
+                    painted[vertex] = color;
+                    painted[vertex + 1] = color;
+                    painted[vertex + 2] = color;
+                    painted[vertex + 3] = color;
+                }
+
+                quad++;
             }
         }
 
-        return Surface(vertices, uvs, indices);
+        return Surface(vertices, uvs, indices, painted);
     }
 
     public static ArrayMesh? FromSegments(IReadOnlyList<(Vector2 A, Vector2 B)> segments)
@@ -96,7 +110,7 @@ public static class ScreenLineMesh
                 quad++;
         }
 
-        return Surface(vertices, uvs, indices);
+        return Surface(vertices, uvs, indices, null);
     }
 
     private static Shader Shader()
@@ -151,12 +165,14 @@ public static class ScreenLineMesh
         return true;
     }
 
-    private static ArrayMesh Surface(Vector2[] vertices, Vector2[] uvs, int[] indices)
+    private static ArrayMesh Surface(Vector2[] vertices, Vector2[] uvs, int[] indices, Color[]? colors)
     {
         var arrays = new Godot.Collections.Array();
         arrays.Resize((int)Mesh.ArrayType.Max);
         arrays[(int)Mesh.ArrayType.Vertex] = vertices;
         arrays[(int)Mesh.ArrayType.TexUV] = uvs;
+        if (colors != null)
+            arrays[(int)Mesh.ArrayType.Color] = colors;
         arrays[(int)Mesh.ArrayType.Index] = indices;
         var mesh = new ArrayMesh();
         mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);

@@ -36,3 +36,7 @@ Get-Item $shot
 The PNG is the result. Read that file to check the layout. A nonzero exit after the file exists can still be a finished capture, because the process is quitting. If the file is missing, the capture failed.
 
 The current capture always opens the Block editor tab. To check the map, or another tab, change the tab selected in `Main._Process` before running it again.
+
+## Panning and zooming
+
+A performance problem while panning the map is also a zooming problem, and the reverse. When you investigate one, measure the other before you stop. Both move the camera, and both have to refresh anything whose position, width, or spacing is defined in screen pixels.

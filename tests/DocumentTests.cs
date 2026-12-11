@@ -2120,17 +2120,82 @@ public class DocumentTests
         var step = SimConstants.BlockCells;
         var session = new EditorSession(new CityDocument(step * 2, step * 2));
         var block = session.CreateTemplate("House", step);
+        var shop = session.CreateTemplate("Shop", step);
         session.SetMode(EditorMode.City);
         session.UseStamp(block.Id);
         Assert.Equal(PaintTool.Stamp, session.Tool);
         Assert.True(session.TryStamp(step + 10, 20));
-        Assert.Equal(step, session.City.Placements[0].X);
-        Assert.Equal(0, session.City.Placements[0].Y);
-        Assert.False(session.TryStamp(step + 10, 20));
+        Assert.True(session.TryStamp(10, 20));
+        Assert.Equal(2, session.City.Placements.Count);
+        Assert.Contains(session.City.Placements, placement => placement.X == step && placement.Y == 0);
+        Assert.Contains(session.City.Placements, placement => placement.X == 0 && placement.Y == 0);
+        Assert.True(session.TryStamp(step + 10, 20));
+        Assert.Equal(2, session.City.Placements.Count);
+        session.UseStamp(shop.Id);
+        Assert.True(session.TryStamp(step + 4, 8));
+        Assert.Equal(2, session.City.Placements.Count);
+        Assert.Contains(session.City.Placements, placement => placement.TemplateId == shop.Id && placement.X == step);
+        Assert.Contains(session.City.Placements, placement => placement.TemplateId == block.Id && placement.X == 0);
+        Assert.True(session.TryUndo());
+        Assert.DoesNotContain(session.City.Placements, placement => placement.TemplateId == shop.Id);
         Assert.True(session.TryRemoveCityBlock(step + 3, 4));
+        Assert.Single(session.City.Placements);
+        Assert.Equal(0, session.City.Placements[0].X);
+        Assert.True(session.TryUndo());
+        Assert.Equal(2, session.City.Placements.Count);
+    }
+
+    [Fact]
+    public void Map_brush_places_every_block_inside_its_radius()
+    {
+        var step = SimConstants.BlockCells;
+        Assert.Equal(1, BrushCount(StampBrushShape.Square, 1));
+        Assert.Equal(1, BrushCount(StampBrushShape.Circle, 1));
+        Assert.Equal(4, BrushCount(StampBrushShape.Square, 2));
+        Assert.Equal(4, BrushCount(StampBrushShape.Circle, 2));
+        Assert.Equal(9, BrushCount(StampBrushShape.Square, 3));
+        Assert.Equal(9, BrushCount(StampBrushShape.Circle, 3));
+        Assert.Equal(25, BrushCount(StampBrushShape.Square, 5));
+        Assert.Equal(21, BrushCount(StampBrushShape.Circle, 5));
+
+        var edge = new List<(int X, int Y)>();
+        StampBrush.Collect(0, 0, step * 2, step * 2, StampBrushShape.Square, 3, edge);
+        Assert.Equal(4, edge.Count);
+
+        var session = new EditorSession(new CityDocument(step * 5, step * 5));
+        var house = session.CreateTemplate("House", step);
+        var shop = session.CreateTemplate("Shop", step);
+        session.SetMode(EditorMode.City);
+        session.SetBrush(StampBrushShape.Square, 3);
+        session.UseStamp(house.Id);
+        Assert.True(session.TryStamp(step * 2 + 4, step * 2 + 8));
+        Assert.Equal(9, session.City.Placements.Count);
+        Assert.Contains(session.City.Placements, placement => placement.X == step && placement.Y == step);
+        Assert.Contains(session.City.Placements, placement => placement.X == step * 3 && placement.Y == step * 3);
+        Assert.DoesNotContain(session.City.Placements, placement => placement.X == 0);
+
+        session.SetBrush(StampBrushShape.Circle, 5);
+        session.UseStamp(shop.Id);
+        Assert.True(session.TryStamp(step * 2, step * 2));
+        Assert.Equal(21, session.City.Placements.Count);
+        Assert.Contains(session.City.Placements, placement => placement.TemplateId == shop.Id && placement.X == step * 4 && placement.Y == step * 3);
+        Assert.DoesNotContain(session.City.Placements, placement => placement.X == step * 4 && placement.Y == step * 4);
+        Assert.True(session.TryUndo());
+        Assert.Equal(9, session.City.Placements.Count);
+        Assert.All(session.City.Placements, placement => Assert.Equal(house.Id, placement.TemplateId));
+
+        Assert.True(session.TryRemoveCityBlock(step * 2 + 1, step * 2 + 1));
         Assert.Empty(session.City.Placements);
         Assert.True(session.TryUndo());
-        Assert.Single(session.City.Placements);
+        Assert.Equal(9, session.City.Placements.Count);
+    }
+
+    private static int BrushCount(StampBrushShape shape, int size)
+    {
+        var step = SimConstants.BlockCells;
+        var cells = new List<(int X, int Y)>();
+        StampBrush.Collect(step * 10, step * 10, step * 40, step * 40, shape, size, cells);
+        return cells.Count;
     }
 
     [Fact]
@@ -3276,8 +3341,8 @@ public class DocumentTests
             var alpha = session.CreateTemplate("Alpha", 128);
             session.SetRuler(4, 7, 1, 2);
             var beta = session.CreateTemplate("Beta", 128);
-            Assert.Equal(10, beta.RulerSpacing);
-            Assert.Equal(10, beta.RulerSpacingY);
+            Assert.Equal(BlockTemplate.DefaultRulerSpacing, beta.RulerSpacing);
+            Assert.Equal(BlockTemplate.DefaultRulerSpacing, beta.RulerSpacingY);
             Assert.Equal(0, beta.RulerOriginX);
             Assert.Equal(0, beta.RulerOriginY);
 
@@ -3304,8 +3369,8 @@ public class DocumentTests
             Assert.Equal(7, loadedAlpha.RulerSpacingY);
             Assert.Equal(1, loadedAlpha.RulerOriginX);
             Assert.Equal(2, loadedAlpha.RulerOriginY);
-            Assert.Equal(10, loadedBeta.RulerSpacing);
-            Assert.Equal(10, loadedBeta.RulerSpacingY);
+            Assert.Equal(BlockTemplate.DefaultRulerSpacing, loadedBeta.RulerSpacing);
+            Assert.Equal(BlockTemplate.DefaultRulerSpacing, loadedBeta.RulerSpacingY);
             Assert.Equal(0, loadedBeta.RulerOriginX);
             Assert.Equal(0, loadedBeta.RulerOriginY);
         }

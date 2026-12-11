@@ -109,6 +109,13 @@ public sealed class EditHistory
         return true;
     }
 
+    public void Clear()
+    {
+        _undo.Clear();
+        _redo.Clear();
+        _pending = null;
+    }
+
     private static Memento Capture(TemplateLibrary library, CityDocument city, string? editingId)
     {
         var templates = library.All.Select(template => new TemplateShot(

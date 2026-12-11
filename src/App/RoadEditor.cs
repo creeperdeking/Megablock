@@ -661,9 +661,14 @@ public partial class SavedRoadCard : PanelContainer
     private const float Thumb = 136f;
 
     private readonly StyleBoxFlat _style;
+    private readonly Control _pictureFrame;
     private readonly TextureRect _picture;
     private readonly Label _caption;
+    private readonly LineEdit _rename;
+    private bool _renaming;
     public event Action<bool>? Activated;
+    public event Action<string>? RenameCommitted;
+    public event Action? BinPressed;
     public string RoadId { get; }
 
     public SavedRoadCard(string id, string name, string imagePath)
@@ -689,41 +694,137 @@ public partial class SavedRoadCard : PanelContainer
 
         var box = new VBoxContainer
         {
-            MouseFilter = MouseFilterEnum.Ignore,
+            MouseFilter = MouseFilterEnum.Stop,
             SizeFlagsHorizontal = SizeFlags.ShrinkCenter,
         };
         box.AddThemeConstantOverride("separation", 6);
+        box.GuiInput += OnPictureInput;
         AddChild(box);
 
-        _picture = new TextureRect
+        _pictureFrame = new Control
         {
             CustomMinimumSize = new Vector2(Thumb, Thumb),
-            SizeFlagsHorizontal = SizeFlags.ShrinkCenter,
+            MouseFilter = MouseFilterEnum.Stop,
+            MouseDefaultCursorShape = CursorShape.PointingHand,
+        };
+        _pictureFrame.GuiInput += OnPictureInput;
+        _picture = new TextureRect
+        {
             ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
             StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
             TextureFilter = TextureFilterEnum.Linear,
             MouseFilter = MouseFilterEnum.Ignore,
         };
+        _picture.SetAnchorsPreset(LayoutPreset.FullRect);
+        _pictureFrame.AddChild(_picture);
         var nameSlot = new Control
         {
-            CustomMinimumSize = new Vector2(Thumb, 22),
-            MouseFilter = MouseFilterEnum.Ignore,
+            CustomMinimumSize = new Vector2(Thumb, 28),
+            MouseFilter = MouseFilterEnum.Stop,
+            MouseDefaultCursorShape = CursorShape.PointingHand,
             ClipContents = true,
         };
+        nameSlot.GuiInput += OnPictureInput;
         _caption = new Label
         {
             Text = name,
             HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
             AutowrapMode = TextServer.AutowrapMode.Off,
             TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis,
             MouseFilter = MouseFilterEnum.Ignore,
         };
         _caption.SetAnchorsPreset(LayoutPreset.FullRect);
         _caption.AddThemeFontSizeOverride("font_size", 16);
+        _rename = new LineEdit
+        {
+            Visible = false,
+            Alignment = HorizontalAlignment.Center,
+            MouseFilter = MouseFilterEnum.Stop,
+        };
+        _rename.SetAnchorsPreset(LayoutPreset.FullRect);
+        _rename.AddThemeFontSizeOverride("font_size", 16);
+        _rename.TextSubmitted += _ => CommitRename();
+        _rename.FocusExited += CommitRename;
+        _rename.GuiInput += OnRenameInput;
         nameSlot.AddChild(_caption);
+        nameSlot.AddChild(_rename);
         SetImage(imagePath);
-        box.AddChild(_picture);
+        box.AddChild(_pictureFrame);
         box.AddChild(nameSlot);
+    }
+
+    public void EnableBin()
+    {
+        var bin = new BinButton
+        {
+            TooltipText = "Delete this block.",
+            ZIndex = 2,
+        };
+        bin.SetAnchorsPreset(LayoutPreset.BottomRight);
+        bin.OffsetLeft = -32;
+        bin.OffsetTop = -32;
+        bin.OffsetRight = -4;
+        bin.OffsetBottom = -4;
+        bin.Pressed += () => BinPressed?.Invoke();
+        _pictureFrame.AddChild(bin);
+    }
+
+    public void SetCaption(string name)
+    {
+        if (_renaming)
+            return;
+        _caption.Text = name;
+        TooltipText = name;
+    }
+
+    public void BeginRename()
+    {
+        _renaming = true;
+        _rename.Text = _caption.Text;
+        _caption.Visible = false;
+        _rename.Visible = true;
+        _rename.GrabFocus();
+        _rename.CallDeferred(LineEdit.MethodName.SelectAll);
+    }
+
+    public bool CancelRename()
+    {
+        if (!_renaming)
+            return false;
+        _renaming = false;
+        _rename.Visible = false;
+        _caption.Visible = true;
+        return true;
+    }
+
+    private void CommitRename()
+    {
+        if (!_renaming)
+            return;
+        var text = _rename.Text.Trim();
+        _renaming = false;
+        _rename.Visible = false;
+        _caption.Visible = true;
+        if (text.Length == 0 || text == _caption.Text)
+            return;
+        RenameCommitted?.Invoke(text);
+    }
+
+    private void OnRenameInput(InputEvent @event)
+    {
+        if (@event is not InputEventKey { Pressed: true, Echo: false, Keycode: Key.Escape })
+            return;
+        CancelRename();
+        _rename.AcceptEvent();
+    }
+
+    private void OnPictureInput(InputEvent @event)
+    {
+        if (@event is not InputEventMouseButton { Pressed: true, ButtonIndex: MouseButton.Left } button)
+            return;
+        Activated?.Invoke(button.DoubleClick);
+        _pictureFrame.AcceptEvent();
     }
 
     public void SetTexture(Texture2D texture)
@@ -763,6 +864,52 @@ public partial class SavedRoadCard : PanelContainer
             return;
         Activated?.Invoke(button.DoubleClick);
         AcceptEvent();
+    }
+}
+
+public partial class BinButton : Button
+{
+    public override void _Ready()
+    {
+        FocusMode = FocusModeEnum.None;
+        MouseDefaultCursorShape = CursorShape.PointingHand;
+        CustomMinimumSize = new Vector2(28, 28);
+        AddThemeStyleboxOverride("normal", Chip(new Color(0.10f, 0.11f, 0.13f, 0.90f)));
+        AddThemeStyleboxOverride("hover", Chip(new Color(0.28f, 0.18f, 0.18f, 0.96f)));
+        AddThemeStyleboxOverride("pressed", Chip(new Color(0.40f, 0.18f, 0.18f, 1f)));
+        AddThemeStyleboxOverride("focus", Chip(new Color(0.10f, 0.11f, 0.13f, 0.90f)));
+    }
+
+    public override void _Draw()
+    {
+        var ink = new Color(0.96f, 0.94f, 0.90f);
+        var left = 7f;
+        var right = Size.X - 7f;
+        var top = 6f;
+        var bottom = Size.Y - 6f;
+        DrawLine(new Vector2(left + 4f, top), new Vector2(right - 4f, top), ink, 1.5f, true);
+        DrawLine(new Vector2(left, top + 3.5f), new Vector2(right, top + 3.5f), ink, 1.6f, true);
+        DrawLine(new Vector2(left + 1.5f, top + 6f), new Vector2(left + 3.5f, bottom), ink, 1.5f, true);
+        DrawLine(new Vector2(right - 1.5f, top + 6f), new Vector2(right - 3.5f, bottom), ink, 1.5f, true);
+        DrawLine(new Vector2(left + 3.5f, bottom), new Vector2(right - 3.5f, bottom), ink, 1.5f, true);
+        var mid = (left + right) * 0.5f;
+        DrawLine(new Vector2(mid, top + 7f), new Vector2(mid, bottom - 2f), ink, 1.2f, true);
+    }
+
+    private static StyleBoxFlat Chip(Color color)
+    {
+        var style = new StyleBoxFlat
+        {
+            BgColor = color,
+            BorderColor = new Color(1f, 1f, 1f, 0.18f),
+        };
+        style.SetBorderWidthAll(1);
+        style.SetCornerRadiusAll(5);
+        style.ContentMarginLeft = 0;
+        style.ContentMarginRight = 0;
+        style.ContentMarginTop = 0;
+        style.ContentMarginBottom = 0;
+        return style;
     }
 }
 

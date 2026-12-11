@@ -241,6 +241,52 @@ public static class ProjectStore
         };
     }
 
+    /// <summary>Reads the open city.json and view.json. Terrain files in the data directory replace stored altitudes, as Load does.</summary>
+    public static (CityDocument City, EditorView View, IReadOnlyList<string> Warnings) ReadOpenCity(string dataDirectory, TemplateLibrary library)
+    {
+        var warnings = new List<string>();
+        var cityPath = Path.Combine(dataDirectory, "city.json");
+        CityDocument city;
+        if (!File.Exists(cityPath))
+        {
+            city = new CityDocument(SimConstants.DefaultCitySize, SimConstants.DefaultCitySize);
+        }
+        else
+        {
+            try
+            {
+                city = ReadCity(cityPath, warnings);
+            }
+            catch (Exception ex)
+            {
+                File.Copy(cityPath, cityPath + ".invalid", overwrite: true);
+                warnings.Add($"City file could not be read ({ex.Message}). A new city was started.");
+                city = new CityDocument(SimConstants.DefaultCitySize, SimConstants.DefaultCitySize);
+            }
+        }
+
+        DropInvalidCityPlacements(city, library, warnings);
+        ApplyHalfBlockAltitudes(city, dataDirectory);
+        return (city, ReadView(dataDirectory), warnings);
+    }
+
+    public static void WriteEmptyCity(string path, int width, int height)
+    {
+        if (width < 1 || height < 1 || width > SimConstants.MaxCitySize || height > SimConstants.MaxCitySize)
+            throw new ArgumentOutOfRangeException(nameof(width), "City size is out of range.");
+        var directory = Path.GetDirectoryName(path);
+        if (!string.IsNullOrEmpty(directory))
+            Directory.CreateDirectory(directory);
+        var dto = new CityDto
+        {
+            Version = SimConstants.DocumentVersion,
+            Width = width,
+            Height = height,
+            Year = CityDocument.StartYear,
+        };
+        File.WriteAllText(path, JsonSerializer.Serialize(dto, JsonOptions));
+    }
+
     private static EditorView ReadView(string dataDirectory)
     {
         var path = Path.Combine(dataDirectory, "view.json");
@@ -353,7 +399,7 @@ public static class ProjectStore
         if (hasNetwork)
             template.LoadNetwork(ReadNetwork(dto.Network!, dto.Width, dto.Height));
         template.Mirror = dto.Mirror == (int)MirrorMode.Four ? MirrorMode.Four : MirrorMode.Eight;
-        var spacingX = dto.RulerSpacing == 0 ? 10 : dto.RulerSpacing;
+        var spacingX = dto.RulerSpacing == 0 ? BlockTemplate.DefaultRulerSpacing : dto.RulerSpacing;
         var spacingY = dto.RulerSpacingY == 0 ? spacingX : dto.RulerSpacingY;
         template.SetRuler(spacingX, spacingY, dto.RulerOriginX, dto.RulerOriginY);
         return template;
@@ -919,8 +965,6 @@ public static class ProjectStore
         AccessSeconds = traffic.AccessSeconds,
         IntrablockSeconds = traffic.IntrablockSeconds,
         BoulevardSpeedKmh = traffic.BoulevardSpeedKmh,
-        BoulevardLanesPerDirection = traffic.BoulevardLanesPerDirection,
-        BoulevardVehiclesPerHourPerLane = traffic.BoulevardVehiclesPerHourPerLane,
         ShoppingReturnDelayHours = traffic.ShoppingReturnDelayHours,
         ToWork = traffic.ToWork.ToArray(),
         FromWork = traffic.FromWork.ToArray(),
@@ -948,10 +992,6 @@ public static class ProjectStore
             traffic.IntrablockSeconds = dto.IntrablockSeconds.Value;
         if (dto.BoulevardSpeedKmh is > 0)
             traffic.BoulevardSpeedKmh = dto.BoulevardSpeedKmh.Value;
-        if (dto.BoulevardLanesPerDirection is > 0)
-            traffic.BoulevardLanesPerDirection = dto.BoulevardLanesPerDirection.Value;
-        if (dto.BoulevardVehiclesPerHourPerLane is > 0)
-            traffic.BoulevardVehiclesPerHourPerLane = dto.BoulevardVehiclesPerHourPerLane.Value;
         if (dto.ShoppingReturnDelayHours is int delay)
             traffic.ShoppingReturnDelayHours = delay;
         ReadCurve(traffic.ToWork, dto.ToWork);
@@ -963,15 +1003,34 @@ public static class ProjectStore
 
     private static void ReadCurve(double[] target, double[]? source)
     {
-        if (source == null || source.Length != TrafficSettings.Hours)
+        if (source == null || source.Length == 0)
             return;
+        double[] steps;
+        if (source.Length == target.Length)
+            steps = source;
+        else if (source.Length == TrafficSettings.Hours && target.Length == TrafficSettings.Steps)
+        {
+            steps = new double[target.Length];
+            for (var hour = 0; hour < source.Length; hour++)
+            {
+                var share = Math.Max(0d, source[hour]) / TrafficSettings.StepsPerHour;
+                var start = hour * TrafficSettings.StepsPerHour;
+                for (var offset = 0; offset < TrafficSettings.StepsPerHour; offset++)
+                    steps[start + offset] = share;
+            }
+        }
+        else
+        {
+            return;
+        }
+
         var sum = 0d;
-        for (var hour = 0; hour < source.Length; hour++)
-            sum += Math.Max(0d, source[hour]);
+        for (var step = 0; step < steps.Length; step++)
+            sum += Math.Max(0d, steps[step]);
         if (sum <= 0d)
             return;
-        for (var hour = 0; hour < target.Length; hour++)
-            target[hour] = Math.Max(0d, source[hour]) / sum * 100d;
+        for (var step = 0; step < target.Length; step++)
+            target[step] = Math.Max(0d, steps[step]) / sum * 100d;
     }
 
     private sealed class TrafficDto
@@ -988,8 +1047,6 @@ public static class ProjectStore
         public double? AccessSeconds { get; set; }
         public double? IntrablockSeconds { get; set; }
         public double? BoulevardSpeedKmh { get; set; }
-        public int? BoulevardLanesPerDirection { get; set; }
-        public double? BoulevardVehiclesPerHourPerLane { get; set; }
         public int? ShoppingReturnDelayHours { get; set; }
         public double[]? ToWork { get; set; }
         public double[]? FromWork { get; set; }

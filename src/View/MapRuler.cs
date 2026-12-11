@@ -3,8 +3,9 @@ using Godot;
 namespace Megablock;
 
 /// <summary>
-/// Spacing and slide for the rulers drawn on the top and left edges of the map.
+/// Spacing and slide for the rulers on the top and left of the view.
 /// Spacing and the slide are whole cells, so every mark sits on a cell corner.
+/// Both the block editor and the city keep these rulers on the panel.
 /// </summary>
 public sealed class MapRulerState
 {
@@ -139,6 +140,114 @@ public sealed class MapRulerState
         DrawAxis(item, originY, spacingY, cellsHigh, font, fontSize, gap, thick, pixels, lineW, scale, unit, horizontal: false);
         if (constantScreenSize)
             item.DrawSetTransform(Vector2.Zero, 0);
+    }
+
+    /// <summary>
+    /// City rulers, stuck to the top and left of the map panel.
+    /// A mark's screen position is its cell times the zoom, so the scale grows and shrinks with the view.
+    /// </summary>
+    public static void DrawPinned(CanvasItem item, MapRulerState state, int cellsWide, int cellsHigh, Vector2 viewSize, Vector2 cameraCenter, float zoom) =>
+        DrawPinned(item, state.SpacingX, state.SpacingY, state.OriginX, state.OriginY, cellsWide, cellsHigh, viewSize, cameraCenter, zoom);
+
+    public static void DrawPinned(CanvasItem item, int spacingX, int spacingY, int originX, int originY, int cellsWide, int cellsHigh, Vector2 viewSize, Vector2 cameraCenter, float zoom)
+    {
+        if (viewSize.X < 10f || viewSize.Y < 10f || cellsWide < 1 || cellsHigh < 1)
+            return;
+
+        zoom = Math.Max(zoom, 0.0001f);
+        var topLeft = cameraCenter - viewSize * 0.5f / zoom;
+        var scale = new Vector2(1f / zoom, 1f / zoom);
+        item.DrawSetTransform(topLeft, 0, scale);
+        var thick = ScreenThickness;
+        item.DrawRect(new Rect2(0, 0, viewSize.X, thick), UiKit.Panel, true);
+        item.DrawRect(new Rect2(0, 0, thick, viewSize.Y), UiKit.Panel, true);
+        item.DrawLine(new Vector2(0, thick), new Vector2(viewSize.X, thick), UiKit.PanelEdge, 1.5f);
+        item.DrawLine(new Vector2(thick, 0), new Vector2(thick, viewSize.Y), UiKit.PanelEdge, 1.5f);
+        var font = ThemeDB.FallbackFont;
+        DrawPinnedAxis(item, font, originX, spacingX, cellsWide, topLeft.X, viewSize.X, zoom, thick, topLeft, scale, horizontal: true);
+        DrawPinnedAxis(item, font, originY, spacingY, cellsHigh, topLeft.Y, viewSize.Y, zoom, thick, topLeft, scale, horizontal: false);
+        item.DrawSetTransform(Vector2.Zero);
+    }
+
+    private static void DrawPinnedAxis(
+        CanvasItem item,
+        Font font,
+        int origin,
+        int spacing,
+        int cells,
+        float worldAtScreenZero,
+        float span,
+        float zoom,
+        float thick,
+        Vector2 topLeft,
+        Vector2 scale,
+        bool horizontal)
+    {
+        if (spacing < 1)
+            return;
+
+        const int fontSize = ScreenFont;
+        var label = GapLabel(spacing);
+        var textWidth = font.GetStringSize(label, HorizontalAlignment.Left, -1, fontSize).X;
+        var ascent = font.GetAscent(fontSize);
+        var baseline = (thick + ascent) * 0.5f;
+        var stepPx = spacing * ViewScale.CellPixels * zoom;
+        var showLabel = stepPx >= textWidth + 6f;
+        var drawTicks = stepPx >= 1.5f;
+        var cellAtStart = (int)Math.Floor(worldAtScreenZero / ViewScale.CellPixels);
+        var first = cellAtStart < origin ? origin : origin + (cellAtStart - origin) / spacing * spacing;
+        var placed = false;
+        var guard = 0;
+        for (var cell = first; cell <= cells && guard < 4096; cell += spacing, guard++)
+        {
+            var screen = (cell * ViewScale.CellPixels - worldAtScreenZero) * zoom;
+            if (screen > span + stepPx)
+                break;
+            if (drawTicks && screen >= thick && screen <= span)
+            {
+                if (horizontal)
+                    item.DrawLine(new Vector2(screen, thick * 0.42f), new Vector2(screen, thick), UiKit.Accent, 1.5f);
+                else
+                    item.DrawLine(new Vector2(thick * 0.42f, screen), new Vector2(thick, screen), UiKit.Accent, 1.5f);
+            }
+
+            if (!showLabel || cell + spacing > cells)
+                continue;
+            var mid = screen + stepPx * 0.5f;
+            if (mid - textWidth * 0.5f < thick || mid + textWidth * 0.5f > span)
+                continue;
+            DrawPinnedLabel(item, font, fontSize, label, textWidth, baseline, mid, topLeft, zoom, scale, horizontal);
+            placed = true;
+        }
+
+        if (!showLabel || placed || textWidth + thick + 8f > span)
+            return;
+        DrawPinnedLabel(item, font, fontSize, label, textWidth, baseline, (thick + span) * 0.5f, topLeft, zoom, scale, horizontal);
+    }
+
+    private static void DrawPinnedLabel(
+        CanvasItem item,
+        Font font,
+        int fontSize,
+        string label,
+        float textWidth,
+        float baseline,
+        float mid,
+        Vector2 topLeft,
+        float zoom,
+        Vector2 scale,
+        bool horizontal)
+    {
+        if (horizontal)
+        {
+            item.DrawString(font, new Vector2(mid - textWidth * 0.5f, baseline), label, HorizontalAlignment.Left, -1, fontSize, UiKit.Muted);
+            return;
+        }
+
+        var at = topLeft + new Vector2(baseline, mid) / zoom;
+        item.DrawSetTransform(at, -Mathf.Pi / 2f, scale);
+        item.DrawString(font, new Vector2(-textWidth * 0.5f, 0), label, HorizontalAlignment.Left, -1, fontSize, UiKit.Muted);
+        item.DrawSetTransform(topLeft, 0, scale);
     }
 
     private static void DrawAxis(

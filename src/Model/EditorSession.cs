@@ -58,7 +58,23 @@ public sealed class EditorSession
     }
 
     public TemplateLibrary Library { get; } = new();
-    public CityDocument City { get; }
+    public CityDocument City { get; private set; }
+
+    /// <summary>Swaps the open city. Block templates stay. Undo of the previous city is dropped.</summary>
+    public void AdoptCity(CityDocument city)
+    {
+        City = city;
+        StrokeMutated = false;
+        ClearTrace();
+        ClearArea();
+        ClearMeasure();
+        RoadOriginX = null;
+        RoadOriginY = null;
+        SurveyOriginX = null;
+        SurveyOriginY = null;
+        _history.Clear();
+        Changed?.Invoke(new SessionNotice(false, true, false, true));
+    }
     public BlockTemplate? Editing { get; private set; }
     public EditorMode Mode { get; private set; } = EditorMode.Block;
     public MirrorMode Mirror { get; private set; } = MirrorMode.Four;
@@ -87,6 +103,9 @@ public sealed class EditorSession
         _ => SimConstants.LaneThicknessMeters,
     };
     public string? StampTemplateId { get; private set; }
+    public StampBrushShape Brush { get; private set; } = StampBrushShape.Square;
+    public int BrushSize { get; private set; } = StampBrush.MinSize;
+    private readonly List<(int X, int Y)> _brushCells = new();
     public string? PlacingZoneId { get; private set; }
     public string? PlacingZoneName { get; private set; }
     public int PlacingZoneWide { get; private set; }
@@ -310,12 +329,20 @@ public sealed class EditorSession
     {
         if (Editing == null)
             return;
-        name = string.IsNullOrWhiteSpace(name) ? Editing.Name : name.Trim();
-        if (name == Editing.Name)
+        RenameTemplate(Editing.Id, name);
+    }
+
+    public void RenameTemplate(string id, string name)
+    {
+        var template = Library.Find(id);
+        if (template == null)
+            return;
+        name = string.IsNullOrWhiteSpace(name) ? template.Name : name.Trim();
+        if (name == template.Name)
             return;
         EndStroke();
         NoteEdit();
-        Editing.Name = name;
+        template.Name = name;
         CommitEdit();
         Status = $"Renamed to {name}.";
         Changed?.Invoke(new SessionNotice(true, false, true, true));
@@ -1837,6 +1864,16 @@ public sealed class EditorSession
             Changed?.Invoke(new SessionNotice(false, false, false, true));
     }
 
+    public void SetBrush(StampBrushShape shape, int size)
+    {
+        size = StampBrush.ClampSize(size);
+        if (Brush == shape && BrushSize == size)
+            return;
+        Brush = shape;
+        BrushSize = size;
+        Changed?.Invoke(new SessionNotice(false, false, false, false));
+    }
+
     public bool TryCityBlockOrigin(int x, int y, out int originX, out int originY)
     {
         originX = 0;
@@ -2608,11 +2645,7 @@ public sealed class EditorSession
         if (Mode == EditorMode.City)
         {
             if (TryCityBlockOrigin(x, y, out var originX, out var originY))
-            {
-                x = originX;
-                y = originY;
-            }
-
+                return StampBrushOntoCity(originX, originY);
             return StampOntoCity(x, y);
         }
         if (Editing == null)
@@ -2997,17 +3030,59 @@ public sealed class EditorSession
         return true;
     }
 
+    private bool StampBrushOntoCity(int originX, int originY)
+    {
+        NoteEdit();
+        StampBrush.Collect(originX, originY, City.Width, City.Height, Brush, BrushSize, _brushCells);
+        var placed = 0;
+        foreach (var cell in _brushCells)
+        {
+            if (StampRules.TryPlaceIntoCity(City, Library, StampTemplateId!, cell.X, cell.Y, out _))
+                placed++;
+        }
+
+        CommitEdit();
+        if (placed == 0)
+        {
+            SetStatus("Can't place that block there.");
+            return false;
+        }
+
+        Status = placed == 1 ? "Placed a block on the map." : $"Placed {placed} blocks on the map.";
+        Changed?.Invoke(new SessionNotice(false, true, true, false));
+        return true;
+    }
+
     public bool TryRemoveCityBlock(int x, int y)
     {
         if (Mode != EditorMode.City || Tool != PaintTool.Stamp)
             return false;
         NoteEdit();
-        var removed = StampRules.TryRemoveTop(City.Placements, Library, x, y, out _);
+        var removed = 0;
+        if (TryCityBlockOrigin(x, y, out var originX, out var originY))
+        {
+            StampBrush.Collect(originX, originY, City.Width, City.Height, Brush, BrushSize, _brushCells);
+            foreach (var cell in _brushCells)
+            {
+                if (StampRules.TryRemoveTop(City.Placements, Library, cell.X, cell.Y, out _))
+                    removed++;
+            }
+        }
+        else if (StampRules.TryRemoveTop(City.Placements, Library, x, y, out _))
+        {
+            removed = 1;
+        }
+
         CommitEdit();
-        Status = removed ? "Removed a block from the map." : "No block there.";
-        if (removed)
+        Status = removed switch
+        {
+            0 => "No block there.",
+            1 => "Removed a block from the map.",
+            _ => $"Removed {removed} blocks from the map.",
+        };
+        if (removed > 0)
             Changed?.Invoke(new SessionNotice(false, true, true, false));
-        return removed;
+        return removed > 0;
     }
 
     private bool TryRemoveCityPlacement(int x, int y)

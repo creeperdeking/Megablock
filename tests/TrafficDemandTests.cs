@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Xunit;
 
 namespace Megablock.Tests;
@@ -21,13 +22,13 @@ public class TrafficDemandTests
             {
                 Assert.Equal(600, volume.WorkOut, 3);
                 Assert.Equal(0, volume.WorkBack, 3);
-                Assert.Equal(210, volume.VehiclesPerHour(7, settings), 3);
+                Assert.Equal(210, volume.VehiclesPerHour(TrafficSettings.StepOf(7), settings), 3);
             }
             else
             {
                 Assert.Equal(0, volume.WorkOut, 3);
                 Assert.Equal(600, volume.WorkBack, 3);
-                Assert.Equal(0, volume.VehiclesPerHour(7, settings), 3);
+                Assert.Equal(0, volume.VehiclesPerHour(TrafficSettings.StepOf(7), settings), 3);
             }
         }
 
@@ -36,7 +37,82 @@ public class TrafficDemandTests
     }
 
     [Fact]
-    public void Hourly_bins_add_back_to_the_daily_assigned_volume()
+    public void Equal_shortest_paths_each_carry_half_the_vehicles()
+    {
+        var edges = new List<(int, int, double, double, double)>();
+        Both(edges, 0, 1, 100);
+        Both(edges, 1, 3, 100);
+        Both(edges, 0, 2, 100);
+        Both(edges, 2, 3, 100);
+        var graph = BoulevardGraph.FromDirected(
+            new[] { (0d, 0d), (1d, 1d), (1d, -1d), (2d, 0d) },
+            edges.ToArray(),
+            new[] { (0, 0), (1, 3) },
+            2,
+            10,
+            30);
+        var result = Solve(graph, new[] { Parcel(0, 0, 600, 0), Parcel(2, 0, 0, 600) }, Open());
+
+        AssertShare(result, 0, 1, 300);
+        AssertShare(result, 1, 3, 300);
+        AssertShare(result, 0, 2, 300);
+        AssertShare(result, 2, 3, 300);
+    }
+
+    [Fact]
+    public void A_branch_with_more_equal_paths_carries_a_larger_share()
+    {
+        var edges = new List<(int, int, double, double, double)>();
+        Both(edges, 0, 1, 100);
+        Both(edges, 1, 2, 100);
+        Both(edges, 0, 3, 100);
+        Both(edges, 3, 4, 50);
+        Both(edges, 4, 2, 50);
+        Both(edges, 3, 5, 50);
+        Both(edges, 5, 2, 50);
+        var graph = BoulevardGraph.FromDirected(
+            new[] { (0d, 0d), (1d, 1d), (2d, 0d), (1d, -1d), (1.5d, -0.5d), (1.5d, -1.5d) },
+            edges.ToArray(),
+            new[] { (0, 0), (1, 2) },
+            2,
+            10,
+            30);
+        var result = Solve(graph, new[] { Parcel(0, 0, 600, 0), Parcel(2, 0, 0, 600) }, Open());
+
+        AssertShare(result, 0, 1, 200);
+        AssertShare(result, 1, 2, 200);
+        AssertShare(result, 0, 3, 400);
+        AssertShare(result, 3, 4, 200);
+        AssertShare(result, 4, 2, 200);
+        AssertShare(result, 3, 5, 200);
+        AssertShare(result, 5, 2, 200);
+    }
+
+    [Fact]
+    public void A_strictly_longer_path_receives_nothing()
+    {
+        var edges = new List<(int, int, double, double, double)>();
+        Both(edges, 0, 1, 100);
+        Both(edges, 1, 2, 100);
+        Both(edges, 0, 3, 100);
+        Both(edges, 3, 2, 300);
+        var graph = BoulevardGraph.FromDirected(
+            new[] { (0d, 0d), (1d, 0d), (2d, 0d), (1d, 2d) },
+            edges.ToArray(),
+            new[] { (0, 0), (1, 2) },
+            2,
+            10,
+            30);
+        var result = Solve(graph, new[] { Parcel(0, 0, 600, 0), Parcel(2, 0, 0, 600) }, Open());
+
+        AssertShare(result, 0, 1, 600);
+        AssertShare(result, 1, 2, 600);
+        AssertShare(result, 0, 3, 0);
+        AssertShare(result, 3, 2, 0);
+    }
+
+    [Fact]
+    public void Ten_minute_bins_add_back_to_the_daily_assigned_volume()
     {
         var settings = Open();
         var result = Solve(Corridor(), new[]
@@ -53,11 +129,11 @@ public class TrafficDemandTests
 
         foreach (var volume in withShop.Volumes)
         {
-            var hours = 0d;
-            for (var hour = 0; hour < 24; hour++)
-                hours += volume.VehiclesPerHour(hour, settings);
-            Assert.Equal(volume.Daily, hours, 3);
-            Assert.False(double.IsNaN(hours));
+            var trips = 0d;
+            for (var step = 0; step < TrafficSettings.Steps; step++)
+                trips += volume.VehiclesPerHour(step, settings) / TrafficSettings.StepsPerHour;
+            Assert.Equal(volume.Daily, trips, 3);
+            Assert.False(double.IsNaN(trips));
         }
     }
 
@@ -216,10 +292,10 @@ public class TrafficDemandTests
 
         Assert.True(outbound >= 0);
         var back = result.Graph.Links[outbound].Opposite;
-        Assert.True(result.Volumes[outbound].VehiclesPerHour(7, settings) > 1);
-        Assert.Equal(0, result.Volumes[outbound].VehiclesPerHour(17, settings), 3);
-        Assert.Equal(0, result.Volumes[back].VehiclesPerHour(7, settings), 3);
-        Assert.True(result.Volumes[back].VehiclesPerHour(17, settings) > 1);
+        Assert.True(result.Volumes[outbound].VehiclesPerHour(TrafficSettings.StepOf(7), settings) > 1);
+        Assert.Equal(0, result.Volumes[outbound].VehiclesPerHour(TrafficSettings.StepOf(17), settings), 3);
+        Assert.Equal(0, result.Volumes[back].VehiclesPerHour(TrafficSettings.StepOf(7), settings), 3);
+        Assert.True(result.Volumes[back].VehiclesPerHour(TrafficSettings.StepOf(17), settings) > 1);
     }
 
     [Fact]
@@ -248,18 +324,79 @@ public class TrafficDemandTests
         var parcels = new[] { Parcel(0, 0, 600, 0), Parcel(4, 0, 0, 600) };
         var first = Solve(Corridor(), parcels, Open());
         var shifted = Open();
-        TrafficSettings.SetShare(shifted.ToWork, 7, 10);
+        var morning = TrafficSettings.StepOf(7);
+        TrafficSettings.SetShare(shifted.ToWork, morning, 10);
         var second = Solve(Corridor(), parcels, shifted);
 
         Assert.Equal(first.Volumes.Sum(volume => volume.WorkOut), second.Volumes.Sum(volume => volume.WorkOut), 3);
         Assert.NotEqual(
-            first.Volumes.Sum(volume => volume.VehiclesPerHour(7, Open())),
-            second.Volumes.Sum(volume => volume.VehiclesPerHour(7, shifted)),
+            first.Volumes.Sum(volume => volume.VehiclesPerHour(morning, Open())),
+            second.Volumes.Sum(volume => volume.VehiclesPerHour(morning, shifted)),
             1);
+    }
+
+    [Fact]
+    public void A_city_of_about_this_size_calculates_within_ten_seconds()
+    {
+        const int columns = 16;
+        const int rows = 17;
+        const int block = 100;
+        var parcels = new TrafficParcel[columns * rows];
+        var index = 0;
+        for (var row = 0; row < rows; row++)
+        {
+            for (var column = 0; column < columns; column++)
+            {
+                parcels[index] = new TrafficParcel(column * block, row * block, block, block, 400, 400, 200);
+                index++;
+            }
+        }
+
+        var settings = Open();
+        var watch = Stopwatch.StartNew();
+        var result = TrafficDemand.Solve(BoulevardGraph.FromParcels(parcels, settings), parcels, settings);
+        watch.Stop();
+
+        var trips = result.Blocks.Sum(blockReport => blockReport.Workplaces.Length + blockReport.Shops.Length);
+        Assert.InRange(parcels.Length, 250, 300);
+        Assert.InRange(result.Graph.Nodes.Length, 700, 2000);
+        Assert.InRange(result.Graph.Links.Length, 2000, 5000);
+        Assert.True(trips > 50000, $"Only {trips} assigned block pairs, so the timed run was not a full city.");
+        Assert.True(
+            watch.Elapsed.TotalSeconds < 10,
+            $"A {parcels.Length}-block city ({result.Graph.Nodes.Length} nodes, {result.Graph.Links.Length} links, {trips} trips) took {watch.Elapsed.TotalSeconds:0.00}s.");
     }
 
     private static TrafficDemandResult Solve(BoulevardGraph graph, IReadOnlyList<TrafficParcel> parcels, TrafficSettings settings) =>
         TrafficDemand.Solve(graph, parcels, settings);
+
+    private static void Both(List<(int, int, double, double, double)> edges, int from, int to, double length)
+    {
+        edges.Add((from, to, length, 10, 1600));
+        edges.Add((to, from, length, 10, 1600));
+    }
+
+    private static void AssertShare(TrafficDemandResult result, int from, int to, double vehicles)
+    {
+        var outbound = Volume(result, from, to);
+        var inbound = Volume(result, to, from);
+        Assert.Equal(vehicles, outbound.WorkOut, 3);
+        Assert.Equal(0, outbound.WorkBack, 3);
+        Assert.Equal(0, inbound.WorkOut, 3);
+        Assert.Equal(vehicles, inbound.WorkBack, 3);
+    }
+
+    private static EdgeVolume Volume(TrafficDemandResult result, int from, int to)
+    {
+        for (var index = 0; index < result.Graph.Links.Length; index++)
+        {
+            var link = result.Graph.Links[index];
+            if (link.From == from && link.To == to)
+                return result.Volumes[index];
+        }
+
+        throw new InvalidOperationException($"Missing link {from}->{to}.");
+    }
 
     private static BoulevardGraph Corridor()
     {

@@ -187,12 +187,6 @@ public static class StampRules
             return false;
         }
 
-        if (OverlapsAny(city.Placements, library, x, y, stamp.Width, stamp.Height, null))
-        {
-            error = "That spot overlaps another block.";
-            return false;
-        }
-
         error = null;
         return true;
     }
@@ -208,6 +202,8 @@ public static class StampRules
         if (!CanPlaceIntoCity(city, library, stampId, x, y, out error))
             return false;
 
+        var stamp = library.Find(stampId)!;
+        RemoveOverlapping(city.Placements, library, x, y, stamp.Width, stamp.Height);
         city.Placements.Add(new Placement(stampId, x, y));
         return true;
     }
@@ -235,6 +231,20 @@ public static class StampRules
 
         removed = null;
         return false;
+    }
+
+    private static void RemoveOverlapping(IList<Placement> placements, TemplateLibrary library, int x, int y, int width, int height)
+    {
+        for (var i = placements.Count - 1; i >= 0; i--)
+        {
+            var placement = placements[i];
+            var other = library.Find(placement.TemplateId);
+            if (other == null)
+                continue;
+            var (otherWidth, otherHeight) = BlockSymmetry.OrientedSize(other.Width, other.Height, placement.Symmetry);
+            if (Overlaps(x, y, width, height, placement.X, placement.Y, otherWidth, otherHeight))
+                placements.RemoveAt(i);
+        }
     }
 
     private static bool OverlapsAny(

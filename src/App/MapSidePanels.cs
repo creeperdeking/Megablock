@@ -575,6 +575,9 @@ public partial class MapLayersPanel : PanelContainer
 {
     private WorldCanvas _canvas = null!;
     private MapLayers _layers = MapLayers.All;
+    private readonly List<(CheckBox Box, MapLayer Layer)> _boxes = new();
+
+    public event Action? Changed;
 
     public void Bind(WorldCanvas canvas, MapLayers layers)
     {
@@ -622,8 +625,32 @@ public partial class MapLayersPanel : PanelContainer
         box.AddThemeColorOverride("font_color", UiKit.Text);
         box.AddThemeColorOverride("font_hover_color", Colors.White);
         box.AddThemeColorOverride("font_pressed_color", UiKit.Accent);
-        box.Toggled += pressed => _canvas.SetMapLayer(layer, pressed);
+        box.Toggled += pressed =>
+        {
+            _canvas.SetMapLayer(layer, pressed);
+            Changed?.Invoke();
+        };
+        _boxes.Add((box, layer));
         return box;
+    }
+
+    public void Show(MapLayers layers)
+    {
+        _layers = layers;
+        foreach (var (box, layer) in _boxes)
+        {
+            var visible = layer switch
+            {
+                MapLayer.Altitude => layers.Altitude,
+                MapLayer.Rivers => layers.Rivers,
+                MapLayer.Contours => layers.Contours,
+                MapLayer.Elevations => layers.Elevations,
+                MapLayer.Blocks => layers.Blocks,
+                MapLayer.Infrastructure => layers.Infrastructure,
+                _ => true,
+            };
+            box.SetPressedNoSignal(visible);
+        }
     }
 }
 
@@ -633,6 +660,12 @@ public partial class BlockPalette : PanelContainer
     private readonly TemplateTextureCache _textures;
     private GridContainer _grid = null!;
     private Label _empty = null!;
+    private Button _square = null!;
+    private Button _circle = null!;
+    private Button _smaller = null!;
+    private Button _larger = null!;
+    private Label _brushSize = null!;
+    private bool _syncing;
 
     public BlockPalette(TemplateTextureCache textures)
     {
@@ -663,7 +696,70 @@ public partial class BlockPalette : PanelContainer
         box.AddThemeConstantOverride("separation", 8);
         AddChild(box);
         box.AddChild(UiKit.Body("Blocks"));
-        box.AddChild(UiKit.Body("Choose a block, then click the map to place it. Right-click a placed block to remove it.", muted: true));
+        box.AddChild(UiKit.Body("Click the map to place the block. Right-click clears the brush.", muted: true));
+
+        var brushRow = new HBoxContainer
+        {
+            SizeFlagsVertical = SizeFlags.ShrinkCenter,
+        };
+        brushRow.AddThemeConstantOverride("separation", 8);
+        var brushGroup = new ButtonGroup();
+        _square = UiKit.MakeButton("Square", toggle: true, brushGroup);
+        _circle = UiKit.MakeButton("Circle", toggle: true, brushGroup);
+        _square.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        _circle.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        _square.SizeFlagsVertical = SizeFlags.ShrinkCenter;
+        _circle.SizeFlagsVertical = SizeFlags.ShrinkCenter;
+        _square.CustomMinimumSize = new Vector2(0, 36);
+        _circle.CustomMinimumSize = new Vector2(0, 36);
+        _square.TooltipText = "Place every city block inside a square.";
+        _circle.TooltipText = "Place every city block inside a circle.";
+        _square.Toggled += pressed =>
+        {
+            if (_syncing || !pressed)
+                return;
+            _session.SetBrush(StampBrushShape.Square, _session.BrushSize);
+        };
+        _circle.Toggled += pressed =>
+        {
+            if (_syncing || !pressed)
+                return;
+            _session.SetBrush(StampBrushShape.Circle, _session.BrushSize);
+        };
+        brushRow.AddChild(_square);
+        brushRow.AddChild(_circle);
+        box.AddChild(brushRow);
+
+        var sizeRow = new HBoxContainer
+        {
+            SizeFlagsVertical = SizeFlags.ShrinkCenter,
+            TooltipText = "Brush width, in city blocks. 1 places a single block.",
+        };
+        sizeRow.AddThemeConstantOverride("separation", 8);
+        _smaller = UiKit.MakeButton("−");
+        _larger = UiKit.MakeButton("+");
+        _smaller.CustomMinimumSize = new Vector2(40, 36);
+        _larger.CustomMinimumSize = new Vector2(40, 36);
+        _smaller.SizeFlagsVertical = SizeFlags.ShrinkCenter;
+        _larger.SizeFlagsVertical = SizeFlags.ShrinkCenter;
+        _smaller.TooltipText = "Smaller brush.";
+        _larger.TooltipText = "Larger brush.";
+        _brushSize = new Label
+        {
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            AutowrapMode = TextServer.AutowrapMode.Off,
+            TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis,
+        };
+        _brushSize.AddThemeFontSizeOverride("font_size", 16);
+        _brushSize.AddThemeColorOverride("font_color", UiKit.Text);
+        _smaller.Pressed += () => StepBrush(-1);
+        _larger.Pressed += () => StepBrush(1);
+        sizeRow.AddChild(_smaller);
+        sizeRow.AddChild(_brushSize);
+        sizeRow.AddChild(_larger);
+        box.AddChild(sizeRow);
 
         var scroll = new ScrollContainer
         {
@@ -713,6 +809,27 @@ public partial class BlockPalette : PanelContainer
             if (child is SavedRoadCard card)
                 card.SetSelected(card.RoadId == armed);
         }
+
+        if (_square == null || _circle == null || _brushSize == null || _smaller == null || _larger == null)
+            return;
+        _syncing = true;
+        if (_session.Brush == StampBrushShape.Circle)
+            _circle.ButtonPressed = true;
+        else
+            _square.ButtonPressed = true;
+        var size = _session.BrushSize;
+        _brushSize.Text = size == 1 ? "1 block" : $"{size} blocks";
+        _smaller.Disabled = size <= StampBrush.MinSize;
+        _larger.Disabled = size >= StampBrush.MaxSize;
+        _syncing = false;
+    }
+
+    private void StepBrush(int delta)
+    {
+        if (_syncing)
+            return;
+        var shape = _circle.ButtonPressed ? StampBrushShape.Circle : StampBrushShape.Square;
+        _session.SetBrush(shape, _session.BrushSize + delta);
     }
 }
 

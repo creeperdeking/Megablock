@@ -176,9 +176,7 @@ public sealed class BoulevardGraph
     public static BoulevardGraph FromParcels(IReadOnlyList<TrafficParcel> parcels, TrafficSettings settings)
     {
         var speed = settings.BoulevardSpeedKmh > 0 ? settings.BoulevardSpeedKmh / 3.6 : 50d / 3.6;
-        var lanes = settings.BoulevardLanesPerDirection > 0 ? settings.BoulevardLanesPerDirection : 2;
-        var perLane = settings.BoulevardVehiclesPerHourPerLane > 0 ? settings.BoulevardVehiclesPerHourPerLane : 1600d;
-        var capacity = lanes * perLane;
+        var capacity = IntersectionModel.RunningCapacityPerHour;
         var connector = Math.Max(0d, settings.AccessSeconds);
         var intrablock = settings.IntrablockSeconds > 0 ? settings.IntrablockSeconds : 120d;
 
@@ -189,7 +187,7 @@ public sealed class BoulevardGraph
             var parcel = parcels[index];
             if (parcel.Width <= 0 || parcel.Height <= 0)
                 continue;
-            var share = 0.3 + (index % 5) * 0.1;
+            const double share = 0.5;
             accesses.Add((index, parcel.X, parcel.Y + share * parcel.Height));
             accesses.Add((index, parcel.X + parcel.Width, parcel.Y + share * parcel.Height));
             accesses.Add((index, parcel.X + share * parcel.Width, parcel.Y));

@@ -18,6 +18,7 @@ public partial class Main : Control
     private int _trafficTab = -1;
     private TrafficPanel _trafficPanel = null!;
     private TrafficDemandResult? _trafficResult;
+    private DynamicReport? _dynamic;
     private Label _coords = null!;
     private PanelContainer _mapHover = null!;
     private Label _mapHoverText = null!;
@@ -26,6 +27,13 @@ public partial class Main : Control
     private Button _previousTurn = null!;
     private Label _population = null!;
     private CityCensusPanel _census = null!;
+    private MapSaveMenu _mapsMenu = null!;
+    private MapCatalog _maps = null!;
+    private MapLayersPanel _layers = null!;
+    private VBoxContainer _mapFrame = null!;
+    private VBoxContainer _trafficFrame = null!;
+    private Control _trafficBody = null!;
+    private HBoxContainer _cityHeader = null!;
     private Control _mirrorBar = null!;
     private Button _mirrorFour = null!;
     private Button _mirrorEight = null!;
@@ -88,6 +96,7 @@ public partial class Main : Control
         OffsetBottom = 0;
 
         _dataDirectory = ResolveDataDirectory();
+        _maps = MapCatalog.Open(_dataDirectory);
         var loaded = ProjectStore.Load(_dataDirectory);
         _session = loaded.Session;
         _view = loaded.View;
@@ -122,19 +131,34 @@ public partial class Main : Control
         _tabs.AddChild(mapColumns);
         _tabs.SetTabTitle(0, "Map");
 
-        var mapFrame = new VBoxContainer();
-        mapFrame.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-        mapFrame.SizeFlagsVertical = SizeFlags.ExpandFill;
-        mapFrame.AddThemeConstantOverride("separation", 8);
+        _mapFrame = new VBoxContainer();
+        _mapFrame.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        _mapFrame.SizeFlagsVertical = SizeFlags.ExpandFill;
+        _mapFrame.AddThemeConstantOverride("separation", 8);
         _census = new CityCensusPanel();
         mapColumns.AddChild(_census);
         _census.Bind(_session);
-        mapColumns.AddChild(mapFrame);
+        mapColumns.AddChild(_mapFrame);
 
         var mapHeader = new HBoxContainer();
         mapHeader.AddThemeConstantOverride("separation", 12);
         mapHeader.CustomMinimumSize = new Vector2(0, 40);
-        mapFrame.AddChild(mapHeader);
+        _cityHeader = mapHeader;
+        _mapFrame.AddChild(mapHeader);
+
+        _mapsMenu = new MapSaveMenu();
+        _mapsMenu.SizeFlagsVertical = SizeFlags.ShrinkCenter;
+        _mapsMenu.Bind(_maps);
+        _mapsMenu.NewMapRequested += CreateEmptyMap;
+        _mapsMenu.MapChosen += OpenSavedMap;
+        _mapsMenu.RenameCommitted += RenameCurrentMap;
+        _mapsMenu.DeleteRequested += DeleteSavedMap;
+        mapHeader.AddChild(_mapsMenu);
+        mapHeader.AddChild(new Control
+        {
+            CustomMinimumSize = new Vector2(16, 0),
+            MouseFilter = MouseFilterEnum.Ignore,
+        });
 
         var place = new Label
         {
@@ -197,7 +221,8 @@ public partial class Main : Control
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
             SizeFlagsVertical = SizeFlags.ExpandFill,
         };
-        mapFrame.AddChild(_mapView);
+        _mapFrame.AddChild(_mapView);
+        _mapsMenu.Attach(_mapView);
 
         _mapHost = new SubViewportContainer
         {
@@ -283,7 +308,7 @@ public partial class Main : Control
         scroll.SizeFlagsVertical = SizeFlags.ExpandFill;
         panelWrap.AddChild(scroll);
 
-        _panel = new SidePanel { Session = _session };
+        _panel = new SidePanel { Session = _session, Textures = blockPictures };
         _panel.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         scroll.AddChild(_panel);
 
@@ -348,18 +373,25 @@ public partial class Main : Control
         _tabs.SetTabTitle(3, "Zone editor");
         var zoneTab = zoneEditor.GetIndex();
 
-        var trafficPage = new HBoxContainer
+        _trafficFrame = new VBoxContainer
         {
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
             SizeFlagsVertical = SizeFlags.ExpandFill,
         };
-        trafficPage.AddThemeConstantOverride("separation", 8);
-        _tabs.AddChild(trafficPage);
-        _trafficTab = trafficPage.GetIndex();
+        _trafficFrame.AddThemeConstantOverride("separation", 8);
+        _tabs.AddChild(_trafficFrame);
+        _trafficTab = _trafficFrame.GetIndex();
         _tabs.SetTabTitle(_trafficTab, "Traffic simulation");
+        _trafficBody = new HBoxContainer
+        {
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            SizeFlagsVertical = SizeFlags.ExpandFill,
+        };
+        _trafficBody.AddThemeConstantOverride("separation", 8);
+        _trafficFrame.AddChild(_trafficBody);
         _trafficPanel = new TrafficPanel();
         _trafficPanel.Bind(_session.City.Traffic, Persist);
-        trafficPage.AddChild(_trafficPanel);
+        _trafficBody.AddChild(_trafficPanel);
         _trafficHost = new SubViewportContainer
         {
             Stretch = true,
@@ -368,7 +400,7 @@ public partial class Main : Control
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
             SizeFlagsVertical = SizeFlags.ExpandFill,
         };
-        trafficPage.AddChild(_trafficHost);
+        _trafficBody.AddChild(_trafficHost);
         _trafficViewport = new SubViewport
         {
             HandleInputLocally = false,
@@ -396,18 +428,19 @@ public partial class Main : Control
         _canvas.HydroMenu = hydro;
         _mapViewport.AddChild(_canvas);
         _canvas.ApplyLayers(_view.ShownLayers);
-        var layers = new MapLayersPanel();
-        layers.Bind(_canvas, _view.ShownLayers);
-        layers.ZIndex = 6;
-        _mapView.AddChild(layers);
+        _layers = new MapLayersPanel();
+        _layers.Bind(_canvas, _view.ShownLayers);
+        _layers.Changed += Persist;
+        _layers.ZIndex = 6;
+        _mapView.AddChild(_layers);
         void PlaceLayers()
         {
-            var size = layers.GetCombinedMinimumSize();
-            layers.Size = size;
-            layers.Position = new Vector2(Mathf.Max(12f, _mapView.Size.X - size.X - 12f), 12f);
+            var size = _layers.GetCombinedMinimumSize();
+            _layers.Size = size;
+            _layers.Position = new Vector2(Mathf.Max(12f, _mapView.Size.X - size.X - 12f), 12f);
         }
         _mapView.Resized += PlaceLayers;
-        layers.Resized += PlaceLayers;
+        _layers.Resized += PlaceLayers;
         PlaceLayers();
         var compass = new MapCompass { ZIndex = 6 };
         _mapView.AddChild(compass);
@@ -450,6 +483,9 @@ public partial class Main : Control
         {
             var previous = _tab;
             _tab = (int)tab;
+            if (_tab != 0 && _tab != _trafficTab)
+                _mapsMenu.Dismiss();
+            PlaceCityHeader();
             if (previous == zoneTab && _tab != zoneTab)
                 _session.RefreshZonePopulation(ZoneStore.ReadAll(Path.Combine(_dataDirectory, "zones")));
             if (_tab == 0 || _tab == _trafficTab)
@@ -488,16 +524,17 @@ public partial class Main : Control
             PlaceMapHover();
         };
         _trafficPanel.CalculateRequested += CalculateTraffic;
+        _trafficPanel.DynamicRequested += RunDynamicDay;
         _trafficPanel.OverlayChanged += () =>
         {
-            _canvas.SetTrafficView(_trafficPanel.Hour, _trafficPanel.ShowSaturation);
+            _canvas.SetTrafficView(_trafficPanel.Step, _trafficPanel.Overlay);
             RefreshTrafficStatus();
         };
         _canvas.ParcelChosen += ShowTrafficBlock;
         _canvas.HoverChanged += text =>
         {
             if (_tab == _trafficTab)
-                _trafficPanel.ShowRoad(text.StartsWith("Assigned demand") ? text : "");
+                _trafficPanel.ShowRoad(text.StartsWith("Assigned demand") || text.StartsWith("Intersection") ? text : "");
         };
 
         _roads = new RoadPalette(_dataDirectory);
@@ -527,7 +564,8 @@ public partial class Main : Control
             && wheel.ButtonIndex is MouseButton.WheelUp or MouseButton.WheelDown
             && (_tab <= 1 || _tab == _trafficTab)
             && _canvas.ContainsScreenPoint(wheel.GlobalPosition)
-            && !_canvas.PointerOverValue(wheel.GlobalPosition))
+            && !_canvas.PointerOverValue(wheel.GlobalPosition)
+            && !_mapsMenu.IsOpen)
         {
             if (wheel.Pressed)
                 _canvas.ZoomAt(wheel.GlobalPosition, wheel.ButtonIndex == MouseButton.WheelUp);
@@ -566,9 +604,26 @@ public partial class Main : Control
                 return;
 
             if (undo.ShiftPressed)
-                _session.TryRedo();
-            else
+            {
+                if (!(_tab == _trafficTab && _trafficPanel.TryRedoCurves()))
+                    _session.TryRedo();
+            }
+            else if (!(_tab == _trafficTab && _trafficPanel.TryUndoCurves()))
+            {
                 _session.TryUndo();
+            }
+            GetViewport().SetInputAsHandled();
+            return;
+        }
+
+        if (@event is InputEventKey { Pressed: true, Echo: false, Keycode: Key.Escape } && _panel != null && _panel.CancelRename())
+        {
+            GetViewport().SetInputAsHandled();
+            return;
+        }
+
+        if (@event is InputEventKey { Pressed: true, Echo: false, Keycode: Key.Escape } && _mapsMenu.CancelRename())
+        {
             GetViewport().SetInputAsHandled();
             return;
         }
@@ -729,11 +784,17 @@ public partial class Main : Control
         _canvas.ShowTraffic = traffic;
     }
 
+    private int _dynamicGate;
+    private DynamicReport? _pendingDynamic;
+
     private void CalculateTraffic()
     {
+        if (Volatile.Read(ref _dynamicGate) != 0)
+            return;
         _trafficResult = TrafficDemand.Compile(_session.City, _session.Library);
+        _dynamic = null;
         _canvas.SetTraffic(_trafficResult);
-        _canvas.SetTrafficView(_trafficPanel.Hour, _trafficPanel.ShowSaturation);
+        _canvas.SetTrafficView(_trafficPanel.Step, _trafficPanel.Overlay);
         _trafficPanel.ShowBlock("Click a block to see where its workers and shoppers go. The brightest road is the free-flow route to its largest workplace in another block.");
         RefreshTrafficStatus();
     }
@@ -770,10 +831,91 @@ public partial class Main : Control
 
         var stamp = TrafficStamp.Capture(_session.City, _session.Library, _session.City.Traffic);
         var stale = stamp != _trafficResult.Stamp;
+        if (_dynamic != null && (stale || _dynamic.Stamp != _trafficResult.Stamp))
+        {
+            _dynamic = null;
+            _canvas.SetDynamic(null);
+        }
+
         var peak = 0d;
         foreach (var volume in _trafficResult.Volumes)
-            peak = Math.Max(peak, volume.VehiclesPerHour(_trafficPanel.Hour, _session.City.Traffic));
-        _trafficPanel.SetStatus(TrafficText.Summary(_trafficResult) + $" Peak this hour {peak:N0} veh/h." + (stale ? " Out of date — calculate again." : ""));
+            peak = Math.Max(peak, volume.VehiclesPerHour(_trafficPanel.Step, _session.City.Traffic));
+        var status = TrafficText.Summary(_trafficResult) + $" Peak this hour {peak:N0} veh/h.";
+        if (stale)
+            status += " Out of date — calculate again.";
+        else if (_dynamic != null)
+            status += $" Dynamic day, warm-up {_dynamic.WarmupDays}, {_dynamic.ElapsedSeconds:0.0} s, {_dynamic.CellCount} cells, step {_dynamic.StepSeconds:0.00} s.";
+        else if (_trafficPanel.Overlay is TrafficOverlay.DynamicFlow or TrafficOverlay.DynamicSpeed or TrafficOverlay.DynamicOccupancy)
+            status += " Run the dynamic day to fill this view.";
+        _trafficPanel.SetStatus(status);
+    }
+
+    private void RunDynamicDay()
+    {
+        if (_trafficResult == null)
+        {
+            _trafficPanel.SetStatus("Calculate traffic before running the dynamic day.");
+            return;
+        }
+
+        var stamp = TrafficStamp.Capture(_session.City, _session.Library, _session.City.Traffic);
+        if (stamp != _trafficResult.Stamp)
+        {
+            _trafficPanel.SetStatus("This assignment is out of date — calculate again before running the day.");
+            return;
+        }
+
+        if (Interlocked.Exchange(ref _dynamicGate, 1) != 0)
+            return;
+
+        var demand = _trafficResult;
+        var settings = _session.City.Traffic;
+        var progress = new DynamicProgress();
+        _trafficPanel.BeginRun(progress);
+        _trafficPanel.SetStatus("Running a warm-up day, then recording the next 24 hours.");
+        Task.Run(() =>
+        {
+            DynamicReport report;
+            try
+            {
+                report = DynamicDay.Run(demand, settings, warmupDays: 1, progress: progress);
+            }
+            catch (Exception ex)
+            {
+                report = new DynamicReport { Stamp = stamp, Failed = true, Failure = ex.Message };
+            }
+
+            _pendingDynamic = report;
+            Callable.From(FinishDynamicDay).CallDeferred();
+        });
+    }
+
+    private void FinishDynamicDay()
+    {
+        var report = _pendingDynamic;
+        _pendingDynamic = null;
+        Volatile.Write(ref _dynamicGate, 0);
+        _trafficPanel.EndRun();
+        if (report == null)
+            return;
+        if (report.Failed)
+        {
+            _dynamic = null;
+            _canvas.SetDynamic(null);
+            _trafficPanel.SetStatus(report.Failure);
+            return;
+        }
+
+        var stamp = TrafficStamp.Capture(_session.City, _session.Library, _session.City.Traffic);
+        if (stamp != report.Stamp)
+        {
+            _trafficPanel.SetStatus("The dynamic day finished after the city changed, so it was discarded.");
+            return;
+        }
+
+        _dynamic = report;
+        _canvas.SetDynamic(report);
+        RefreshTrafficStatus();
     }
 
     private void OnSessionChanged(SessionNotice notice)
@@ -828,18 +970,95 @@ public partial class Main : Control
 
     private void SyncTurnButtons() => _previousTurn.Disabled = _session.City.Year <= CityDocument.StartYear;
 
+    private void PlaceCityHeader()
+    {
+        if (_cityHeader == null || _mapFrame == null || _trafficFrame == null)
+            return;
+        var onTraffic = _tab == _trafficTab;
+        var frame = onTraffic ? _trafficFrame : _mapFrame;
+        if (_cityHeader.GetParent() != frame)
+        {
+            _cityHeader.GetParent()?.RemoveChild(_cityHeader);
+            frame.AddChild(_cityHeader);
+            frame.MoveChild(_cityHeader, 0);
+        }
+
+        var host = onTraffic ? _trafficBody : _mapView;
+        if (host != null)
+            _mapsMenu.UseHost(host);
+    }
+
     private void Persist()
     {
         if (_dataDirectory.Length == 0)
             return;
         ProjectStore.Save(_session, _dataDirectory);
-        if (!_rememberView)
+        if (_rememberView)
+        {
+            var layers = _canvas.Layers.ToMask();
+            var view = _tab == 0 || _tab == _trafficTab
+                ? new EditorView(_tab, _canvas.CameraPosition.X, _canvas.CameraPosition.Y, _canvas.CameraZoom, layers)
+                : new EditorView(_tab, null, null, null, layers);
+            ProjectStore.SaveView(_dataDirectory, view);
+        }
+
+        _maps.Store(_dataDirectory);
+    }
+
+    private void CreateEmptyMap()
+    {
+        Persist();
+        _maps.CreateEmpty(_dataDirectory, _session.City.Width, _session.City.Height);
+        OpenCurrentMap();
+    }
+
+    private void OpenSavedMap(string id)
+    {
+        if (id == _maps.CurrentId)
             return;
-        var layers = _canvas.Layers.ToMask();
-        var view = _tab == 0 || _tab == _trafficTab
-            ? new EditorView(_tab, _canvas.CameraPosition.X, _canvas.CameraPosition.Y, _canvas.CameraZoom, layers)
-            : new EditorView(_tab, null, null, null, layers);
-        ProjectStore.SaveView(_dataDirectory, view);
+        Persist();
+        _maps.Activate(_dataDirectory, id);
+        OpenCurrentMap();
+    }
+
+    private void RenameCurrentMap(string name)
+    {
+        _maps.Rename(_dataDirectory, _maps.CurrentId, name);
+        _mapsMenu.Bind(_maps);
+    }
+
+    private void DeleteSavedMap(string id)
+    {
+        Persist();
+        var switched = _maps.Remove(_dataDirectory, id, _session.City.Width, _session.City.Height);
+        if (switched)
+            OpenCurrentMap();
+        else
+            _mapsMenu.Bind(_maps);
+    }
+
+    private void OpenCurrentMap()
+    {
+        var (city, view, warnings) = ProjectStore.ReadOpenCity(_dataDirectory, _session.Library);
+        _trafficResult = null;
+        _dynamic = null;
+        _canvas.SetTraffic(null);
+        _session.AdoptCity(city);
+        _view = view;
+        _year.Text = city.Year.ToString();
+        SyncTurnButtons();
+        RefreshPopulation();
+        _trafficPanel.Bind(city.Traffic, Persist);
+        _trafficPanel.ShowBlock("Click a block to see where its workers and shoppers go.");
+        _trafficPanel.ShowRoad("");
+        _canvas.Apply(new SessionNotice(false, true, false, true));
+        _canvas.ApplyLayers(view.ShownLayers);
+        _layers.Show(view.ShownLayers);
+        _canvas.ShowMapView(view);
+        _mapsMenu.Bind(_maps);
+        RefreshTrafficStatus();
+        if (warnings.Count > 0)
+            _session.SetStatus(string.Join(" ", warnings));
     }
 
     private static string ResolveDataDirectory()

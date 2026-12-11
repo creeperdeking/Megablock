@@ -11,9 +11,8 @@ public partial class SidePanel : VBoxContainer
     private Button _empty = null!;
     private Button _measure = null!;
     private Button _survey = null!;
-    private Button _stamp = null!;
     private LineEdit _name = null!;
-    private ItemList _list = null!;
+    private VBoxContainer _cards = null!;
     private Label _stats = null!;
     private Label _lattice = null!;
     private Label _status = null!;
@@ -23,6 +22,21 @@ public partial class SidePanel : VBoxContainer
     {
         get => _session;
         set => _session = value;
+    }
+
+    public TemplateTextureCache Textures { get; set; } = null!;
+
+    public bool CancelRename()
+    {
+        if (_cards == null)
+            return false;
+        foreach (var child in _cards.GetChildren())
+        {
+            if (child is SavedRoadCard card && card.CancelRename())
+                return true;
+        }
+
+        return false;
     }
 
     public override void _Ready()
@@ -93,28 +107,9 @@ public partial class SidePanel : VBoxContainer
         AddChild(new HSeparator());
 
         AddChild(UiKit.Body("Library"));
-        var libraryButtons = new HBoxContainer();
-        libraryButtons.AddThemeConstantOverride("separation", 6);
-        var edit = UiKit.MakeButton("Edit");
-        var stamp = UiKit.MakeButton("Stamp", toggle: true, group: _toolGroup);
-        var delete = UiKit.MakeButton("Delete");
-        edit.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-        stamp.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-        delete.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-        edit.Pressed += () => EditAt(_list.GetSelectedItems().Length == 0 ? -1 : _list.GetSelectedItems()[0]);
-        stamp.Toggled += OnStampToggled;
-        delete.Pressed += OnDeletePressed;
-        _stamp = stamp;
-        libraryButtons.AddChild(edit);
-        libraryButtons.AddChild(stamp);
-        libraryButtons.AddChild(delete);
-        AddChild(libraryButtons);
-
-        _list = new ItemList();
-        _list.CustomMinimumSize = new Vector2(0, 96);
-        _list.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-        _list.ItemActivated += index => EditAt((int)index);
-        AddChild(_list);
+        _cards = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        _cards.AddThemeConstantOverride("separation", 8);
+        AddChild(_cards);
 
         _status = UiKit.Body("");
         _status.CustomMinimumSize = new Vector2(280, 36);
@@ -124,6 +119,7 @@ public partial class SidePanel : VBoxContainer
         {
             Title = "Delete block",
             OkButtonText = "Delete",
+            DialogText = "This block will be deleted forever (a long time).",
         };
         _confirm.Confirmed += OnDeleteConfirmed;
         AddChild(_confirm);
@@ -147,35 +143,13 @@ public partial class SidePanel : VBoxContainer
         _session.CreateTemplate(_name.Text, SimConstants.BlockCells);
     }
 
-    private void OnStampToggled(bool pressed)
+    private void AskDelete(string id)
     {
-        if (_syncing || !pressed)
-            return;
-        var id = SelectedId();
-        if (id == null)
-        {
-            _session.SetStatus("Select a block to stamp.");
-            _syncing = true;
-            _stamp.SetPressedNoSignal(false);
-            _syncing = false;
-            return;
-        }
-
-        _session.UseStamp(id);
-    }
-
-    private void OnDeletePressed()
-    {
-        var id = SelectedId();
-        if (id == null)
-        {
-            _session.SetStatus("Select a block to delete.");
-            return;
-        }
-
         var template = _session.Library.Find(id);
+        if (template == null)
+            return;
         _pendingDelete = id;
-        _confirm.DialogText = $"Delete \"{template?.Name}\"? This only works if nothing still stamps it.";
+        _confirm.DialogText = $"{template.Name} will be deleted forever (a long time). This only works if nothing still stamps it.";
         _confirm.PopupCentered();
     }
 
@@ -187,53 +161,89 @@ public partial class SidePanel : VBoxContainer
         _pendingDelete = null;
     }
 
-    private void EditAt(int index)
-    {
-        if (index < 0 || index >= _list.ItemCount)
-            return;
-        var id = _list.GetItemMetadata(index).AsString();
-        _session.TryEdit(id, out _);
-    }
-
-    private string? SelectedId()
-    {
-        var selected = _list.GetSelectedItems();
-        if (selected.Length == 0)
-            return _session.Editing?.Id;
-        return _list.GetItemMetadata(selected[0]).AsString();
-    }
-
     private void SyncChrome()
     {
         _syncing = true;
         _measure.SetPressedNoSignal(_session.Tool == PaintTool.Measure);
         _survey.SetPressedNoSignal(_session.Tool == PaintTool.Survey);
         _empty.SetPressedNoSignal(_session.Tool == PaintTool.Empty);
-        _stamp.SetPressedNoSignal(_session.Tool == PaintTool.Stamp);
         var blockMode = _session.Mode == EditorMode.Block;
         _survey.Disabled = !blockMode;
         _empty.Disabled = !blockMode;
-        var stamp = _session.StampTemplateId == null ? null : _session.Library.Find(_session.StampTemplateId);
-        _stamp.Text = stamp == null ? "Stamp" : stamp.Name;
         _syncing = false;
     }
 
     private void RebuildList()
     {
-        _list.Clear();
-        var select = -1;
-        var index = 0;
-        foreach (var template in _session.Library.All.OrderBy(item => item.Name, StringComparer.OrdinalIgnoreCase))
+        var templates = _session.Library.All.OrderBy(item => item.Name, StringComparer.OrdinalIgnoreCase).ToArray();
+        if (CardsMatch(templates))
         {
-            _list.AddItem($"{template.Name}   {template.Width}×{template.Height}");
-            _list.SetItemMetadata(index, template.Id);
-            if (template.Id == _session.Editing?.Id)
-                select = index;
+            RefreshCards(templates);
+            return;
+        }
+
+        foreach (var child in _cards.GetChildren())
+            child.Free();
+        foreach (var template in templates)
+            _cards.AddChild(MakeCard(template));
+    }
+
+    private bool CardsMatch(BlockTemplate[] templates)
+    {
+        var index = 0;
+        foreach (var child in _cards.GetChildren())
+        {
+            if (child is not SavedRoadCard card || index >= templates.Length || card.RoadId != templates[index].Id)
+                return false;
             index++;
         }
 
-        if (select >= 0)
-            _list.Select(select);
+        return index == templates.Length;
+    }
+
+    private void RefreshCards(BlockTemplate[] templates)
+    {
+        var index = 0;
+        foreach (var child in _cards.GetChildren())
+        {
+            if (child is not SavedRoadCard card)
+                continue;
+            var template = templates[index++];
+            card.SetCaption(template.Name);
+            card.SetSelected(template.Id == _session.Editing?.Id);
+            ShowTexture(card, template);
+        }
+    }
+
+    private SavedRoadCard MakeCard(BlockTemplate template)
+    {
+        var card = new SavedRoadCard(template.Id, template.Name, "");
+        ShowTexture(card, template);
+        card.EnableBin();
+        card.SetSelected(template.Id == _session.Editing?.Id);
+        var id = template.Id;
+        card.Activated += doubleClick =>
+        {
+            if (doubleClick)
+            {
+                card.BeginRename();
+                return;
+            }
+
+            _session.TryEdit(id, out _);
+        };
+        card.RenameCommitted += name => _session.RenameTemplate(id, name);
+        card.BinPressed += () => AskDelete(id);
+        return card;
+    }
+
+    private void ShowTexture(SavedRoadCard card, BlockTemplate template)
+    {
+        if (Textures == null)
+            return;
+        var side = Math.Max(template.Width, template.Height);
+        var pixels = Math.Clamp(136 / side, 1, 8);
+        card.SetTexture(Textures.Get(template, _session.Library, pixels));
     }
 
     private void UpdateLabels()

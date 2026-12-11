@@ -38,11 +38,14 @@ public sealed class BlockTemplate
     /// <summary>How new edits on this block are mirrored. It does not rewrite what is already drawn.</summary>
     public MirrorMode Mirror { get; set; } = MirrorMode.Four;
 
+    /// <summary>48 m. A cell is 3 m, so a new block's marks are 16 cells apart.</summary>
+    public const int DefaultRulerSpacing = 16;
+
     /// <summary>Gap between marks on the top ruler, in cells. Marks stay on cell corners.</summary>
-    public int RulerSpacing { get; private set; } = 10;
+    public int RulerSpacing { get; private set; } = DefaultRulerSpacing;
 
     /// <summary>Gap between marks on the left ruler, in cells.</summary>
-    public int RulerSpacingY { get; private set; } = 10;
+    public int RulerSpacingY { get; private set; } = DefaultRulerSpacing;
 
     /// <summary>Cell corner where the top ruler's marks start.</summary>
     public int RulerOriginX { get; private set; }
@@ -550,8 +553,8 @@ public sealed class BlockTemplate
 
         Name = name;
         Mirror = mirror;
-        RulerSpacing = rulerSpacing < 1 ? 10 : rulerSpacing;
-        RulerSpacingY = rulerSpacingY < 1 ? 10 : rulerSpacingY;
+        RulerSpacing = rulerSpacing < 1 ? DefaultRulerSpacing : rulerSpacing;
+        RulerSpacingY = rulerSpacingY < 1 ? DefaultRulerSpacing : rulerSpacingY;
         RulerOriginX = rulerOriginX;
         RulerOriginY = rulerOriginY;
         Array.Copy(cells, Cells, cells.Length);

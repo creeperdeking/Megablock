@@ -5,6 +5,28 @@ namespace Megablock.Tests;
 public class TrafficSettingsTests
 {
     [Fact]
+    public void A_thirty_minute_point_fills_the_ten_minute_steps_by_interpolation()
+    {
+        var steps = new double[TrafficSettings.Steps];
+        var knots = new double[TrafficSettings.KnotCount];
+        knots[1] = 100d;
+        TrafficSettings.WriteKnots(knots, steps);
+
+        Assert.Equal(100d, steps.Sum(), 3);
+        Assert.Equal(0d, TrafficSettings.KnotShare(steps, 0), 3);
+        Assert.Equal(100d, TrafficSettings.KnotShare(steps, 1), 3);
+        var start = TrafficSettings.StepsPerKnot;
+        Assert.True(steps[start] > steps[start + 1]);
+        Assert.True(steps[start + 1] > steps[start + 2]);
+
+        var settings = new TrafficSettings();
+        var morning = 7 * (TrafficSettings.KnotCount / TrafficSettings.Hours);
+        TrafficSettings.SetKnot(settings.ToWork, morning, 40d);
+        Assert.Equal(100d, settings.ToWork.Sum(), 3);
+        Assert.Equal(40d, TrafficSettings.KnotShare(settings.ToWork, morning), 3);
+    }
+
+    [Fact]
     public void Default_departure_curves_each_total_a_full_day()
     {
         var settings = new TrafficSettings();
@@ -18,11 +40,12 @@ public class TrafficSettingsTests
     {
         var settings = new TrafficSettings();
         var before = settings.ToWork.ToArray();
-        TrafficSettings.SetShare(settings.ToWork, 7, 50);
+        var peak = TrafficSettings.StepOf(7);
+        TrafficSettings.SetShare(settings.ToWork, peak, 50);
 
-        Assert.Equal(50d, settings.ToWork[7], 3);
+        Assert.Equal(50d, settings.ToWork[peak], 3);
         Assert.Equal(100d, settings.ToWork.Sum(), 3);
-        Assert.True(settings.ToWork[6] < before[6]);
+        Assert.True(settings.ToWork[TrafficSettings.StepOf(6)] < before[TrafficSettings.StepOf(6)]);
         Assert.Equal(0d, settings.ToWork[0], 3);
         Assert.Equal(100d, settings.FromWork.Sum(), 3);
     }
@@ -31,22 +54,53 @@ public class TrafficSettingsTests
     public void A_hour_set_to_the_whole_day_clears_the_other_hours()
     {
         var hours = new TrafficSettings().Shopping;
-        TrafficSettings.SetShare(hours, 12, 100);
+        var noon = TrafficSettings.StepOf(12);
+        TrafficSettings.SetShare(hours, noon, 100);
 
-        Assert.Equal(100d, hours[12], 3);
+        Assert.Equal(100d, hours[noon], 3);
         Assert.Equal(100d, hours.Sum(), 3);
-        Assert.All(hours.Where((_, index) => index != 12), hour => Assert.Equal(0d, hour, 3));
+        Assert.All(hours.Where((_, index) => index != noon), hour => Assert.Equal(0d, hour, 3));
     }
 
     [Fact]
     public void A_flat_curve_shares_the_remainder_when_the_other_hours_were_empty()
     {
-        var hours = new double[TrafficSettings.Hours];
+        var hours = new double[TrafficSettings.Steps];
         TrafficSettings.SetShare(hours, 8, 31);
 
         Assert.Equal(31d, hours[8], 3);
         Assert.Equal(100d, hours.Sum(), 3);
-        Assert.All(hours.Where((_, index) => index != 8), hour => Assert.Equal(3d, hour, 3));
+        var share = (100d - 31d) / (TrafficSettings.Steps - 1);
+        Assert.All(hours.Where((_, index) => index != 8), hour => Assert.Equal(share, hour, 3));
+    }
+
+    [Fact]
+    public void An_hourly_curve_spreads_across_ten_minute_steps()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "megablock-tests", Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(directory);
+            var hour = new double[TrafficSettings.Hours];
+            hour[7] = 100;
+            var curve = string.Join(",", hour);
+            File.WriteAllText(
+                Path.Combine(directory, "city.json"),
+                "{\"version\":1,\"width\":8,\"height\":8,\"placements\":[],\"traffic\":{\"toWork\":[" + curve + "]}}");
+
+            var loaded = ProjectStore.Load(directory).Session.City.Traffic;
+            var start = TrafficSettings.StepOf(7);
+            Assert.Equal(100d, loaded.ToWork.Skip(start).Take(TrafficSettings.StepsPerHour).Sum(), 3);
+            Assert.All(
+                loaded.ToWork.Skip(start).Take(TrafficSettings.StepsPerHour),
+                step => Assert.Equal(100d / TrafficSettings.StepsPerHour, step, 3));
+            Assert.Equal(0d, loaded.ToWork[0], 3);
+        }
+        finally
+        {
+            if (Directory.Exists(directory))
+                Directory.Delete(directory, recursive: true);
+        }
     }
 
     [Fact]
