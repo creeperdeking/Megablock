@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "referenceCommit": "ea14c74a99e3e7c7352d0d5207b1a1490a1e7610",
+  "cityComparison": "NOT_MEASURED",
+  "analytical": {
+    "pointQueueAreaVehSeconds": 972000,
+    "pointQueuePeakVehicles": 540,
+    "pointQueueRecoverySeconds": 1800,
+    "raisedServiceAreaVehSeconds": 194400,
+    "areaReduction": 0.8,
+    "midIntervalDrainAreaVehSeconds": 6000,
+    "bprExtraSecondsAtSaturation1": 15,
+    "bprVehicleSeconds": 9000,
+    "twoLinkFreeFlowSeconds": 55.296,
+    "serialDownstreamMeteredArea": 0,
+    "starvedMergeMeteredArea": 0
+  },
+  "candidateVersusD": {
+    "exposureError": null,
+    "delayError": null,
+    "completionError": null,
+    "bottleneckRecall": null,
+    "rankCorrelation": null
+  },
+  "runtime": {
+    "fixtureSuite": "StrategicStudyTests plus TrafficRegistryTests, Debug, 18 tests, 625 ms wall on the manifest host. This is not a city loading time.",
+    "candidateCCity": null,
+    "ltmCold3ElapsedSeconds": 1153.0209923,
+    "note": "Do not divide the retained LTM day by a fixture time and call the quotient a speedup."
+  }
+}

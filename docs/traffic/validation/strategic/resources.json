@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "role": "Screening catalogue. Rates are nominal capacities, not measured LTM grants.",
+  "kinds": [
+    {"id": "link-send:{link}", "units": "veh/s", "capacity": "link CapacityPerHour / 3600"},
+    {"id": "link-recv:{link}", "units": "veh/s", "capacity": "link CapacityPerHour / 3600"},
+    {"id": "left:{incomingLink}", "units": "veh/s", "capacity": "left green * 1 lane * 1800 veh/h / 3600"},
+    {"id": "through:{incomingLink}", "units": "veh/s", "capacity": "through green * 2 lanes * 1800 veh/h / 3600"}
+  ],
+  "rules": [
+    "Opposing approaches stay separate resources even when they share a phase.",
+    "Commodities on one resource share that resource's budget.",
+    "A storage figure is a spillback screen, not extra receiving capacity.",
+    "Bands are heuristics: below 0.6 low, 0.6-0.85 moderate, 0.85-1 vulnerable, above 1 overloaded. Ratio 1 is vulnerable. Zero service with demand is NO_SERVICE_WITH_DEMAND."
+  ],
+  "signalArmCheck": {
+    "fixture": "TrafficFixtures.SignalArms",
+    "green": 0.4,
+    "leftVehPerSecond": 0.2,
+    "throughVehPerSecond": 0.4
+  },
+  "metropolitanCatalogue": "NOT_MEASURED",
+  "junction55": "NOT_MEASURED",
+  "junction39": "NOT_MEASURED"
+}

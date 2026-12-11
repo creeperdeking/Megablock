@@ -71,4 +71,16 @@ The gameplay validation registry specifies metrics, tolerance formulas, scenario
 - Run normal regressions and appropriate opt-in benchmarks; state revision, input hashes, actual step, run scope, repeats, timing boundaries, allocation and measurement limitations. Report pending/held/stranded stock and unserviceable demand; do not equate complete outbound simulation with full-day activity traffic.
 - Prefer a bounded investigation with an explicit decision. Do not defer core gameplay features indefinitely to refine solver realism. Do not add a new model solely to resolve differences between numerical approximations.
 
-Current next milestone: Stage 6F performance and release verification for the LTM10 weekday. Keep full-day results provisional while runtime, overnight carryover and statistical origin accuracy remain under review. Then congestion-aware routing and highway infrastructure. See docs/traffic/validation/README.md for the permanent gameplay scenarios.
+### Strategic screening models (experimental)
+
+Prefer the least computationally expensive traffic representation that produces credible aggregate delays, meaningful activity accessibility and actionable infrastructure constraints. The mixed multicommodity LTM remains the only production road engine. Static assignment, time-aligned free-flow profiles, independent point queues and the semi-dynamic point-queue loader are experiments. They are not a second production solver and they are not empirical ground truth.
+
+- Distinguish unconstrained desired demand, capacity-constrained throughput and spatial congestion. An analytical virtual queue is not physical road occupancy. A predicted overload is not, by itself, a proven cause.
+- Validate improvement decisions and the adverse effects on other traffic. Agreement between two congestion maps is not sufficient.
+- Numerical conservation, legal connectivity, causal travel and arrival-backed returns are mandatory for an engine that claims to load journeys. A diagnostic that does not load journeys must say so. No statistical correction may create capacity, delete vehicles or credit an activity that has not arrived.
+- A strategic model need not reproduce finite-storage spillback everywhere. The omission has to be explicit, measured in the validation library and reflected in the scope of the result. The LTM finite-storage invariants stay as they are.
+- A fixed-input experiment is only a fixed-input experiment. Travel choice, infrastructure and signal-policy changes need their own controlled runs.
+- Do not use the LTM as ground truth for empirical accuracy. Independent calibration remains GP-027 and is not measured.
+- Keep these experiments deterministic and single-threaded, with immutable compiled inputs. Do not parallelize them in order to get a number.
+
+Current next milestone: read the Stage 6F.1–6F.5 recommendation before any production solver change. Full-day LTM results stay provisional while runtime, overnight carryover and statistical origin accuracy are open. Congestion-aware routing and highway infrastructure remain later work. See docs/traffic/validation/README.md and docs/traffic/validation/strategic/README.md.

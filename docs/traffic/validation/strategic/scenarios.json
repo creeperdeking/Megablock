@@ -1,0 +1,92 @@
+[
+  {
+    "id": "GP-S01",
+    "title": "Conditional free-flow propagation",
+    "result": "PASS",
+    "engines": ["B0"],
+    "claim": "CONDITIONAL_FREE_FLOW",
+    "test": "StrategicStudyTests.FreeFlowPropagation",
+    "invariants": "Shifted mass is conserved. Nothing arrives before the free-flow offset. Mass still in transit at midnight is not wrapped into the morning.",
+    "limitations": "Valid only while every capacity constraint is nonbinding. Origin connector time is outside the road profile."
+  },
+  {
+    "id": "GP-S02",
+    "title": "Analytical point queue",
+    "result": "PASS",
+    "engines": ["B"],
+    "claim": "DIAGNOSTIC_ONLY",
+    "test": "StrategicStudyTests.PointQueueRecovery",
+    "invariants": "Nonnegative queue, service at most mu times duration, exact clearance area, closure serves nothing.",
+    "limitations": "One resource. No journey arrivals and no spillback."
+  },
+  {
+    "id": "GP-S03",
+    "title": "Serial screening false positive",
+    "result": "PASS",
+    "engines": ["B", "C"],
+    "claim": "DIAGNOSTIC_ONLY",
+    "test": "StrategicStudyTests.SerialPotentialPressure",
+    "invariants": "A metered upstream discharge does not overload a strictly looser downstream resource.",
+    "limitations": "Independent areas are potential pressure. Their sum is not city delay."
+  },
+  {
+    "id": "GP-S04",
+    "title": "Shared receiver and signal group",
+    "result": "PASS",
+    "engines": ["C"],
+    "claim": "EXOGENOUS_LEGS",
+    "test": "StrategicStudyTests.ProfileSharedAndSignals",
+    "invariants": "One group cap and one receiving cap are shared. Opposing groups are not pooled. Closed service grants nothing.",
+    "limitations": "Proportional mixing is not the LTM's ready-stock allocator."
+  },
+  {
+    "id": "GP-S05",
+    "title": "Synthetic intervention ranking",
+    "result": "CHARACTERIZATION",
+    "engines": ["A", "B", "C"],
+    "claim": "DIAGNOSTIC_ONLY",
+    "test": "StrategicStudyTests.HoldoutAndRanking",
+    "invariants": "A starved merge stays inactive when its cap is raised. Upstream relief reduces upstream delay. A slack corridor does not.",
+    "limitations": "Metropolitan interventions were not run. This is not a citywide rank correlation."
+  },
+  {
+    "id": "GP-S06",
+    "title": "Omitted spillback and locked ring",
+    "result": "NOT_REPRESENTED",
+    "engines": ["C"],
+    "claim": "EXOGENOUS_LEGS",
+    "test": "StrategicStudyTests.ProfileSplitBlockedAndRing",
+    "invariants": "A closed movement serves nothing. Mass in the ring is conserved. Storage exceedance is flagged.",
+    "limitations": "Virtual queues do not block a parallel turn and do not jam a ring. Spatial queue location is not represented."
+  },
+  {
+    "id": "GP-S07",
+    "title": "Arrival-backed toy round trip",
+    "result": "CHARACTERIZATION",
+    "engines": ["C"],
+    "claim": "COMPLETE_DAY_VIRTUAL",
+    "test": "StrategicStudyTests.ProfileRoundTrip",
+    "invariants": "No return leaves before the activity arrival plus the credit delay. A blocked outbound creates no return. One offered vehicle is conserved.",
+    "limitations": "The fixture is one origin and one vehicle. GP-017, GP-018 and the 25-block weekday are not measured on C."
+  },
+  {
+    "id": "GP-S08",
+    "title": "Frozen metropolitan comparison",
+    "result": "NOT_MEASURED",
+    "engines": ["A", "B", "B0", "C", "D"],
+    "claim": "NOT_MEASURED",
+    "test": "StrategicStudyTests.StudyHashAndMetropolitanGap",
+    "invariants": "The retained cold-day export is identified by hash. Missing candidate scores stay NOT_MEASURED rather than zero.",
+    "limitations": "No instrumented LTM binding trace and no candidate-versus-city score in this study."
+  },
+  {
+    "id": "GP-S09",
+    "title": "Held-out corridor pair",
+    "result": "PASS",
+    "engines": ["B", "C"],
+    "claim": "EXOGENOUS_LEGS",
+    "test": "StrategicStudyTests.HoldoutAndRanking",
+    "invariants": "The tight corridor queues and improves when its cap is raised. The slack corridor does not queue and does not improve.",
+    "limitations": "The holdout is a two-corridor fixture, not the 208-block city. It was not fitted to a metropolitan heatmap."
+  }
+]

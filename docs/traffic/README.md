@@ -1,6 +1,6 @@
 # Traffic simulation
 
-Use [the repository policy](../../AGENTS.md), the [scenario registry](validation/scenarios.json) and [validation instructions](validation/README.md) for traffic changes. The [migration report](ltm10-migration.md) supersedes the historical engine decision. See [the full weekday evaluation](stage6d-6e-results.md) for the development decision.
+Use [the repository policy](../../AGENTS.md), the [scenario registry](validation/scenarios.json) and [validation instructions](validation/README.md) for traffic changes. The [migration report](ltm10-migration.md) supersedes the historical engine decision. See [the full weekday evaluation](stage6d-6e-results.md) for the development decision. The [Stage 6F study](stage6f1-6f5-results.md) compares experimental screening models with the LTM and does not replace it.
 
 ## What runs
 

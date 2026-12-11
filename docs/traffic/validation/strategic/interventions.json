@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "declaredBeforeMetropolitanOutcomes": true,
+  "metropolitanRuns": "NOT_MEASURED",
+  "reason": "No binding-resource list was measured on the 208-block day, so no city intervention was selected or run.",
+  "synthetic": [
+    {"id": "ISO_QUEUE", "action": "Service 0.5 veh/s raised to 0.7 veh/s on the 0.8 veh/s pulse.", "result": "Queue area falls from 972000 to 194400 veh·s, an 80% reduction."},
+    {"id": "SERIAL_RELIEVE_DOWNSTREAM", "action": "Downstream cap stays 0.6 while upstream meters at 0.5.", "result": "Independent screen flags the downstream resource. Metered area is 0. Raising it would not be the active fix."},
+    {"id": "SERIAL_EXPOSE_DOWNSTREAM", "action": "Upstream cap raised from 0.5 to 0.9 veh/s against a 0.6 veh/s downstream cap.", "result": "Downstream becomes active. C shows a positive downstream queue."},
+    {"id": "MERGE_RELIEVE_RECEIVER", "action": "Two upstreams meter at 0.2 veh/s into a 0.5 veh/s merge. Merge cap raised to 0.6.", "result": "Metered merge area stays 0. Independent desired flow of 2 veh/s ranks the merge as a large queue. That ranking is a false primary."},
+    {"id": "MERGE_RELIEVE_UPSTREAM", "action": "One upstream cap raised from 0.2 to 0.35 veh/s.", "result": "Upstream queue area falls by more than 1000 veh·s. Regret of picking the merge instead is that upstream benefit."},
+    {"id": "SHARED_RECEIVER", "action": "Two 0.4 veh/s streams into a 0.5 veh/s entrance.", "result": "Each is granted 0.25 veh/s. The entrance moves 50 vehicles in 100 s, not 80."},
+    {"id": "SIGNAL_GROUP", "action": "Two 0.5 veh/s approaches share a 0.4 veh/s group.", "result": "Together they receive 0.4 veh/s. Two separate 0.3 veh/s groups each receive 0.3."},
+    {"id": "FORK_FREE_BRANCH", "action": "Half the flow is committed to a closed turn.", "result": "The open half still departs. C does not let the closed queue block it. Spatial interference is NOT_REPRESENTED."},
+    {"id": "CONTROL_SLACK", "action": "Holdout corridor cap 2.0 veh/s raised to 2.4 against 1.0 veh/s demand.", "result": "Queue area stays 0. No benefit."},
+    {"id": "HOLDOUT_TIGHT", "action": "Holdout corridor cap 0.4 veh/s raised to 0.6 against 1.0 veh/s demand.", "result": "Queue area falls by more than 1000 veh·s."}
+  ]
+}
