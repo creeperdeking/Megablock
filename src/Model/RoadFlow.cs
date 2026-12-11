@@ -35,11 +35,15 @@ public static class RoadFlow
     public const int ThroughLanes = 2;
     public const double BinSeconds = 600d;
 
-    public static FlowCell[] Split(double lengthMeters, double freeSpeed, double capacityPerHour)
+    public static FlowCell[] Split(double lengthMeters, double freeSpeed, double capacityPerHour) =>
+        Split(lengthMeters, freeSpeed, capacityPerHour, TargetCellMeters);
+
+    public static FlowCell[] Split(double lengthMeters, double freeSpeed, double capacityPerHour, double targetCellMeters)
     {
         if (lengthMeters <= 1d || freeSpeed <= 0d)
             return Array.Empty<FlowCell>();
-        var count = Math.Max(1, (int)Math.Ceiling(lengthMeters / TargetCellMeters));
+        var target = targetCellMeters > 1d ? targetCellMeters : TargetCellMeters;
+        var count = Math.Max(1, (int)Math.Ceiling(lengthMeters / target));
         var length = lengthMeters / count;
         var capacity = Math.Max(0d, capacityPerHour) / 3600d;
         var cells = new FlowCell[count];

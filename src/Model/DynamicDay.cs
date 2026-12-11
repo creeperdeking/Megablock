@@ -130,7 +130,7 @@ public sealed class DynamicProgress
     public void AdvanceTo(int completed) => Volatile.Write(ref _completed, completed);
 }
 
-public static class DynamicDay
+public static partial class DynamicDay
 {
     public static double ThroughBudget(double green, double dt) => Math.Max(0d, green) * Math.Max(0d, dt);
 
@@ -332,49 +332,90 @@ public static class DynamicDay
         }
     }
 
+    private sealed class MatchedBindings
+    {
+        public bool OutboundOnly { get; init; }
+        public bool RecordGrants { get; init; }
+        public double[]? DirectFraction { get; init; }
+        public Dictionary<int, (int Link, double Fraction)[]>[]? OutSplits { get; init; }
+        public Dictionary<int, (int Link, double Fraction)[]>[]? BackSplits { get; init; }
+    }
+
+    private readonly struct GrantNote
+    {
+        public GrantNote(int link, int next, bool queue, double amount)
+        {
+            Link = link;
+            Next = next;
+            Queue = queue;
+            Amount = amount;
+        }
+
+        public int Link { get; }
+        public int Next { get; }
+        public bool Queue { get; }
+        public double Amount { get; }
+    }
+
+    private readonly struct ArrivalNote
+    {
+        public ArrivalNote(int destination, byte purpose, byte leg, double amount)
+        {
+            Destination = destination;
+            Purpose = purpose;
+            Leg = leg;
+            Amount = amount;
+        }
+
+        public int Destination { get; }
+        public byte Purpose { get; }
+        public byte Leg { get; }
+        public double Amount { get; }
+    }
+
     private sealed class Simulator
     {
         private readonly TrafficDemandResult _demand;
         private readonly TrafficSettings _settings;
-        private readonly RoutePlan _plan;
-        private readonly Network _net;
+        internal readonly RoutePlan _plan;
+        internal readonly Network _net;
         private readonly GreenTable _greens;
         private readonly int _warmupBins;
         private readonly int _delayBins;
-        private readonly List<Packet>[] _road;
+        internal readonly List<Packet>[] _road;
         private readonly List<Packet>[] _next;
-        private readonly List<Packet>[] _queues;
+        internal readonly List<Packet>[] _queues;
         private readonly Dictionary<int, double>[] _parked;
         private readonly Dictionary<int, double>[] _shopDue;
         private readonly Dictionary<int, double>[] _workDue;
-        private readonly double[] _send;
-        private readonly double[] _stock;
-        private readonly double[] _receive;
+        internal readonly double[] _send;
+        internal readonly double[] _stock;
+        internal readonly double[] _receive;
         private readonly double[] _emptyReceive;
         private readonly List<Request> _requestBuffer = new();
         private readonly Dictionary<(int Link, int Group), List<int>> _groups = new();
         private readonly Dictionary<int, List<int>> _targets = new();
         private readonly Stack<List<int>> _indexLists = new();
         private readonly List<double> _scratch = new();
-        private readonly double[] _discharge;
-        private readonly double[] _admitted;
-        private readonly double[] _meters;
-        private readonly double[] _seconds;
-        private readonly double[] _endStock;
+        internal readonly double[] _discharge;
+        internal readonly double[] _admitted;
+        internal readonly double[] _meters;
+        internal readonly double[] _seconds;
+        internal readonly double[] _endStock;
         private readonly double[] _homeByBin;
         private double[]? _leftNow;
         private double[]? _throughNow;
         private bool _useOverride;
         private int _clock;
-        private double _scheduled;
-        private double _home;
-        private double _activity;
+        internal double _scheduled;
+        internal double _home;
+        internal double _activity;
         private double _prior;
         private double _requests;
         private double _released;
-        private double _roundoff;
-        private double _queueSeconds;
-        private int _fallbackSteps;
+        internal double _roundoff;
+        internal double _queueSeconds;
+        internal int _fallbackSteps;
         private long _tourVisits;
         private long _scheduleTicks;
         private long _releaseTicks;
@@ -388,21 +429,24 @@ public static class DynamicDay
         private readonly double[][] _creditSlice = new double[TrafficSettings.Steps][];
         private readonly List<Ready> _ready = new();
         private readonly HashSet<long> _readySet = new();
-        private readonly List<int> _occupied = new();
+        internal readonly List<int> _occupied = new();
         private readonly bool[] _occupiedMark;
         private readonly List<int> _written = new();
         private readonly bool[] _writtenMark;
         private readonly HashSet<int> _fallbackJunctions = new();
-        private readonly List<int> _activeQueues = new();
+        internal readonly List<int> _activeQueues = new();
         private readonly bool[] _queueLive;
         private readonly string? _tracePath;
         private readonly Stopwatch _traceClock = new();
         private readonly RoadPacketObserver? _observe;
+        private readonly MatchedBindings? _bindings;
+        internal readonly List<GrantNote>? _grants;
+        internal readonly List<ArrivalNote>? _arrivals;
         private readonly Dictionary<long, int> _groupOf = new();
         private readonly Dictionary<(int Link, int Group), double> _fallbackExtra = new();
         private const int ReturnCohort = -1;
 
-        public Simulator(TrafficDemandResult demand, TrafficSettings settings, RoutePlan plan, Network net, GreenTable greens, int warmupDays, RoadPacketObserver? observe = null)
+        public Simulator(TrafficDemandResult demand, TrafficSettings settings, RoutePlan plan, Network net, GreenTable greens, int warmupDays, RoadPacketObserver? observe = null, MatchedBindings? bindings = null)
         {
             _demand = demand;
             _settings = settings;
@@ -411,6 +455,12 @@ public static class DynamicDay
             _greens = greens;
             _warmupBins = warmupDays * TrafficSettings.Steps;
             _observe = observe;
+            _bindings = bindings;
+            if (bindings is { RecordGrants: true })
+            {
+                _grants = new List<GrantNote>();
+                _arrivals = new List<ArrivalNote>();
+            }
             _delayBins = settings.ShoppingReturnDelayHours * TrafficSettings.StepsPerHour;
             var tours = Math.Max(1, plan.Tours.Length);
             _parked = new Dictionary<int, double>[tours];
@@ -444,7 +494,7 @@ public static class DynamicDay
             _writtenMark = new bool[net.Cells.Length];
             _occupiedMark = new bool[net.Cells.Length];
             _queueLive = new bool[net.LinkCount];
-            if (Environment.GetEnvironmentVariable("MEGABLOCK_BENCH") == "1")
+            if (bindings == null && Environment.GetEnvironmentVariable("MEGABLOCK_BENCH") == "1")
             {
                 _tracePath = Path.Combine(Path.GetTempPath(), "megablock-day-trace.txt");
                 _traceClock.Start();
@@ -580,6 +630,18 @@ public static class DynamicDay
                 _tourVisits++;
                 _scheduled += slice;
                 var cohort = OutboundCohort(_plan.Tours[tour].Work, bin);
+                var direct = _bindings?.DirectFraction;
+                if (direct != null)
+                {
+                    var immediate = slice * direct[tour];
+                    if (immediate > 1e-15)
+                    {
+                        _activity += immediate;
+                        Add(_parked, tour, cohort, immediate);
+                        NoteArrival(tour, 0, immediate);
+                    }
+                }
+
                 foreach (var (link, fraction) in _plan.Tours[tour].Depart)
                     Enqueue(link, tour, 0, cohort, slice * fraction);
             }
@@ -587,6 +649,8 @@ public static class DynamicDay
 
         private void ReleaseReturns(int bin, int clock)
         {
+            if (_bindings is { OutboundOnly: true })
+                return;
             var day = bin / TrafficSettings.Steps;
             var tours = _creditTours[clock];
             var slices = _creditSlice[clock];
@@ -754,6 +818,7 @@ public static class DynamicDay
         {
             _clock = clock;
             _useOverride = false;
+            _grants?.Clear();
             foreach (var cell in _occupied)
             {
                 var stock = _stock[cell];
@@ -789,7 +854,10 @@ public static class DynamicDay
                     waiting.Amount -= grant;
                     _queues[request.Link][request.Slot] = waiting;
                     if (grant > 0d)
+                    {
+                        NoteGrant(request.Link, -1, true, grant);
                         Place(request.Link, waiting.Tour, waiting.Leg, waiting.Cohort, grant, record);
+                    }
                 }
                 else
                 {
@@ -799,6 +867,7 @@ public static class DynamicDay
                     if (grant <= 0d)
                         continue;
                     var link = _net.CellLink[request.Cell];
+                    NoteGrant(link, riding.Next, false, grant);
                     if (record >= 0)
                     {
                         var slot = link * TrafficSettings.Steps + record;
@@ -1286,6 +1355,29 @@ public static class DynamicDay
                 Array.Clear(slots);
         }
 
+        private void NoteGrant(int link, int next, bool queue, double amount)
+        {
+            if (_grants == null || amount <= 0d)
+                return;
+            _grants.Add(new GrantNote(link, next, queue, amount));
+        }
+
+        private (int Link, double Fraction)[]? ResolveSplit(int tour, int leg, int node)
+        {
+            var route = _plan.Tours[tour];
+            if (_bindings == null)
+            {
+                var own = leg == 0 ? route.OutAt : route.BackAt;
+                return own.TryGetValue(node, out var found) ? found : null;
+            }
+
+            var tables = leg == 0 ? _bindings.OutSplits : _bindings.BackSplits;
+            var block = leg == 0 ? route.Activity : route.Home;
+            if (tables != null && (uint)block < (uint)tables.Length && tables[block] != null && tables[block]!.TryGetValue(node, out var shared))
+                return shared;
+            return null;
+        }
+
         private void Place(int link, int tour, int leg, int cohort, double amount, int record)
         {
             if (amount <= 1e-15 || (uint)link >= (uint)_net.LinkCount || _net.LinkFirst[link] < 0)
@@ -1296,9 +1388,9 @@ public static class DynamicDay
 
             if (record >= 0)
                 _admitted[link * TrafficSettings.Steps + record] += amount;
-            var choices = leg == 0 ? _plan.Tours[tour].OutAt : _plan.Tours[tour].BackAt;
             var node = _demand.Graph.Links[link].To;
-            if (!choices.TryGetValue(node, out var split) || split.Length == 0)
+            var split = ResolveSplit(tour, leg, node);
+            if (split == null || split.Length == 0)
             {
                 Put(_net.LinkFirst[link], new Packet { Tour = tour, Leg = leg, Next = -1, Cohort = cohort, Amount = amount });
                 return;
@@ -1315,8 +1407,19 @@ public static class DynamicDay
                 Put(_net.LinkFirst[link], new Packet { Tour = tour, Leg = leg, Next = -1, Cohort = cohort, Amount = amount * (1d - covered) });
         }
 
+        private void NoteArrival(int tour, int leg, double amount)
+        {
+            if (_arrivals == null || amount <= 0d)
+                return;
+            var route = _plan.Tours[tour];
+            var destination = leg == 0 ? route.Activity : route.Home;
+            _arrivals.Add(new ArrivalNote(destination, (byte)(route.Work ? 0 : 1), (byte)leg, amount));
+        }
+
         private void Arrive(int tour, int leg, int cohort, double amount, int record)
         {
+            if (amount > 0d)
+                NoteArrival(tour, leg, amount);
             if (leg == 0)
             {
                 _activity += amount;
@@ -1387,7 +1490,7 @@ public static class DynamicDay
                 _endStock[_net.CellLink[cell] * TrafficSettings.Steps + record] += Stock(_road[cell]);
         }
 
-        private double RoadStock()
+        internal double RoadStock()
         {
             var total = 0d;
             foreach (var packets in _road)
@@ -1395,7 +1498,7 @@ public static class DynamicDay
             return total;
         }
 
-        private double QueueStock()
+        internal double QueueStock()
         {
             var total = 0d;
             foreach (var packets in _queues)
@@ -1479,5 +1582,201 @@ public static class DynamicDay
 
             packets.Add(packet);
         }
+
+        internal void Seed(int cell, int tour, int leg, int next, double amount)
+        {
+            if (amount <= 1e-15 || (uint)cell >= (uint)_road.Length)
+                return;
+            Add(_road[cell], new Packet { Tour = tour, Leg = leg, Next = next, Cohort = 0, Amount = amount });
+            if (!_occupiedMark[cell])
+            {
+                _occupiedMark[cell] = true;
+                _occupied.Add(cell);
+            }
+
+            _stock[cell] = Stock(_road[cell]);
+        }
+
+        internal void InjectQueue(int link, int tour, int leg, double amount)
+        {
+            if (amount <= 1e-15)
+                return;
+            _scheduled += amount;
+            Enqueue(link, tour, leg, 0, amount);
+        }
+
+        internal void InjectArrival(int tour, int leg, double amount, int step)
+        {
+            if (amount <= 1e-15)
+                return;
+            var bin = step / _net.StepsPerBin;
+            var record = bin >= _warmupBins ? bin - _warmupBins : -1;
+            _scheduled += amount;
+            Arrive(tour, leg, 0, amount, record);
+        }
     }
+
+    private static void UseGreens(GreenTable table, double[][] left, double[][] through)
+    {
+        table.Left = left;
+        table.Through = through;
+        table.Failure = null;
+    }
+
+    private static Simulator StartSimulator(TrafficDemandResult demand, TrafficSettings settings, RoutePlan plan, double[][] left, double[][] through, MatchedBindings bindings)
+    {
+        var net = Network.Build(demand);
+        var greens = GreenTable.Build(demand, settings, net);
+        UseGreens(greens, left, through);
+        return new Simulator(demand, settings, plan, net, greens, 0, null, bindings);
+    }
+
+    private static void SeedCell(Simulator sim, int cell, int tour, int leg, int next, double amount) =>
+        sim.Seed(cell, tour, leg, next, amount);
+
+    private static void SortOccupied(Simulator sim) => sim._occupied.Sort();
+
+    private static void InjectQueued(Simulator sim, int link, int tour, int leg, double amount) =>
+        sim.InjectQueue(link, tour, leg, amount);
+
+    private static void InjectArrived(Simulator sim, int tour, int leg, double amount, int step) =>
+        sim.InjectArrival(tour, leg, amount, step);
+
+    private static int LinkOfCell(Simulator sim, int cell) => sim._net.CellLink[cell];
+
+    private static int FirstCell(Simulator sim, int link) => sim._net.LinkFirst[link];
+
+    private static double StockAt(Simulator sim, int cell) =>
+        (uint)cell < (uint)sim._stock.Length ? sim._stock[cell] : 0d;
+
+    private static double SendAt(Simulator sim, int cell) =>
+        (uint)cell < (uint)sim._send.Length ? sim._send[cell] : 0d;
+
+    private static double ReceiveAt(Simulator sim, int cell) =>
+        (uint)cell < (uint)sim._receive.Length ? sim._receive[cell] : 0d;
+
+    private static void CopyPackets(Simulator sim, bool queues, List<CommodityView> into)
+    {
+        if (queues)
+        {
+            foreach (var link in sim._activeQueues)
+            {
+                foreach (var packet in sim._queues[link])
+                {
+                    if (packet.Amount <= 0d)
+                        continue;
+                    var route = sim._plan.Tours[packet.Tour];
+                    into.Add(new CommodityView(
+                        -1,
+                        link,
+                        packet.Leg == 0 ? route.Activity : route.Home,
+                        (byte)(route.Work ? 0 : 1),
+                        (byte)packet.Leg,
+                        packet.Next,
+                        packet.Amount));
+                }
+            }
+
+            return;
+        }
+
+        foreach (var cell in sim._occupied)
+        {
+            var link = sim._net.CellLink[cell];
+            foreach (var packet in sim._road[cell])
+            {
+                if (packet.Amount <= 0d)
+                    continue;
+                var route = sim._plan.Tours[packet.Tour];
+                into.Add(new CommodityView(
+                    cell,
+                    link,
+                    packet.Leg == 0 ? route.Activity : route.Home,
+                    (byte)(route.Work ? 0 : 1),
+                    (byte)packet.Leg,
+                    packet.Next,
+                    packet.Amount));
+            }
+        }
+    }
+
+    private static void CopyGrantNotes(Simulator sim, List<GrantView> into)
+    {
+        if (sim._grants == null)
+            return;
+        foreach (var grant in sim._grants)
+            into.Add(new GrantView(grant.Link, grant.Next, grant.Queue, grant.Amount));
+    }
+
+    private static void CopyArrivalNotes(Simulator sim, List<ArrivalView> into)
+    {
+        if (sim._arrivals == null)
+            return;
+        foreach (var note in sim._arrivals)
+            into.Add(new ArrivalView(note.Destination, note.Purpose, note.Leg, note.Amount));
+    }
+
+    private readonly struct SimTotals
+    {
+        public double Scheduled { get; init; }
+        public double Activity { get; init; }
+        public double Home { get; init; }
+        public double Road { get; init; }
+        public double Queued { get; init; }
+        public double Roundoff { get; init; }
+        public double QueueSeconds { get; init; }
+        public int Fallback { get; init; }
+        public int Cells { get; init; }
+        public int Links { get; init; }
+        public int StepsPerBin { get; init; }
+        public double Dt { get; init; }
+        public int RoadPackets { get; init; }
+    }
+
+    private static SimTotals Totals(Simulator sim)
+    {
+        var packets = 0;
+        foreach (var cell in sim._occupied)
+        {
+            foreach (var packet in sim._road[cell])
+            {
+                if (packet.Amount > 0d)
+                    packets++;
+            }
+        }
+
+        return new SimTotals
+        {
+            Scheduled = sim._scheduled,
+            Activity = sim._activity,
+            Home = sim._home,
+            Road = sim.RoadStock(),
+            Queued = sim.QueueStock(),
+            Roundoff = sim._roundoff,
+            QueueSeconds = sim._queueSeconds,
+            Fallback = sim._fallbackSteps,
+            Cells = sim._net.Cells.Length,
+            Links = sim._net.LinkCount,
+            StepsPerBin = sim._net.StepsPerBin,
+            Dt = sim._net.StepSeconds,
+            RoadPackets = packets,
+        };
+    }
+
+    private static double LinkColumn(Simulator sim, int kind, int link, int bin)
+    {
+        var index = link * TrafficSettings.Steps + bin;
+        var source = kind switch
+        {
+            1 => sim._admitted,
+            2 => sim._meters,
+            3 => sim._seconds,
+            4 => sim._endStock,
+            _ => sim._discharge,
+        };
+        return (uint)index < (uint)source.Length ? source[index] : 0d;
+    }
+
+    private static DynamicReport FinishSimulator(Simulator sim, TrafficStamp stamp, double elapsed, double setup) =>
+        sim.Finish(stamp, elapsed, setup);
 }

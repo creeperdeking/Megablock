@@ -225,6 +225,14 @@ public class DestinationRoutingTests
         var abs = new double[graph.Links.Length];
         var oldWork = plan.WorkOut;
         var newWork = new double[graph.Links.Length];
+        var newShop = new double[graph.Links.Length];
+        var newBack = new double[graph.Links.Length];
+        var backSame = 0;
+        var backNoise = 0;
+        var backShift = 0;
+        var backSupport = 0;
+        var backCompared = 0;
+        var backMax = 0d;
         string? example = null;
         foreach (var tour in plan.Tours)
         {
@@ -258,6 +266,21 @@ public class DestinationRoutingTests
                     example = $"tour {tour.Home}->{tour.Activity} node {node} old {Format(split)} policy {Format(policy)}";
             }
 
+            foreach (var (node, split) in tour.BackAt)
+            {
+                backCompared++;
+                var backDiff = Difference(split, routing.Choices(tour.Home, node));
+                backMax = Math.Max(backMax, backDiff.Abs);
+                if (!backDiff.SameSupport)
+                    backSupport++;
+                else if (backDiff.Abs == 0d)
+                    backSame++;
+                else if (backDiff.Abs < 1e-9)
+                    backNoise++;
+                else
+                    backShift++;
+            }
+
             var replay = routing.Replay(graph, tour.Home, tour.Activity, tour.Daily);
             var back = routing.Replay(graph, tour.Activity, tour.Home, tour.Daily);
             arrived += replay.Arrived + back.Arrived;
@@ -267,9 +290,11 @@ public class DestinationRoutingTests
                 unserved += tour.Daily;
             for (var link = 0; link < graph.Links.Length; link++)
             {
-                if (!tour.Work)
-                    continue;
-                newWork[link] += replay.Flow[link];
+                if (tour.Work)
+                    newWork[link] += replay.Flow[link];
+                else
+                    newShop[link] += replay.Flow[link];
+                newBack[link] += back.Flow[link];
             }
         }
 
@@ -280,9 +305,21 @@ public class DestinationRoutingTests
         }
 
         var absSum = 0d;
-        foreach (var value in abs)
-            absSum += value;
-        var note = $"destinations {routing.Destinations} splitError {routing.MaxSplitError:0.000e0} routeCompile {routes.Elapsed.TotalSeconds:0.00}s policyCompile {compile.Elapsed.TotalSeconds:0.00}s tours {plan.Tours.Length} oldMass {oldMass:0.0} arrived {arrived:0.0} zeroRoad {zeroRoad:0.0} lost {lost:0.0} changedService {unserved:0.0} oldVsPolicy same {sameBits} bitNoise {bitNoise} shifted {shifted} support {support} compared {compared} maxDiff {maxDiff:0.000e0} originPairs same {refSame} bitNoise {refNoise} shifted {refShift} support {refSupport} compared {refCompared} workAbs {absSum:0.0} workBase {newMass:0.0} ratio {(newMass <= 0d ? 0d : absSum / newMass):0.0000} example {example}";
+        var shopAbs = 0d;
+        var shopBase = 0d;
+        var backAbs = 0d;
+        var backBase = 0d;
+        for (var link = 0; link < graph.Links.Length; link++)
+        {
+            absSum += abs[link];
+            shopAbs += Math.Abs(newShop[link] - plan.ShopOut[link]);
+            shopBase += plan.ShopOut[link];
+            var oldBack = plan.WorkBack[link] + plan.ShopBack[link];
+            backAbs += Math.Abs(newBack[link] - oldBack);
+            backBase += oldBack;
+        }
+
+        var note = $"destinations {routing.Destinations} splitError {routing.MaxSplitError:0.000e0} routeCompile {routes.Elapsed.TotalSeconds:0.00}s policyCompile {compile.Elapsed.TotalSeconds:0.00}s tours {plan.Tours.Length} oldMass {oldMass:0.0} arrived {arrived:0.0} zeroRoad {zeroRoad:0.0} lost {lost:0.0} changedService {unserved:0.0} oldVsPolicy same {sameBits} bitNoise {bitNoise} shifted {shifted} support {support} compared {compared} maxDiff {maxDiff:0.000e0} originPairs same {refSame} bitNoise {refNoise} shifted {refShift} support {refSupport} compared {refCompared} workAbs {absSum:0.0} workBase {newMass:0.0} ratio {(newMass <= 0d ? 0d : absSum / newMass):0.0000} shopAbs {shopAbs:0.0} shopBase {shopBase:0.0} shopRatio {(shopBase <= 0d ? 0d : shopAbs / shopBase):0.0000} backAbs {backAbs:0.0} backBase {backBase:0.0} backRatio {(backBase <= 0d ? 0d : backAbs / backBase):0.0000} backChoices same {backSame} bitNoise {backNoise} shifted {backShift} support {backSupport} compared {backCompared} maxDiff {backMax:0.000e0} example {example}";
         File.WriteAllText(Path.Combine(Path.GetTempPath(), "megablock-policy.txt"), note);
         Assert.True(routing.Destinations > 0, note);
         Assert.InRange(routing.MaxSplitError, 0d, 1e-6);
