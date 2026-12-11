@@ -551,7 +551,7 @@ public class AggregateCtmTests
     private static PhysicalRunInput Compile(BoulevardGraph graph, TrafficParcel[] parcels, TrafficSettings settings) =>
         PhysicalRunInput.Compile(Solve(graph, parcels, settings), settings);
 
-    private static TrafficDemandResult Quiet(BoulevardGraph graph, int blocks)
+    internal static TrafficDemandResult Quiet(BoulevardGraph graph, int blocks)
     {
         var parcels = new TrafficParcel[blocks];
         for (var index = 0; index < blocks; index++)
@@ -610,7 +610,7 @@ public class AggregateCtmTests
         new[] { (0, 0), (1, 1), (2, 3) },
         3, 10, 30);
 
-    private static BoulevardGraph Diamond(bool equal, bool blockFirst = false)
+    internal static BoulevardGraph Diamond(bool equal, bool blockFirst = false)
     {
         var edges = new List<(int, int, double, double, double)>();
         void Add(int from, int to, double capacity)
@@ -643,7 +643,7 @@ public class AggregateCtmTests
             2, 10, 30);
     }
 
-    private static (BoulevardGraph Graph, int Incoming, int Through, int Left) SignalArms()
+    internal static (BoulevardGraph Graph, int Incoming, int Through, int Left) SignalArms()
     {
         var edges = new List<(int, int, double, double, double)>();
         void Both(int from, int to)

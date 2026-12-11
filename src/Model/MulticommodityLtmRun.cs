@@ -51,6 +51,7 @@ public sealed class MulticommodityLtmRun : IOutboundRun
     public long CalendarBytes => _pending.Bytes;
     public long HistoryBytes => _links.HistoryBytes;
     public long Guards => _links.Guards;
+    public int JunctionEvaluations => _nodes.JunctionEvaluations;
     public double MaxExcess => _links.MaxExcess;
     public double MaxKeyResidual { get; private set; }
     public double MaxEligibilityError { get; private set; }
@@ -370,6 +371,7 @@ public sealed class MulticommodityLtmRun : IOutboundRun
         _clock.Stop();
         return _series with {
             CompletedBins = CompletedBins, Scheduled = _scheduled, Arrivals = _arrived, Road = _road, Queued = _queued,
+            FallbackSteps = _nodes.FallbackSteps,
             MaxResidual = _maxResidual, QueueVehicleSeconds = _series.Time.Total.LegacyRawQueueSeconds,
             ElapsedSeconds = _clock.Elapsed.TotalSeconds, ScheduleSeconds = Seconds(_scheduleTicks),
             PhysicsSeconds = PhysicsSeconds, CommodityVisits = _visits, NodeRequests = _nodes.Visits,
