@@ -169,6 +169,10 @@ public class LinkTransmissionTests
         Near(10d, Point(report.TraceDownstream, 6));
         Near(100d, report.RoadVehicleSeconds);
         Near(50d, report.QueueVehicleSeconds);
+        Near(50d, report.Time.Total.LegacyRawQueueSeconds);
+        Near(0d, report.Time.Total.QueueVehicleSeconds);
+        Near(0d, report.Time.Total.HeldEndQueueSeconds);
+        Near(100d, report.Time.Total.RoadVehicleSeconds);
         Near(10d, report.BinDischarged[0]);
         Near(report.Links[0].MeanOccupancy(30d), 100d / (30d * 30d));
     }

@@ -64,6 +64,7 @@ public readonly struct ScalarLinkResult
 
 public sealed class ScalarLtmReport
 {
+    public TrafficTimeAccounting Time { get; init; } = null!;
     public string? Failure { get; init; }
     public int GuardHits { get; init; }
     public double Offered { get; init; }
@@ -364,6 +365,7 @@ public sealed class ScalarLtmEngine
         var binEndQueue = new double[_bins];
         string? failure = null;
         var linkCount = _links.Length;
+        var accounting = new TrafficTimeAccounting(_queue.Length, _bins);
 
         for (var step = 0; step < _steps && failure == null; step++)
         {
@@ -491,6 +493,7 @@ public sealed class ScalarLtmEngine
                 break;
 
             mark = Stopwatch.GetTimestamp();
+            var roadEnd = 0d;
             for (var link = 0; link < linkCount; link++)
             {
                 var entering = _admitted[link];
@@ -514,6 +517,7 @@ public sealed class ScalarLtmEngine
                 _nowA[link] = nextAdmitted;
                 _nowB[link] = nextDischarged;
                 var held = nextAdmitted - nextDischarged;
+                roadEnd += held;
                 if (held > _maxInventory[link])
                     _maxInventory[link] = held;
                 // Commit both boundaries together before publishing their shared tick.
@@ -564,13 +568,17 @@ public sealed class ScalarLtmEngine
             if (failure != null)
                 break;
 
+            var queueEnd = 0d;
             for (var source = 0; source < _queue.Length; source++)
             {
                 var link = _sourceLink[source];
+                var available = _queue[source];
                 _queue[source] -= _admitted[link];
                 admittedTotal += _admitted[link];
                 if (_queue[source] < 0d && _queue[source] > -1e-9)
                     _queue[source] = 0d;
+                accounting.Queue(bin, source, _dt, available, _queue[source]);
+                queueEnd += _queue[source];
                 if (_invariants && _queue[source] < -1e-8)
                 {
                     failure = $"Source queue {source} became {_queue[source]} at {time} s.";
@@ -580,6 +588,7 @@ public sealed class ScalarLtmEngine
 
             if (failure != null)
                 break;
+            accounting.Commit(bin, _dt, roadEnd, queueEnd);
             for (var node = 0; node < _nodes.Length; node++)
             {
                 if (_nodes[node].Kind == ScalarNodeKind.Sink)
@@ -639,8 +648,10 @@ public sealed class ScalarLtmEngine
         }
 
         var frequency = Stopwatch.Frequency;
+        accounting.SourceAdmitted = admittedTotal;
         return new ScalarLtmReport
         {
+            Time = accounting,
             Failure = failure,
             GuardHits = guardHits,
             Offered = offered,

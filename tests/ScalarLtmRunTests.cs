@@ -335,14 +335,14 @@ public class ScalarLtmRunTests
         var rawReference = TotalTime(reference);
         var rawCandidate = TotalTime(candidate);
         var rawGap = Math.Abs(rawCandidate - rawReference) / rawReference;
-        var correctedReference = rawReference - reference.Admitted * reference.StepSeconds;
-        var correctedCandidate = rawCandidate - candidate.Admitted * candidate.StepSeconds;
+        var correctedReference = reference.Time.Total.TotalSeconds;
+        var correctedCandidate = candidate.Time.Total.TotalSeconds;
         var timeGap = Math.Abs(correctedCandidate - correctedReference) / correctedReference;
         var queueGap = Math.Abs(PeakEndQueue(candidate) - PeakEndQueue(reference));
         var onset = Math.Abs(FirstPositive(candidate) - FirstPositive(reference));
         var recovery = Math.Abs(FirstClear(candidate, closure) - FirstClear(reference, closure));
         var allowance = candidate.StepSeconds + reference.StepSeconds;
-        note.AppendLine($"dt {candidate.StepSeconds:0.###} closure {closure:0} flowGap {flowGap:P2} rawTimeGap {rawGap:P2} heldTimeGap {timeGap:P2} queueGap {queueGap:G6} onset {onset:0.###}s recovery {recovery:0.###}s allowance {allowance:0.###}s");
+        note.AppendLine($"dt {candidate.StepSeconds:0.###} closure {closure:0} flowGap {flowGap:P2} rawTimeGap {rawGap:P2} trapezoidGap {timeGap:P2} queueGap {queueGap:G6} onset {onset:0.###}s recovery {recovery:0.###}s allowance {allowance:0.###}s rawQ {candidate.Time.Total.LegacyRawQueueSeconds} heldQ {candidate.Time.Total.HeldEndQueueSeconds} trapQ {candidate.Time.Total.QueueVehicleSeconds} road {candidate.Time.Total.RoadVehicleSeconds}");
         if (flowGap > 0.01d)
             rejected.AppendLine($"dt {candidate.StepSeconds} cumulative flow gap {flowGap:P2}");
         if (timeGap > 0.05d)

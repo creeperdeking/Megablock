@@ -4,6 +4,10 @@ namespace Megablock;
 
 public sealed class AggregateReport
 {
+    public TrafficTimeAccounting Time { get; init; } = null!;
+    public double[] BinArrivals { get; init; } = Array.Empty<double>();
+    public double[] EndQueueByLink { get; init; } = Array.Empty<double>();
+    public double[] RoadTime { get; init; } = Array.Empty<double>();
     public bool Failed { get; init; }
     public string Failure { get; init; } = "";
     public bool Cancelled { get; init; }
@@ -71,6 +75,8 @@ public sealed class AggregateReport
 public sealed class AggregateRun
 {
     private readonly PhysicalRunInput _input;
+    private readonly TrafficTimeAccounting _time;
+    private readonly double[] _available, _binArrivals, _endQueue, _roadTime, _startRoad;
     private readonly int _limit;
     private readonly double _timeLimit;
     private readonly bool _detail;
@@ -172,6 +178,14 @@ public sealed class AggregateRun
             Seed(input.InitialStock);
         }
 
+        _time = new TrafficTimeAccounting(input.Queues.Length, TrafficSettings.Steps, _initial);
+        _available = new double[input.Queues.Length];
+        _binArrivals = new double[_arrivals.Length * TrafficSettings.Steps];
+        _endQueue = new double[columns];
+        _roadTime = new double[columns];
+        _startRoad = new double[input.LinkCount];
+        foreach (var cell in _active)
+            _startRoad[input.Cells[cell].Link] += _total[cell];
         _clock.Start();
     }
 
@@ -246,7 +260,10 @@ public sealed class AggregateRun
         mark = Stopwatch.GetTimestamp();
         Integrate(clock, bin);
         _physicsTicks += Stopwatch.GetTimestamp() - mark;
-        var residual = Math.Abs(_scheduled + _initial - (Road() + Queued() + _arrivalTotal + _roundoff));
+        var road = Road();
+        var held = Queued();
+        _time.Commit(bin, _input.StepSeconds, road, held);
+        var residual = Math.Abs(_scheduled + _initial - (road + held + _arrivalTotal + _roundoff));
         if (residual > _maxResidual)
             _maxResidual = residual;
         _step++;
@@ -268,6 +285,10 @@ public sealed class AggregateRun
         _clock.Stop();
         return new AggregateReport
         {
+            Time = _time,
+            BinArrivals = _binArrivals,
+            EndQueueByLink = _endQueue,
+            RoadTime = _roadTime,
             Failed = _failure != null || _input.Failure != null,
             Failure = _failure ?? _input.Failure ?? "",
             Cancelled = _cancelled,
@@ -435,6 +456,7 @@ public sealed class AggregateRun
             if (add <= 1e-15)
                 continue;
             _scheduled += add;
+            _time.Direct += add;
             Arrive(destination, purpose, leg, add);
         }
     }
@@ -453,6 +475,7 @@ public sealed class AggregateRun
         foreach (var queue in _activeQueues)
         {
             var waiting = _queues[queue];
+            _available[queue] = waiting;
             if (waiting > 0d)
                 _queueSeconds += waiting * dt;
         }
@@ -539,7 +562,7 @@ public sealed class AggregateRun
         LimitReceivers();
         Apply(bin);
         SweepStops(current);
-        Commit();
+        Commit(bin);
     }
 
     private void Collect(double[] current)
@@ -743,8 +766,10 @@ public sealed class AggregateRun
             if (request.Queue)
             {
                 _queues[request.Slot] -= grant;
+                _time.SourceAdmitted += grant;
                 if (_queues[request.Slot] <= 1e-15)
                 {
+                    _time.QueueCleanup += Math.Max(0d, _queues[request.Slot]);
                     _roundoff += Math.Max(0d, _queues[request.Slot]);
                     _queues[request.Slot] = 0d;
                 }
@@ -827,7 +852,7 @@ public sealed class AggregateRun
         }
     }
 
-    private void Commit()
+    private void Commit(int bin)
     {
         var other = 1 - _cur;
         var written = _stock[other];
@@ -894,8 +919,11 @@ public sealed class AggregateRun
         for (var index = _activeQueues.Count - 1; index >= 0; index--)
         {
             var queue = _activeQueues[index];
+            var held = _queues[queue] > RoadFlow.RoundoffCutoff ? _queues[queue] : 0d;
+            _time.Queue(bin, queue, _input.StepSeconds, _available[queue], held);
             if (_queues[queue] > RoadFlow.RoundoffCutoff)
                 continue;
+            _time.QueueCleanup += Math.Max(0d, _queues[queue]);
             _roundoff += Math.Max(0d, _queues[queue]);
             _queues[queue] = 0d;
             _queueLive[queue] = false;
@@ -944,7 +972,10 @@ public sealed class AggregateRun
         _arrivalTotal += amount;
         var index = ((destination * 2 + purpose) * 2) + leg;
         if ((uint)index < (uint)_arrivals.Length)
+        {
             _arrivals[index] += amount;
+            _binArrivals[index * TrafficSettings.Steps + _step / _input.StepsPerBin] += amount;
+        }
     }
 
     private void TouchGroup(int link, int group, double amount)
@@ -1004,6 +1035,16 @@ public sealed class AggregateRun
             var model = _input.Cells[cell];
             if (_total[cell] > 0d)
                 _endStock[model.Link * TrafficSettings.Steps + bin] += _total[cell];
+        }
+
+        foreach (var queue in _activeQueues)
+            _endQueue[_input.Queues[queue].Link * TrafficSettings.Steps + bin] += _queues[queue];
+        for (var link = 0; link < _input.LinkCount; link++)
+        {
+            var column = link * TrafficSettings.Steps + bin;
+            _roadTime[column] = TrafficTimeAccounting.Trapezoid(_seconds[column], _input.StepSeconds,
+                _startRoad[link], _endStock[column]);
+            _startRoad[link] = _endStock[column];
         }
     }
 
