@@ -854,7 +854,7 @@ public sealed class ScalarLtmEngine
         return true;
     }
 
-    private static bool TryPieces(RatePiece[][] schedules, string name, out string? failure)
+    internal static bool TryPieces(RatePiece[][] schedules, string name, out string? failure)
     {
         for (var index = 0; index < schedules.Length; index++)
         {
@@ -896,7 +896,7 @@ public sealed class ScalarLtmEngine
         return true;
     }
 
-    private static double Integral(RatePiece[] pieces, double start, double end)
+    internal static double Integral(RatePiece[] pieces, double start, double end)
     {
         var sum = 0d;
         for (var index = 0; index < pieces.Length; index++)
@@ -921,6 +921,11 @@ public sealed class ScalarLtmEngine
             ScalarNodeKind.Sink => _links[node.Upstream].Capacity,
             _ => Math.Min(_links[node.Upstream].Capacity, _links[node.Downstream].Capacity),
         };
+        return ServiceAllowance(capacity, pieces, start, end);
+    }
+
+    internal static double ServiceAllowance(double capacity, RatePiece[] pieces, double start, double end)
+    {
         var covered = 0d;
         var allowance = 0d;
         var span = end - start;

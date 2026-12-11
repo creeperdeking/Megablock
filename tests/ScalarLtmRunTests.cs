@@ -213,6 +213,31 @@ public class ScalarLtmRunTests
     }
 
     [Fact]
+    public void Service_is_integrated_once_at_physical_capacity_across_bin_edges()
+    {
+        var offers = new[] { Rate(0, 620, 1) };
+        var report = Chain(1, offers, new[] {
+            Rate(10, 12, 0), Rate(12, 15, 2), Rate(16, 18, 0.25),
+            Rate(21, 22, 0), Rate(23, 24, 0.5), Rate(598, 600, 0.25),
+        }, 700);
+        Near(3, report.TraceDischarged[2]);
+        Near(3.5, report.TraceDischarged[3]);
+        Near(3.5, report.TraceDischarged[4]);
+        Near(3.5, report.TraceDischarged[119]);
+        Near(5, report.TraceDischarged[120]);
+        Near(620, report.Completed);
+        Near(report.Time.Total.TotalSeconds, report.Time.Bins.Sum(t => t.TotalSeconds));
+
+        var slower = LinkDiagram.Triangular(100, 10, 2, 0.30, 0.5);
+        var built = ChainNodes(2, offers, Array.Empty<RatePiece>(), new[] { Rate(10, 12, 2) });
+        Near(2.5, Run(new[] { Aligned(), slower }, built, 30).TraceDischarged[4]);
+        built.Service[1] = new[] { Rate(1, 3, 0), Rate(2, 5, 1) };
+        Assert.False(Prepare(new[] { Aligned(), slower }, built.Nodes, built.Offers, built.Service,
+            30, out var error, out _));
+        Assert.Contains("overlap", error);
+    }
+
+    [Fact]
     public void Partial_service_windows_limit_only_the_time_they_cover()
     {
         var demand = new[] { Rate(0d, 30d, 1d) };
