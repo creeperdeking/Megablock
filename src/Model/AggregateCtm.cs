@@ -94,6 +94,7 @@ public sealed class AggregateRun
     private readonly List<int> _activeQueues = new();
     private readonly List<int> _touched = new();
     private readonly List<int> _groupTouched = new();
+    private bool[] _fallbackSeen = Array.Empty<bool>();
     private readonly List<int> _targetTouched = new();
     private readonly List<Req> _requests = new();
     private readonly List<GrantView> _grants = new();
@@ -569,15 +570,18 @@ public sealed class AggregateRun
         _override = true;
         Array.Copy(_input.LeftGreen[clock], _leftNow!, _input.LinkCount);
         Array.Copy(_input.ThroughGreen[clock], _throughNow!, _input.LinkCount);
-        var seen = new bool[_input.Demand.Junctions.Length];
+        if (_fallbackSeen.Length < _input.Demand.Junctions.Length)
+            _fallbackSeen = new bool[_input.Demand.Junctions.Length];
+        else
+            Array.Clear(_fallbackSeen);
         foreach (var key in _groupTouched)
         {
             var link = key / 3;
             var node = _input.Demand.Graph.Links[link].To;
             var junction = _input.NodeJunction[node];
-            if (junction < 0 || seen[junction])
+            if (junction < 0 || _fallbackSeen[junction])
                 continue;
-            seen[junction] = true;
+            _fallbackSeen[junction] = true;
             var service = IntersectionModel.PhysicalService(_input.Demand.Junctions[junction], movement =>
                 AssignedPlus(movement, clock));
             foreach (var approach in service)
@@ -872,7 +876,6 @@ public sealed class AggregateRun
             _active.RemoveAt(index);
         }
 
-        _active.Sort();
         _touched.Clear();
         _cur = other;
         _gen += 2;

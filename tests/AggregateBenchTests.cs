@@ -33,11 +33,14 @@ public class AggregateBenchTests
         note.AppendLine(Describe(input));
         Assert.True(input.Failure == null, input.Failure);
         var paired = Pair(input, TrafficSettings.Steps, compareLinksAt: new[] { 0, 143 }, note);
-        var extra = new[] { TimeCandidate(input, TrafficSettings.Steps), TimeCandidate(input, TrafficSettings.Steps) };
-        note.AppendLine($"candidateTimes {paired.CandidateSeconds:0.000} {extra[0].Seconds:0.000} {extra[1].Seconds:0.000}");
-        note.AppendLine($"candidateMedian {Median(paired.CandidateSeconds, extra[0].Seconds, extra[1].Seconds):0.000}");
-        note.AppendLine($"referenceSeconds {paired.ReferenceSeconds:0.000} referencePhysics {paired.ReferencePhysics:0.000}");
-        note.AppendLine($"alloc {extra[0].Allocated} {extra[1].Allocated} gc {extra[0].Collections} workingSet {extra[1].WorkingSet}");
+        var timed = TimeBins(input, TrafficSettings.Steps);
+        var again = TimeCandidate(input, TrafficSettings.Steps);
+        var reference = TimeReference(input, TrafficSettings.Steps);
+        note.AppendLine($"candidateWall {timed.Seconds:0.000} {again.Seconds:0.000} physics {timed.Report.PhysicsSeconds:0.000} {again.Report.PhysicsSeconds:0.000} peakLive {timed.Report.PeakLiveSlots}");
+        note.AppendLine($"candidateMedian {Median(paired.Candidate.PhysicsSeconds, timed.Report.PhysicsSeconds, again.Report.PhysicsSeconds):0.000}");
+        note.AppendLine($"maxBin {timed.BinSeconds.Max():0.000} bin0 {timed.BinSeconds[0]:0.000}");
+        note.AppendLine($"referenceWall {reference.Seconds:0.000} referencePhysics {reference.Physics:0.000} refPeak {reference.Peak}");
+        note.AppendLine($"alloc {again.Allocated} gc {again.Collections} workingSet {again.WorkingSet}");
         var path = Path.Combine(Path.GetTempPath(), "megablock-6c-5x5.txt");
         File.WriteAllText(path, note.ToString());
         Assert.False(paired.Candidate.Failed, paired.Candidate.Failure);
@@ -69,15 +72,17 @@ public class AggregateBenchTests
 
         const int bins = 32;
         var paired = Pair(input, bins, compareLinksAt: new[] { 30, 31 }, note);
-        var extra = new[] { TimeCandidate(input, bins), TimeCandidate(input, bins) };
-        note.AppendLine($"candidateTimes {paired.CandidateSeconds:0.000} {extra[0].Seconds:0.000} {extra[1].Seconds:0.000}");
-        note.AppendLine($"candidateMedian {Median(paired.CandidateSeconds, extra[0].Seconds, extra[1].Seconds):0.000}");
-        note.AppendLine($"candidatePhysics {paired.Candidate.PhysicsSeconds:0.000} {extra[0].Report.PhysicsSeconds:0.000} {extra[1].Report.PhysicsSeconds:0.000}");
-        note.AppendLine($"referenceSeconds {paired.ReferenceSeconds:0.000} referencePhysics {paired.ReferencePhysics:0.000} referenceCompleted {paired.ReferenceCompleted} cancelled {paired.ReferenceCancelled}");
-        note.AppendLine($"alloc {extra[0].Allocated} {extra[1].Allocated} gc {extra[0].Collections}/{extra[1].Collections} workingSet {extra[0].WorkingSet}/{extra[1].WorkingSet}");
-        note.AppendLine($"bin30 refPackets {paired.ReferencePackets[30]} live {paired.Candidate.LiveAtBin[30]}");
-        note.AppendLine($"bin31 refPackets {paired.ReferencePackets[31]} live {paired.Candidate.LiveAtBin[31]}");
-        note.AppendLine($"peakLive {paired.Candidate.PeakLiveSlots} refPeakBinEnd {paired.ReferencePeak}");
+        var timed = TimeBins(input, bins);
+        var again = TimeCandidate(input, bins);
+        var reference = TimeReference(input, bins);
+        note.AppendLine($"candidateWall {timed.Seconds:0.000} {again.Seconds:0.000} physics {timed.Report.PhysicsSeconds:0.000} {again.Report.PhysicsSeconds:0.000} {paired.Candidate.PhysicsSeconds:0.000}");
+        note.AppendLine($"candidateMedian {Median(paired.Candidate.PhysicsSeconds, timed.Report.PhysicsSeconds, again.Report.PhysicsSeconds):0.000}");
+        note.AppendLine($"referenceWall {reference.Seconds:0.000} referencePhysics {reference.Physics:0.000} completed {reference.Completed} cancelled {reference.Cancelled}");
+        note.AppendLine("binSeconds " + string.Join(" ", timed.BinSeconds.Select(static value => value.ToString("0.000"))));
+        note.AppendLine($"alloc {again.Allocated} gc {again.Collections} workingSet {again.WorkingSet}");
+        note.AppendLine($"bin30 refPackets {reference.Packets[30]} live {timed.Report.LiveAtBin[30]}");
+        note.AppendLine($"bin31 refPackets {reference.Packets[31]} live {timed.Report.LiveAtBin[31]}");
+        note.AppendLine($"peakLive {timed.Report.PeakLiveSlots} refPeakBinEnd {reference.Peak}");
         File.WriteAllText(path, note.ToString());
         Assert.False(paired.Candidate.Failed, note.ToString());
         Assert.False(paired.ReferenceCancelled, note.ToString());
@@ -130,6 +135,44 @@ public class AggregateBenchTests
 
         var path = Path.Combine(Path.GetTempPath(), "megablock-6c-resolution.txt");
         File.WriteAllText(path, note.ToString());
+    }
+
+    [Fact]
+    public void City_morning_resolution()
+    {
+        if (Environment.GetEnvironmentVariable("MEGABLOCK_BENCH") != "1")
+            return;
+        var loaded = LoadCity();
+        var city = loaded.Session.City;
+        var demand = TrafficDemand.Compile(city, loaded.Session.Library);
+        var note = new StringBuilder();
+        const int bins = 54;
+        AggregateReport? fine = null;
+        foreach (var (name, target, cap) in new[] { ("R0", 100d, 5d), ("R3", 200d, 14d), ("R5", 400d, 28d) })
+        {
+            var input = PhysicalRunInput.Compile(demand, city.Traffic, new PhysicalOptions
+            {
+                Resolution = new CtmResolution { CellTargetMeters = target, MaxStepSeconds = cap },
+            });
+            var timed = TimeBins(input, bins);
+            var report = timed.Report;
+            fine ??= report;
+            var seconds = 0d;
+            foreach (var value in report.VehicleSeconds)
+                seconds += value;
+            var arrivalGap = (report.Arrivals - fine.Arrivals) / Math.Max(1d, fine.Arrivals);
+            var burden = report.Road + report.Queued;
+            var fineBurden = fine.Road + fine.Queued;
+            var stockGap = (burden - fineBurden) / Math.Max(1d, fineBurden);
+            var fineHours = 0d;
+            foreach (var value in fine.VehicleSeconds)
+                fineHours += value;
+            var hourRel = (seconds - fineHours) / Math.Max(1d, fineHours);
+            note.AppendLine($"{name} dt {report.StepSeconds:0.######} steps {report.StepsPerBin} cells {report.CellCount} completed {report.CompletedBins} wall {timed.Seconds:0.000}s physics {report.PhysicsSeconds:0.000}s arrivals {report.Arrivals:0.000} road {report.Road:0.000} queued {report.Queued:0.000} queueSeconds {report.QueueVehicleSeconds:0.000} roadSeconds {seconds:0.000} residual {report.Residual:0.000e0} arrivalGap {arrivalGap:0.0000} stockGap {stockGap:0.0000} hourGap {hourRel:0.0000} peakLive {report.PeakLiveSlots} maxBin {timed.BinSeconds.Max():0.000} failed {report.Failed}");
+            Assert.False(report.Failed, report.Failure);
+        }
+
+        File.WriteAllText(Path.Combine(Path.GetTempPath(), "megablock-6c-morning.txt"), note.ToString());
     }
 
     private static void Warm()
@@ -209,6 +252,48 @@ public class AggregateBenchTests
         note.AppendLine($"paired candidate {report.ElapsedSeconds:0.000}s physics {report.PhysicsSeconds:0.000}s schedule {report.ScheduleSeconds:0.000}s visits {report.CommodityVisits} requests {report.NodeRequests} transitions {report.TransitionApplies} fallback {report.FallbackSteps} residual {report.MaxResidual:0.000e0}");
         note.AppendLine($"paired reference {finished.ElapsedSeconds:0.000}s physics {finished.PhysicsSeconds:0.000}s schedule {finished.ScheduleSeconds:0.000}s fallback {finished.FallbackSteps} scheduled {finished.Scheduled:0.000} arrivals {finished.ActivityArrivals + finished.HomeArrivals:0.000} road {finished.Road:0.000} queued {finished.Queued:0.000}");
         return new PairResult(report, report.ElapsedSeconds, finished.ElapsedSeconds, finished.PhysicsSeconds, reference.CompletedBins, reference.Cancelled, reference.PacketsAtBin, peak, maxGap);
+    }
+
+    private readonly record struct BinnedRun(AggregateReport Report, double Seconds, double[] BinSeconds);
+
+    private static BinnedRun TimeBins(PhysicalRunInput input, int bins)
+    {
+        var run = AggregateRun.Start(input, bins);
+        var binSeconds = new double[bins];
+        var wall = Stopwatch.StartNew();
+        var binClock = new Stopwatch();
+        for (var bin = 0; bin < bins; bin++)
+        {
+            binClock.Restart();
+            for (var step = 0; step < input.StepsPerBin; step++)
+            {
+                if (!run.Advance())
+                    break;
+            }
+
+            binSeconds[bin] = binClock.Elapsed.TotalSeconds;
+        }
+
+        wall.Stop();
+        return new BinnedRun(run.Finish(), wall.Elapsed.TotalSeconds, binSeconds);
+    }
+
+    private readonly record struct TimedReference(double Seconds, double Physics, int[] Packets, int Peak, bool Cancelled, int Completed);
+
+    private static TimedReference TimeReference(PhysicalRunInput input, int bins)
+    {
+        var wall = Stopwatch.StartNew();
+        var reference = DynamicDay.MatchedReference.Start(input, bins);
+        while (reference.Advance())
+        {
+        }
+
+        wall.Stop();
+        var report = reference.Finish();
+        var peak = 0;
+        foreach (var packets in reference.PacketsAtBin)
+            peak = Math.Max(peak, packets);
+        return new TimedReference(wall.Elapsed.TotalSeconds, report.PhysicsSeconds, reference.PacketsAtBin, peak, reference.Cancelled, reference.CompletedBins);
     }
 
     private readonly record struct TimedRun(AggregateReport Report, double Seconds, long Allocated, string Collections, long WorkingSet);
