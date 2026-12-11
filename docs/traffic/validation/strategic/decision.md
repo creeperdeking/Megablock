@@ -12,4 +12,6 @@ Stage 6F.5A then loaded exogenous city days on C and on D. See `docs/traffic/sta
 
 Do not start Stage 6F.5B, 6F.5C, or 6F.6 from these results. Do not add a solver selector, a highway, or congestion-aware routing. The production engine remains the LTM.
 
+C3, measured after that load, is an OD delay estimator rather than another loader. Its local fits and replays are diagnostic. They do not become the production solution, and they do not authorize endogenous returns or a city investment ranking. See `docs/traffic/validation/strategic/c3-results.md`.
+
 Next evidence, if the study continues: an opt-in LTM binding trace that does not change grants, then a predeclared city intervention set, then a city exogenous C run only if its event count stays far below the LTM slot scan.

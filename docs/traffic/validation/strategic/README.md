@@ -34,6 +34,8 @@ GP-S01 through GP-S09 are listed in `scenarios.json`. The normal suite also runs
 
 Stage 6F.5A measured exogenous city loading. The report is [stage6f5a-results.md](../../stage6f5a-results.md). Full-scale outbound C is performance limited. The binding trace and any causal city score stay `NOT_MEASURED`. Do not start a new endogenous metropolitan LTM day from this study.
 
+C3 is a separate research estimator, documented in [c3-results.md](c3-results.md). It replays a few OD paths through local gate fits. A fit is not a physical grant, a virtual queue is not occupancy, and the LTM remains the production engine. Approximations in that note apply only to explicitly labelled diagnostic estimates. The LTM hard gates are unchanged.
+
 ## Reading a result
 
 - A and B do not pay return credits. A desired return profile is a scenario assumption.

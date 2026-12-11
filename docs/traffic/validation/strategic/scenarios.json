@@ -88,5 +88,45 @@
     "test": "StrategicStudyTests.HoldoutAndRanking",
     "invariants": "The tight corridor queues and improves when its cap is raised. The slack corridor does not queue and does not improve.",
     "limitations": "The holdout is a two-corridor fixture, not the 208-block city. It was not fitted to a metropolitan heatmap."
+  },
+  {
+    "id": "GP-S10",
+    "title": "OD delay and path approximation",
+    "result": "PASS",
+    "engines": ["C3", "B0"],
+    "claim": "ESTIMATOR",
+    "test": "StrategicStudyTests.C3FreeFlowKeepsContinuousTime",
+    "invariants": "Free-flow travel stays on continuous time. A late trip is incomplete at midnight and is not wrapped. An equal-time diamond keeps mass on both branches.",
+    "limitations": "K paths are a sample when the legal tree is larger. This is not a physical trajectory."
+  },
+  {
+    "id": "GP-S11",
+    "title": "Metering and intervention ranking",
+    "result": "PASS",
+    "engines": ["C3"],
+    "claim": "ESTIMATOR",
+    "test": "StrategicStudyTests.C3MeteringRanksTheUpstreamCap",
+    "invariants": "One raw pass loads a downstream gate the upstream cannot feed. Later passes remove that false pressure and rank an upstream cap increase above a wasted downstream increase. A joining stream can make the downstream bind.",
+    "limitations": "The rank is on synthetic exposure. It is not a city investment decision."
+  },
+  {
+    "id": "GP-S12",
+    "title": "Replay consistency and closure",
+    "result": "PASS",
+    "engines": ["C3"],
+    "claim": "ESTIMATOR",
+    "test": "StrategicStudyTests.C3SharesOneCapAndHonorsClosure",
+    "invariants": "Two movements share one receiving budget. A closed signal serves nothing and the mass stays unresolved.",
+    "limitations": "Replay passage can disagree with the local fit. That disagreement is SERVICE_INCONSISTENT_ESTIMATE, not a second physical grant. Spillback is flagged and not simulated."
+  },
+  {
+    "id": "GP-S13",
+    "title": "Bounded metropolitan C3 feasibility",
+    "result": "CHARACTERIZATION",
+    "engines": ["C3", "B0", "D"],
+    "claim": "C3_PERFORMANCE_LIMITED",
+    "test": "StrategicStudyTests.C3ManifestStaysAnEstimator",
+    "invariants": "The manifest names an estimator, keeps NO_SPILLBACK, and does not report a physical city delay error.",
+    "limitations": "The full-scale outbound estimate conserved mass and finished slower than the LTM, above the 10 s target. See c3-results.md. C3 does not replace the LTM."
   }
 ]

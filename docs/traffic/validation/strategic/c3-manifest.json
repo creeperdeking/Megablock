@@ -1,0 +1,7 @@
+{
+  "estimator": true,
+  "spillback": "NO_SPILLBACK",
+  "recommendation": "C3_PERFORMANCE_LIMITED",
+  "productionEngine": "LTM",
+  "note": "C3 is a bounded OD delay estimator. A local fit is not a physical grant, and a virtual queue is not road occupancy."
+}
