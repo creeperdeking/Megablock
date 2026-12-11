@@ -3,7 +3,7 @@ using static Megablock.Tests.CommodityLtmTests;
 
 namespace Megablock.Tests;
 
-public class UrbanLtmTests
+public class UrbanLtmTests(Xunit.Abstractions.ITestOutputHelper output)
 {
     [Theory]
     [InlineData(true, false, 300)]
@@ -42,6 +42,7 @@ public class UrbanLtmTests
             Assert.InRange(run.Boundaries.A[0] - run.Boundaries.B[0], 0, 28 + 1e-9);
         }
         Assert.True(early > 0 && late < early * 0.1, $"early {early} late {late}");
+        output.WriteLine($"Through {early} then {late}, held at source {run.Queues[0] + run.Queues[1]}");
         Assert.True(run.Queues[0] + run.Queues[1] > 100);
         Near(0, run.Arrivals[8]);
         // [210,215] may use space freed by through traffic before 195 s.
@@ -50,6 +51,7 @@ public class UrbanLtmTests
         Assert.True(run.Advance());
         Assert.True(run.Boundaries.Enter[2] > 0);
         Near(space, run.Boundaries.Enter[0]);
+        output.WriteLine($"Reopen admitted {space}, turn discharge {run.Boundaries.Enter[2]}");
         while (run.Advance()) { }
         Near(300, run.Arrivals[4]);
         Near(300, run.Arrivals[8]);
@@ -68,6 +70,8 @@ public class UrbanLtmTests
         }
         var blocked = Test(0);
         var open = Test(3600);
+        foreach (var r in new[] { blocked, open })
+            output.WriteLine($"LTM {link}, arrivals {r.Arrivals}, held {r.Queued}, road {r.Road}, time {r.Time.Total.TotalSeconds}");
         Near(0, blocked.Arrival(2, 0, 0));
         Assert.True(blocked.Arrival(1, 0, 0) > 0);
         Assert.True(blocked.Queued > 0);

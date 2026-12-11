@@ -15,7 +15,8 @@ public sealed class LtmOptions
 
 public readonly record struct LtmWork(long Links, long ActiveLinks, long Reads, long Maturities,
     long EligibleVisits, long QueueVisits, long Requests, long Transitions, int Pending, int Eligible,
-    int Buckets, double Budgets, double Maturity, double Grants, double Commit, double Diagnostics);
+    int Buckets, double Budgets, double Maturity, double Grants, double Commit, double Diagnostics,
+    int FallbackSteps, int JunctionEvaluations);
 
 /// <summary>Cold, outbound link transmission. A slot identifies a destination, purpose,
 /// leg and fixed movement. Eligible labels mix proportionally, without chronological FIFO.</summary>
@@ -193,7 +194,7 @@ public sealed class MulticommodityLtmRun : IOutboundRun
             Work[bin] = new LtmWork((long)_step * _input.LinkCount, _activeLinks, 2L*_step*_open,
                 _pending.Delivered, _visits, _queues, _nodes.Visits, _transitions, Pending, _live.Count,
                 _pending.NonemptyBuckets, Seconds(_budgetTicks), Seconds(_maturityTicks), Seconds(_grantTicks),
-                Seconds(_commitTicks), Seconds(_checkTicks));
+                Seconds(_commitTicks), Seconds(_checkTicks), _nodes.FallbackSteps, _nodes.JunctionEvaluations);
         }
         else if (_options.CheckEveryStep) _checkTicks += Lap(ref mark);
         return true;
@@ -331,6 +332,8 @@ public sealed class MulticommodityLtmRun : IOutboundRun
     }
 
     private void Inspect(int k, double value) => _transit[k] += value;
+
+    internal void VisitPending(Action<int, double> visit) => _pending.Inspect(_step - 1, visit);
 
     private void Check()
     {

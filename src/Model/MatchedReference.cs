@@ -40,7 +40,7 @@ public static partial class DynamicDay
         {
             if (input.Failure != null)
                 throw new InvalidOperationException(input.Failure);
-            if (!input.Resolution.IsStandard)
+            if (input.LinkOnly || !input.Resolution.IsStandard)
                 throw new InvalidOperationException("The matched reference stays on the standard cell length and 5 s cap.");
             var plan = new RoutePlan { Tours = BuildTours(input) };
             var bindings = new MatchedBindings

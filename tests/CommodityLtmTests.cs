@@ -158,6 +158,8 @@ public class CommodityLtmTests
     public void Closed_links_preserve_queues_and_service_validation_is_shared()
     {
         var input = Chain(1, 2, capacity: 0);
+        Assert.Throws<ArgumentException>(() => AggregateRun.Start(input));
+        Assert.Throws<InvalidOperationException>(() => DynamicDay.MatchedReference.Start(input));
         var run = new MulticommodityLtmRun(input, new LtmOptions { Bins = 1, CheckEveryStep = true });
         while (run.Advance()) { }
         var report = run.Finish();
