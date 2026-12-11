@@ -1,3 +1,5 @@
+> Historical snapshot. See the [current solver and acceptance policy](../docs/traffic/README.md).
+
 # Boulevard traffic experiments, stages 7B.4–7D
 
 **Decision — keep the current game solver and defer Stage 6D.** All outbound days completed. At 5 s the new link transmission model (LTM) took 80.33 s against 121.77 s for the refreshed aggregate cell transmission model (R0 CTM). At 10 s it took 30.87 s but almost doubled external waiting relative to L5. All tested LTM steps completed too many trips by 09:00 and recovered too quickly in aggregate against the matched CTM. The report below separates these gameplay differences from the numerical and conservation checks.

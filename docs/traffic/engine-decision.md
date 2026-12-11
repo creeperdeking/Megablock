@@ -1,3 +1,5 @@
+> Historical evidence. The [LTM10 migration](ltm10-migration.md) supersedes the R0 decision, comparison gates and reproduction commands. Run legacy tools only from the archive branch.
+
 # Stage 7D.5 physical engine decision · 11 December 2026
 
 **Use aggregate CTM R0 at 5 seconds for Stage 6D.** This is a provisional engineering target for return accounting. Keep mixed LTM at 5 seconds as the sole alternative. The current game continues to call `DynamicDay.Run`. No production switch or home attribution is part of this decision.

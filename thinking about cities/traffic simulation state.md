@@ -1,3 +1,5 @@
+> Historical snapshot. See the [current solver and acceptance policy](../docs/traffic/README.md).
+
 # Traffic simulation — current state
 
 Handoff for revising the next-step instructions. This describes the code as it is, not a proposal. The previous Stage 4 / Stage 5 specification was written without this repository. Where it disagrees with this note, this note wins.

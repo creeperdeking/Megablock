@@ -1,3 +1,5 @@
+> Historical evidence. The [LTM10 migration](ltm10-migration.md) supersedes the R0 decision, comparison gates and reproduction commands. Run legacy tools only from the archive branch.
+
 # Stage 7D.5 evidence and reproduction
 
 ## Experiment design
