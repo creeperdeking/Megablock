@@ -11,14 +11,24 @@ internal sealed class MaturityCalendar
     private readonly Lane[] _lanes;
     private readonly int[] _head, _next, _owner, _epoch;
     private readonly double[] _mass;
+    private readonly double[]? _residentBySlot;
+    private readonly int[]? _slotLink;
+    private readonly IReadOnlySet<int>? _residentLinks;
     public int Resident { get; private set; }
     public int Peak { get; private set; }
     public long Delivered { get; private set; }
     public long Bytes { get; }
     public int NonemptyBuckets { get; private set; }
 
-    public MaturityCalendar(CommodityDef[] slots, (long Skip, double Fraction)[] forwardLag, long budget)
+    public MaturityCalendar(CommodityDef[] slots, (long Skip, double Fraction)[] forwardLag, long budget,
+        bool trackResidents = false, IReadOnlySet<int>? residentLinks = null)
     {
+        if (trackResidents)
+        {
+            _residentBySlot = new double[slots.Length];
+            _slotLink = slots.Select(slot => slot.Link).ToArray();
+        }
+        _residentLinks = residentLinks;
         _lanes = new Lane[slots.Length];
         var entries = 0;
         var width = 1;
@@ -71,6 +81,7 @@ internal sealed class MaturityCalendar
         else if (_epoch[row] != due)
             throw new InvalidOperationException("Maturity ring would overwrite a pending admission.");
         _mass[row] += amount;
+        if (TrackSlot(slot)) _residentBySlot![slot] += amount;
     }
 
     public void Mature(int step, Action<int, double> release)
@@ -85,6 +96,7 @@ internal sealed class MaturityCalendar
             if (_epoch[row] != step)
                 throw new InvalidOperationException($"Maturity epoch {_epoch[row]} encountered at {step}.");
             release(_owner[row], _mass[row]);
+            if (TrackSlot(_owner[row])) _residentBySlot![_owner[row]] -= _mass[row];
             _mass[row] = 0;
             _epoch[row] = -1;
             Resident--;
@@ -104,4 +116,25 @@ internal sealed class MaturityCalendar
             visit(_owner[i], _mass[i]);
         }
     }
+
+    public double InspectSlot(int committedStep, int slot)
+    {
+        if ((uint)slot >= (uint)_lanes.Length)
+            throw new ArgumentOutOfRangeException(nameof(slot));
+        if (TrackSlot(slot)) return _residentBySlot![slot];
+        ref readonly var lane = ref _lanes[slot];
+        double sum = 0;
+        for (int i = 0; i < lane.Length; i++)
+        {
+            var row = lane.Offset + i;
+            if (_epoch[row] < 0) continue;
+            if (_owner[row] != slot || _epoch[row] <= committedStep || !double.IsFinite(_mass[row]) || _mass[row] <= 0)
+                throw new InvalidOperationException("Invalid pending slot mass or epoch.");
+            sum += _mass[row];
+        }
+        return sum;
+    }
+
+    private bool TrackSlot(int slot) => _residentBySlot != null &&
+        (_residentLinks == null || _residentLinks.Contains(_slotLink![slot]));
 }

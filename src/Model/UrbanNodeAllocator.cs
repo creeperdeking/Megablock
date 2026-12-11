@@ -20,14 +20,22 @@ internal sealed class UrbanNodeAllocator
     private readonly int[] _junction;
     private readonly List<int> _touched, _fallback;
     private readonly bool[] _seen;
+    private readonly bool _diagnosticTrace;
+    private readonly IReadOnlySet<int>? _diagnosticLinks;
+    private readonly double[] _traceAfterSignal, _traceAfterService;
+    private readonly bool[]? _fallbackApproach;
+    private double _traceStepSeconds;
     internal int FallbackSteps, JunctionEvaluations;
     internal readonly LinkRequest[] Requests;
     internal int Count;
     internal long Visits;
 
-    public UrbanNodeAllocator(PhysicalRunInput input, LinkDiagram[] links, BoundaryService[] service)
+    public UrbanNodeAllocator(PhysicalRunInput input, LinkDiagram[] links, BoundaryService[] service,
+        bool diagnosticTrace = false, IReadOnlySet<int>? diagnosticLinks = null)
     {
         _input = input;
+        _diagnosticTrace = diagnosticTrace;
+        _diagnosticLinks = diagnosticLinks;
         _groups = new double[links.Length * 3];
         _missing = new double[_groups.Length];
         _left = new double[links.Length];
@@ -36,6 +44,9 @@ internal sealed class UrbanNodeAllocator
         _touched = new List<int>(_groups.Length);
         _fallback = new List<int>(input.Demand.Junctions.Length);
         _seen = new bool[input.Demand.Junctions.Length];
+        _traceAfterSignal = diagnosticTrace ? new double[input.LinkSlots + input.Queues.Length] : Array.Empty<double>();
+        _traceAfterService = diagnosticTrace ? new double[input.LinkSlots + input.Queues.Length] : Array.Empty<double>();
+        _fallbackApproach = diagnosticTrace ? new bool[links.Length] : null;
         Requests = new LinkRequest[input.LinkSlots + input.Queues.Length];
         _receiver = new double[links.Length];
         _allowance = new double[service.Length];
@@ -67,7 +78,11 @@ internal sealed class UrbanNodeAllocator
 
     public void Allocate(int step, int bin, double h, double[] receiving)
     {
+        if (_diagnosticTrace) _traceStepSeconds = h;
         if (_seen.Length > 0) Signals(bin, h);
+        else if (_diagnosticTrace)
+            for (int i = 0; i < Count; i++)
+                if (TraceRequest(Requests[i])) _traceAfterSignal[i] = Requests[i].Amount;
         if (_caps.Length != 0)
         {
             Array.Clear(_allowance);
@@ -82,6 +97,7 @@ internal sealed class UrbanNodeAllocator
             {
                 ref var r = ref Requests[i];
                 if (r.Cap >= 0) r.Amount *= _allowance[r.Cap];
+                if (TraceRequest(r)) _traceAfterService[i] = r.Amount;
             }
         }
         Array.Clear(_receiver);
@@ -101,6 +117,7 @@ internal sealed class UrbanNodeAllocator
 
     private void Signals(int bin, double h)
     {
+        if (_diagnosticTrace) Array.Clear(_fallbackApproach!);
         var left = _input.LeftGreen[bin];
         var through = _input.ThroughGreen[bin];
         for (int i = 0; i < Count; i++)
@@ -127,21 +144,45 @@ internal sealed class UrbanNodeAllocator
         {
             int link = key / 3;
             bool useOverride = _seen[_junction[link]];
+            if (_diagnosticTrace) _fallbackApproach![link] = useOverride;
+            double green = key % 3 == 1
+                ? (useOverride ? _left[link] : left[link])
+                : (useOverride ? _through[link] : through[link]);
             double budget = key % 3 == 1
-                ? DynamicDay.LeftBudget(useOverride ? _left[link] : left[link], h)
-                : DynamicDay.ThroughBudget(useOverride ? _through[link] : through[link], h);
+                ? DynamicDay.LeftBudget(green, h)
+                : DynamicDay.ThroughBudget(green, h);
             _groups[key] = Factor(budget, _groups[key]);
         }
         for (int i = 0; i < Count; i++)
         {
             ref var r = ref Requests[i];
             if (r.Group != 0) r.Amount *= _groups[r.From * 3 + r.Group];
+            if (TraceRequest(r)) _traceAfterSignal[i] = r.Amount;
         }
         foreach (int key in _touched) _groups[key] = _missing[key] = 0;
         foreach (int j in _fallback) _seen[j] = false;
         _touched.Clear();
         _fallback.Clear();
     }
+
+    internal (double Green, double Budget, bool Fallback) TraceSignal(int link, int group, int bin, PhysicalRunInput input)
+    {
+        bool fallback = _fallbackApproach?[link] ?? false;
+        double green = fallback
+            ? group == 1 ? _left[link] : _through[link]
+            : group == 1 ? input.LeftGreen[bin][link] : input.ThroughGreen[bin][link];
+        double budget = group == 1 ? DynamicDay.LeftBudget(green, _traceStepSeconds)
+            : DynamicDay.ThroughBudget(green, _traceStepSeconds);
+        return (green, budget, fallback);
+    }
+
+    internal double TraceAfterSignal(int index) => _traceAfterSignal[index];
+    internal double TraceAfterService(int index) => _caps.Length == 0
+        ? _traceAfterSignal[index] : _traceAfterService[index];
+
+    private bool TraceRequest(in LinkRequest request) => _diagnosticTrace &&
+        (_diagnosticLinks == null || (request.From >= 0 && _diagnosticLinks.Contains(request.From)) ||
+         (request.To >= 0 && _diagnosticLinks.Contains(request.To)));
 
     // Keep callbacks and the existing phase allocator off the ordinary path.
     private void UpdateGreens(int bin, double h)

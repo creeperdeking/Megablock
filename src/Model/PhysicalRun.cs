@@ -27,6 +27,8 @@ public sealed class PhysicalOptions
     public ExogenousOffer[] Offers { get; init; } = Array.Empty<ExogenousOffer>();
     public GreenPatch[] Greens { get; init; } = Array.Empty<GreenPatch>();
     public StockSeed[] Seeds { get; init; } = Array.Empty<StockSeed>();
+    /// <summary>Optional test-only physical lane counts, one per graph link; empty keeps the frozen two-lane geometry.</summary>
+    public int[] LaneCountByLink { get; init; } = Array.Empty<int>();
 }
 
 /// <summary>Fixed vehicles offered in one 10-minute bin. A return's destination is its home block.</summary>
@@ -257,7 +259,7 @@ public sealed class PhysicalRunInput
                 input.NodeJunction[demand.Junctions[j].Node] = j;
         }
         else
-            BuildGeometry(input, options.Resolution, failure);
+            BuildGeometry(input, options.Resolution, options.LaneCountByLink, failure);
         BuildGreens(input, failure);
         foreach (var patch in options.Greens)
         {
@@ -309,9 +311,20 @@ public sealed class PhysicalRunInput
             / occupancy;
     }
 
-    private static void BuildGeometry(PhysicalRunInput input, CtmResolution resolution, List<string> failure)
+    private static void BuildGeometry(PhysicalRunInput input, CtmResolution resolution,
+        int[] laneCountByLink, List<string> failure)
     {
         var graph = input.Demand.Graph;
+        if (laneCountByLink.Length != 0 && laneCountByLink.Length != graph.Links.Length)
+        {
+            failure.Add("A lane-count override must name every graph link.");
+            return;
+        }
+        if (laneCountByLink.Any(lanes => lanes < 1))
+        {
+            failure.Add("Every physical lane-count override must be positive.");
+            return;
+        }
         var cells = new List<FlowCell>();
         var owners = new List<int>();
         input.LinkFirst = new int[graph.Links.Length];
@@ -326,12 +339,15 @@ public sealed class PhysicalRunInput
         {
             var edge = graph.Links[link];
             var speed = edge.TimeSeconds > 1e-9 ? edge.LengthMeters / edge.TimeSeconds : 0d;
-            var parts = RoadFlow.Split(edge.LengthMeters, speed, edge.CapacityPerHour, resolution.CellTargetMeters);
+            var lanes = laneCountByLink.Length == 0 ? RoadFlow.ThroughLanes : laneCountByLink[link];
+            var parts = RoadFlow.Split(edge.LengthMeters, speed, edge.CapacityPerHour,
+                resolution.CellTargetMeters, lanes);
             if (resolution.MatchLinkTriangle && parts.Length > 0 && parts[0].Capacity > 0)
             {
                 var part = parts[0];
                 var triangle = LinkDiagram.Capped(edge.LengthMeters, speed, part.Wave, part.JamDensity, part.Capacity);
-                Array.Fill(parts, FlowCell.Create(part.Length, speed, triangle.Capacity, wave: triangle.WaveSpeed));
+                Array.Fill(parts, FlowCell.CreateForLanes(part.Length, speed, triangle.Capacity,
+                    lanes, wave: triangle.WaveSpeed));
             }
             if (parts.Length == 0)
                 continue;

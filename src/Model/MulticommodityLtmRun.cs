@@ -7,6 +7,8 @@ public sealed class LtmOptions
     public double StepCap { get; init; } = 5;
     public int Bins { get; init; } = TrafficSettings.Steps;
     public bool CheckEveryStep { get; init; }
+    public bool DiagnosticTrace { get; init; }
+    public IReadOnlySet<int>? DiagnosticLinks { get; init; }
     public bool ReverseRequests { get; init; }
     public BoundaryService[] Service { get; init; } = Array.Empty<BoundaryService>();
     // Optional fixture rates indexed by compiled source queue, replacing bin rates.
@@ -31,7 +33,9 @@ public sealed class MulticommodityLtmRun : IOutboundRun
     private readonly AggregateReport _series;
     private readonly int[] _key, _queueKey;
     private readonly double[] _eligible, _eligibleTotal, _held, _available, _source, _transit, _ledger;
+    private readonly double[] _matured, _traceAvailable;
     private readonly List<int> _live, _waiting;
+    private readonly List<int> _traceRequestIndices = new();
     private readonly Stopwatch _clock = new();
     private readonly int _open;
     private int _step, _peak, _peakEligible;
@@ -62,6 +66,8 @@ public sealed class MulticommodityLtmRun : IOutboundRun
     internal ReadOnlySpan<LinkRequest> Requests => _nodes.Requests.AsSpan(0, _nodes.Count);
     internal ReadOnlySpan<double> Eligible => _eligible;
     internal ReadOnlySpan<double> Queues => _source;
+    internal ReadOnlySpan<double> Matured => _matured;
+    internal double TraceAvailableQueue(int queue) => _available[queue];
     private static double Seconds(long ticks) => ticks / (double)Stopwatch.Frequency;
     private static int Key(int destination, byte purpose, byte leg) => destination * 4 + purpose * 2 + leg;
 
@@ -77,22 +83,27 @@ public sealed class MulticommodityLtmRun : IOutboundRun
             if (rates.Length != input.Queues.Length) throw new ArgumentException("Expected one schedule per source.");
             if (!ScalarLtmEngine.TryPieces(rates, "offer", out var error)) throw new ArgumentException(error);
         }
-        _links = new LinkBoundaries(input.Demand.Graph.Links, _options.StepCap);
+        _links = new LinkBoundaries(input.Demand.Graph.Links, _options.StepCap,
+            _options.DiagnosticTrace, _options.DiagnosticLinks);
         int n = input.LinkCount, slots = input.LinkSlots, sources = input.Queues.Length;
         _open = _links.Links.Count(l => !l.Closed);
         int keys = Math.Max(input.Demand.Blocks.Length, input.Demand.Graph.Gates.Length) * 4;
         long bytes = input.EstimatedBytes + _links.HistoryBytes + 512L*n + 96L*slots + 160L*sources
             + 8L * (keys * (Bins + 5) + 3L*n*Bins);
-        _pending = new MaturityCalendar(input.Commodities, _links.Forward, PhysicalRunInput.MemoryCeiling - bytes);
+        _pending = new MaturityCalendar(input.Commodities, _links.Forward,
+            PhysicalRunInput.MemoryCeiling - bytes, _options.DiagnosticTrace, _options.DiagnosticLinks);
         _release = Release;
         _inspect = Inspect;
-        _nodes = new UrbanNodeAllocator(input, _links.Links, _options.Service);
+        _nodes = new UrbanNodeAllocator(input, _links.Links, _options.Service,
+            _options.DiagnosticTrace, _options.DiagnosticLinks);
         _key = input.Commodities.Select(c => Key(c.Destination, c.Purpose, c.Leg)).ToArray();
         _queueKey = input.Queues.Select(c => Key(c.Destination, c.Purpose, c.Leg)).ToArray();
         ValidateTransitions();
         _live = new List<int>(slots);
         _waiting = new List<int>(sources);
         _eligible = new double[slots];
+        _matured = _options.DiagnosticTrace ? new double[slots] : Array.Empty<double>();
+        _traceAvailable = _options.DiagnosticTrace ? new double[input.LinkSlots + input.Queues.Length] : Array.Empty<double>();
         _transit = new double[slots];
         _eligibleTotal = new double[n];
         _held = new double[n];
@@ -148,6 +159,13 @@ public sealed class MulticommodityLtmRun : IOutboundRun
     {
         int bin = CompletedBins;
         if (bin >= _options.Bins) return false;
+        if (_options.DiagnosticTrace)
+        {
+            if (_options.DiagnosticLinks == null) Array.Clear(_matured);
+            else foreach (int link in _options.DiagnosticLinks)
+                Array.Clear(_matured, _input.LinkCommodityStart[link], _input.LinkCommodityCount[link]);
+            _traceRequestIndices.Clear();
+        }
         if (_step == 0) _clock.Start();
         var h = Grid.StepSeconds;
         long mark = Stopwatch.GetTimestamp();
@@ -221,6 +239,8 @@ public sealed class MulticommodityLtmRun : IOutboundRun
     {
         if (_eligible[slot] == 0) _live.Add(slot);
         _eligible[slot] += mass;
+        if (_options.DiagnosticTrace && (_options.DiagnosticLinks == null ||
+            _options.DiagnosticLinks.Contains(_input.Commodities[slot].Link))) _matured[slot] += mass;
     }
 
     private void Request(int bin, double h)
@@ -251,14 +271,37 @@ public sealed class MulticommodityLtmRun : IOutboundRun
         foreach (int k in _live)
         {
             ref readonly var c = ref _input.Commodities[k];
+            int requestIndex = _nodes.Count;
             _nodes.Add(k, c.Link, c.Next, c.SignalGroup, _eligible[k] * _eligibleTotal[c.Link]);
+            if (_options.DiagnosticTrace && (_options.DiagnosticLinks == null ||
+                _options.DiagnosticLinks.Contains(c.Link) || (c.Next >= 0 && _options.DiagnosticLinks.Contains(c.Next))))
+            {
+                _traceAvailable[requestIndex] = _eligible[k];
+                _traceRequestIndices.Add(requestIndex);
+            }
         }
         foreach (int q in _waiting)
         {
             _available[q] = _source[q];
+            int requestIndex = _nodes.Count;
             _nodes.Add(q, -1, _input.Queues[q].Link, 0, _source[q]);
+            if (_options.DiagnosticTrace && (_options.DiagnosticLinks == null ||
+                _options.DiagnosticLinks.Contains(_input.Queues[q].Link)))
+            {
+                _traceAvailable[requestIndex] = _source[q];
+                _traceRequestIndices.Add(requestIndex);
+            }
         }
-        if (_options.ReverseRequests) Array.Reverse(_nodes.Requests, 0, _nodes.Count);
+        if (_options.ReverseRequests)
+        {
+            Array.Reverse(_nodes.Requests, 0, _nodes.Count);
+            if (_options.DiagnosticTrace)
+            {
+                Array.Reverse(_traceAvailable, 0, _nodes.Count);
+                for (int i = 0; i < _traceRequestIndices.Count; i++)
+                    _traceRequestIndices[i] = _nodes.Count - 1 - _traceRequestIndices[i];
+            }
+        }
     }
 
     private void Apply(int bin, double h)
@@ -334,6 +377,49 @@ public sealed class MulticommodityLtmRun : IOutboundRun
     private void Inspect(int k, double value) => _transit[k] += value;
 
     internal void VisitPending(Action<int, double> visit) => _pending.Inspect(_step - 1, visit);
+
+    internal double PendingForSlot(int slot) => _pending.InspectSlot(_step - 1, slot);
+
+    internal void TraceRequests(Action<PhysicalStepRequest> visit)
+    {
+        var requests = Requests;
+        foreach (int index in _traceRequestIndices)
+        {
+            ref readonly var request = ref requests[index];
+            int destination, slot;
+            byte purpose, leg;
+            if (request.From < 0)
+            {
+                var source = _input.Queues[request.Index];
+                destination = source.Destination;
+                purpose = source.Purpose;
+                leg = source.Leg;
+                slot = -1;
+            }
+            else
+            {
+                var commodity = _input.Commodities[request.Index];
+                destination = commodity.Destination;
+                purpose = commodity.Purpose;
+                leg = commodity.Leg;
+                slot = request.Index - _input.LinkCommodityStart[request.From];
+            }
+            double available = _traceAvailable[index];
+            visit(new PhysicalStepRequest(request.From < 0, request.From < 0 ? request.Index : -1,
+                slot, request.From, request.To, request.Group, destination, purpose, leg,
+                available, request.Demand, _nodes.TraceAfterSignal(index),
+                _nodes.TraceAfterService(index),
+                request.Provisional, request.Amount));
+        }
+    }
+
+    internal (double DelayedAdmitted, double DelayedDischarged, double RawSending, double RawReceiving,
+        double Sending, double Receiving) TraceBudgets(int link) =>
+        (_links.DelayedAdmitted[link], _links.DelayedDischarged[link], _links.RawSending[link],
+            _links.RawReceiving[link], _links.Sending[link], _links.Receiving[link]);
+
+    internal (double Green, double Budget, bool Fallback) TraceSignal(int link, int group, int bin) =>
+        _nodes.TraceSignal(link, group, bin, _input);
 
     private void Check()
     {

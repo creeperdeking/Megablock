@@ -10,13 +10,21 @@ internal sealed class LinkBoundaries
     private readonly int[] _offset, _length;
     private readonly double[] _in, _out;
     private readonly long[] _tag;
+    private readonly bool _diagnosticTrace;
+    private readonly IReadOnlySet<int>? _diagnosticLinks;
     public readonly double[] A, B, Sending, Receiving, Uncapped, Enter, Leave;
+    public readonly double[] DelayedAdmitted, DelayedDischarged, RawSending, RawReceiving;
+    public readonly double[] StepExcess;
+    public readonly long[] GuardCounts, StepGuards;
     public long HistoryBytes => 24L * _tag.Length;
     public long Guards { get; private set; }
     public double MaxExcess { get; private set; }
 
-    internal LinkBoundaries(TrafficLink[] edges, double cap)
+    internal LinkBoundaries(TrafficLink[] edges, double cap, bool diagnosticTrace = false,
+        IReadOnlySet<int>? diagnosticLinks = null)
     {
+        _diagnosticTrace = diagnosticTrace;
+        _diagnosticLinks = diagnosticLinks;
         int count = edges.Length;
         Links = new LinkDiagram[count];
         for (int i = 0; i < count; i++)
@@ -58,10 +66,18 @@ internal sealed class LinkBoundaries
         Receiving = new double[count];
         Enter = new double[count];
         Leave = new double[count];
+        DelayedAdmitted = diagnosticTrace ? new double[count] : Array.Empty<double>();
+        DelayedDischarged = diagnosticTrace ? new double[count] : Array.Empty<double>();
+        RawSending = diagnosticTrace ? new double[count] : Array.Empty<double>();
+        RawReceiving = diagnosticTrace ? new double[count] : Array.Empty<double>();
+        StepExcess = diagnosticTrace ? new double[count] : Array.Empty<double>();
+        GuardCounts = diagnosticTrace ? new long[count] : Array.Empty<long>();
+        StepGuards = diagnosticTrace ? new long[count] : Array.Empty<long>();
     }
 
     public void Read(int step)
     {
+        if (_diagnosticTrace) Array.Clear(StepGuards);
         for (int i = 0; i < Links.Length; i++)
         {
             ref readonly var l = ref Links[i];
@@ -71,10 +87,21 @@ internal sealed class LinkBoundaries
             var a = CumulativeHistory.Sample(_in, _tag, offset, length, current, step, Forward[i]);
             var b = CumulativeHistory.Sample(_out, _tag, offset, length, current, step, _backward[i]);
             Uncapped[i] = a - B[i];
+            if (TraceLink(i))
+            {
+                DelayedAdmitted[i] = a;
+                DelayedDischarged[i] = b;
+                RawSending[i] = a - B[i];
+                RawReceiving[i] = b + l.Storage - A[i];
+            }
             if (!LinkBudget.TryCompute(a, B[i], b, A[i], l.Capacity * Grid.StepSeconds, l.Storage,
                 LinkTolerance.Link(A[i], B[i], l.Storage), out var budget, out var guard, out var failure))
                 throw new InvalidOperationException($"Link {i} at step {step}: {failure}");
-            if (guard) Guards++;
+            if (guard)
+            {
+                Guards++;
+                if (TraceLink(i)) { GuardCounts[i]++; StepGuards[i]++; }
+            }
             Sending[i] = budget.Sending;
             Receiving[i] = budget.Receiving;
         }
@@ -83,6 +110,7 @@ internal sealed class LinkBoundaries
     public double Commit(int step, int bin, AggregateReport report)
     {
         var road = 0d;
+        if (_diagnosticTrace) Array.Clear(StepExcess);
         for (int i = 0; i < Links.Length; i++)
         {
             double enter = Enter[i], leave = Leave[i], before = A[i] - B[i];
@@ -90,6 +118,7 @@ internal sealed class LinkBoundaries
             var excess = Math.Max(Math.Max(enter - Receiving[i], leave - Sending[i]),
                 Math.Max(-held, held - Links[i].Storage));
             MaxExcess = Math.Max(MaxExcess, excess);
+            if (TraceLink(i)) StepExcess[i] = excess;
             if (enter < 0 || leave < 0 || !double.IsFinite(held) || excess > LinkTolerance.Link(a, b, Links[i].Storage))
                 throw new InvalidOperationException($"Invalid boundary grant on link {i}, step {step}, excess {excess}.");
             int slot = _offset[i] + (step + 1) % _length[i];
@@ -105,4 +134,7 @@ internal sealed class LinkBoundaries
         }
         return road;
     }
+
+    private bool TraceLink(int link) => _diagnosticTrace &&
+        (_diagnosticLinks == null || _diagnosticLinks.Contains(link));
 }

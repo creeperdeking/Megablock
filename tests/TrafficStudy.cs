@@ -53,8 +53,17 @@ public class TrafficStudy
     public sealed record Series(double[] In, double[] Out, double[] End, double[] Queue,
         double[] Time, double[] Arrivals, double[] Storage, double[] Demand);
 
-    internal static string Folder => Environment.GetEnvironmentVariable("MEGABLOCK_RESULTS")
-        ?? Path.Combine(Path.GetTempPath(), "traffic-" + Environment.ProcessId);
+    internal static string ProjectRoot { get; } = FindProjectRoot();
+    internal static string Folder
+    {
+        get
+        {
+            var configured = Environment.GetEnvironmentVariable("MEGABLOCK_RESULTS");
+            return string.IsNullOrWhiteSpace(configured)
+                ? Path.Combine(Path.GetTempPath(), "traffic-" + Environment.ProcessId)
+                : Path.GetFullPath(configured, ProjectRoot);
+        }
+    }
 
     [Fact]
     public void ColdRun()
@@ -77,7 +86,7 @@ public class TrafficStudy
         Assert.False(warmRun.Finish().Failed);
 
         var clock = Stopwatch.StartNew();
-        var data = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../data"));
+        var data = Path.Combine(ProjectRoot, "data");
         var hash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(Path.Combine(data, "city.json"))));
         var settings = new TrafficSettings();
         TrafficDemandResult demand;
@@ -104,7 +113,9 @@ public class TrafficStudy
         clock.Restart();
         var input = PhysicalRunInput.Compile(demand, settings, options);
         Assert.Null(input.Failure);
-        var run = Start(input, model, bins);
+        bool captureSteps = id.StartsWith("trace", StringComparison.Ordinal);
+        using var stepTrace = captureSteps ? new TrafficStepTrace(input, Folder, name, id) : null;
+        var run = Start(input, model, bins, captureSteps, stepTrace?.Links);
         var setup = clock.Elapsed.TotalSeconds;
         var wall = new double[bins];
         var physics = new double[bins];
@@ -113,14 +124,18 @@ public class TrafficStudy
         var multi = run as MulticommodityLtmRun;
         var histograms = new List<object>();
         bool profile = id.StartsWith("profile", StringComparison.Ordinal);
-        var trace = id.StartsWith("trace", StringComparison.Ordinal) ? new StepTrace(input) : null;
+        var traceSummary = captureSteps ? new StepTrace(input, stepTrace!.Links) : null;
         var before = GC.GetAllocatedBytesForCurrentThread();
         var gc = GC.CollectionCount(0);
         clock.Restart();
         var prior = 0d;
         for (var b = 0; b < bins; b++)
         {
-            while (run.CompletedBins <= b && run.Advance()) trace?.Record(run);
+            while (run.CompletedBins <= b && run.Advance())
+            {
+                traceSummary?.Record(run);
+                stepTrace?.Record(run);
+            }
             wall[b] = clock.Elapsed.TotalSeconds;
             physics[b] = run.PhysicsSeconds - prior;
             prior = run.PhysicsSeconds;
@@ -156,8 +171,8 @@ public class TrafficStudy
             multi?.Grid.ShortestLink, multi?.Guards, multi?.MaxExcess, multi?.MaxEligibilityError, multi?.Reconciliations,
             multi?.MaxKeyResidual, multi?.PeakPending, multi?.PeakEligible, multi?.JunctionEvaluations,
             multi?.HistoryBytes, multi?.CalendarBytes, multi?.Work, histograms,
-            multi?.OfferedByKey, multi?.HeldByKey, r.ArrivalsByKey, trace,
-            lastRequests = trace != null && multi != null
+            multi?.OfferedByKey, multi?.HeldByKey, r.ArrivalsByKey, trace = traceSummary,
+            lastRequests = traceSummary != null && multi != null
                 ? multi.Requests.ToArray().Select(q => new { q.Index, q.From, q.To, q.Group, q.Demand, q.Provisional, q.Amount })
                 : null
         };
@@ -172,7 +187,7 @@ public class TrafficStudy
     }
 
     // Diagnostic runs only. Keep the two solvers on their own physical step clocks.
-    private sealed class StepTrace(PhysicalRunInput input)
+    private sealed class StepTrace(PhysicalRunInput input, IReadOnlySet<int> links)
     {
         private int _step;
         public double[] First { get; } = new double[input.LinkCount];
@@ -186,7 +201,8 @@ public class TrafficStudy
         {
             var link = run as MulticommodityLtmRun;
             double time = ++_step * (link?.Grid.StepSeconds ?? input.StepSeconds);
-            for (int i = 0; i < input.LinkCount; i++)
+            if (time <= 4 * 3600d) return;
+            foreach (int i in links)
             {
                 double stock = 0, capacity;
                 if (link != null)
@@ -206,22 +222,24 @@ public class TrafficStudy
                 Last[i] = time;
             }
             if (link == null) return;
-            foreach (ref readonly var r in link.Requests)
+            link.TraceRequests(request =>
             {
-                if (r.From < 0) continue;
-                int group = 3 * r.From + r.Group;
-                Requested[group] += r.Demand;
-                AfterSignal[group] += r.Provisional;
-                Granted[group] += r.Amount;
-            }
+                if (request.FromLink < 0 || !links.Contains(request.FromLink)) return;
+                int group = 3 * request.FromLink + request.Group;
+                Requested[group] += request.BeforeSignal;
+                AfterSignal[group] += request.AfterSignal;
+                Granted[group] += request.Actual;
+            });
         }
     }
 
-    private static IOutboundRun Start(PhysicalRunInput input, string model, int bins)
+    private static IOutboundRun Start(PhysicalRunInput input, string model, int bins,
+        bool diagnosticTrace = false, IReadOnlySet<int>? diagnosticLinks = null)
     {
         if (input.LinkOnly)
-            return new MulticommodityLtmRun(input, new LtmOptions { Bins = bins, StepCap = int.Parse(model[1..]) });
-        return AggregateRun.Start(input, bins);
+            return new MulticommodityLtmRun(input, new LtmOptions { Bins = bins, StepCap = int.Parse(model[1..]),
+                DiagnosticTrace = diagnosticTrace, DiagnosticLinks = diagnosticLinks });
+        return AggregateRun.Start(input, bins, recordDetail: diagnosticTrace, traceLinks: diagnosticLinks);
     }
 
     private static object Histogram(MulticommodityLtmRun run, int bin)
@@ -246,5 +264,13 @@ public class TrafficStudy
             ready[i] += a;
         }
         return new { bin, limits, pending, mass, eligible, ready };
+    }
+
+    private static string FindProjectRoot()
+    {
+        for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null;
+             directory = directory.Parent)
+            if (File.Exists(Path.Combine(directory.FullName, "Megablock.csproj"))) return directory.FullName;
+        throw new DirectoryNotFoundException("Could not find Megablock.csproj above the test assembly.");
     }
 }

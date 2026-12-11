@@ -11,8 +11,14 @@ public readonly struct FlowCell
     public double Capacity { get; init; }
 
     public static FlowCell Create(double length, double freeSpeed, double capacityPerSecond, double jamPerLane = RoadFlow.JamDensityPerLane, double wave = RoadFlow.WaveSpeed)
+        => CreateForLanes(length, freeSpeed, capacityPerSecond, RoadFlow.ThroughLanes, jamPerLane, wave);
+
+    public static FlowCell CreateForLanes(double length, double freeSpeed, double capacityPerSecond,
+        int lanes, double jamPerLane = RoadFlow.JamDensityPerLane, double wave = RoadFlow.WaveSpeed)
     {
-        var jam = RoadFlow.ThroughLanes * jamPerLane;
+        if (lanes < 1)
+            throw new ArgumentOutOfRangeException(nameof(lanes));
+        var jam = lanes * jamPerLane;
         var triangular = freeSpeed * wave * jam / (freeSpeed + wave);
         var capacity = Math.Min(Math.Max(0d, capacityPerSecond), triangular);
         return new FlowCell
@@ -39,19 +45,25 @@ public static class RoadFlow
     public const double RoundoffCutoff = 1e-8;
 
     public static FlowCell[] Split(double lengthMeters, double freeSpeed, double capacityPerHour) =>
-        Split(lengthMeters, freeSpeed, capacityPerHour, TargetCellMeters);
+        Split(lengthMeters, freeSpeed, capacityPerHour, TargetCellMeters, ThroughLanes);
 
     public static FlowCell[] Split(double lengthMeters, double freeSpeed, double capacityPerHour, double targetCellMeters)
+        => Split(lengthMeters, freeSpeed, capacityPerHour, targetCellMeters, ThroughLanes);
+
+    public static FlowCell[] Split(double lengthMeters, double freeSpeed, double capacityPerHour,
+        double targetCellMeters, int lanes)
     {
         if (lengthMeters <= 1d || freeSpeed <= 0d)
             return Array.Empty<FlowCell>();
+        if (lanes < 1)
+            throw new ArgumentOutOfRangeException(nameof(lanes));
         var target = targetCellMeters > 1d ? targetCellMeters : TargetCellMeters;
         var count = Math.Max(1, (int)Math.Ceiling(lengthMeters / target));
         var length = lengthMeters / count;
         var capacity = Math.Max(0d, capacityPerHour) / 3600d;
         var cells = new FlowCell[count];
         for (var index = 0; index < count; index++)
-            cells[index] = FlowCell.Create(length, freeSpeed, capacity);
+            cells[index] = FlowCell.CreateForLanes(length, freeSpeed, capacity, lanes);
         return cells;
     }
 

@@ -2,6 +2,11 @@ using System.Diagnostics;
 
 namespace Megablock;
 
+internal readonly record struct PhysicalStepRequest(bool Source, int QueueIndex, int Slot,
+    int FromLink, int ToLink, int Group, int Destination, byte Purpose, byte Leg,
+    double Available, double BeforeSignal, double AfterSignal, double AfterService,
+    double BeforeReceiver, double Actual);
+
 public sealed record AggregateReport
 {
     public TrafficTimeAccounting Time { get; init; } = null!;
@@ -88,6 +93,7 @@ public sealed class AggregateRun : IOutboundRun
     private readonly int _limit;
     private readonly double _timeLimit;
     private readonly bool _detail;
+    private readonly IReadOnlySet<int>? _traceLinks;
     private readonly double[][] _stock;
     private readonly int[] _stamp;
     private readonly double[] _total;
@@ -106,12 +112,16 @@ public sealed class AggregateRun : IOutboundRun
     private readonly double[]? _throughNow;
     private readonly List<int> _active = new();
     private readonly List<int> _activeQueues = new();
+    private readonly List<int> _traceRequestIndices = new();
     private readonly List<int> _touched = new();
     private readonly List<int> _groupTouched = new();
     private bool[] _fallbackSeen = Array.Empty<bool>();
     private readonly List<int> _targetTouched = new();
     private readonly List<Req> _requests = new();
     private readonly List<GrantView> _grants = new();
+    private readonly double[] _traceInternal;
+    private readonly (double Stock, double Sending, double Receiving)[] _traceBudget;
+    private readonly double[] _traceBeforeSignal, _traceAfterSignal;
     private readonly double[] _discharge;
     private readonly double[] _admitted;
     private readonly double[] _meters;
@@ -141,7 +151,8 @@ public sealed class AggregateRun : IOutboundRun
     private long _physicsTicks;
     private string? _failure;
 
-    private AggregateRun(PhysicalRunInput input, int maxBins, double timeLimitSeconds, bool recordDetail)
+    private AggregateRun(PhysicalRunInput input, int maxBins, double timeLimitSeconds, bool recordDetail,
+        IReadOnlySet<int>? traceLinks)
     {
         if (input.LinkOnly)
             throw new ArgumentException("Aggregate CTM requires cell geometry.");
@@ -150,12 +161,17 @@ public sealed class AggregateRun : IOutboundRun
         _limit = bins * Math.Max(1, input.StepsPerBin);
         _timeLimit = timeLimitSeconds;
         _detail = recordDetail;
+        _traceLinks = traceLinks;
+        _traceBudget = recordDetail ? new (double,double,double)[input.CellCount] : [];
         var slots = Math.Max(1, input.SlotCount);
         _stock = new[] { new double[slots], new double[slots] };
         _stamp = new int[slots];
         _granted = new double[slots];
         _grantedStamp = new int[slots];
         _total = new double[Math.Max(1, input.CellCount)];
+        _traceInternal = recordDetail ? new double[Math.Max(1, input.CellCount) * 3] : Array.Empty<double>();
+        _traceBeforeSignal = recordDetail ? new double[Math.Max(1, input.LinkSlots + input.Queues.Length)] : Array.Empty<double>();
+        _traceAfterSignal = recordDetail ? new double[Math.Max(1, input.LinkSlots + input.Queues.Length)] : Array.Empty<double>();
         _send = new double[Math.Max(1, input.CellCount)];
         _receive = new double[Math.Max(1, input.CellCount)];
         for (var cell = 0; cell < input.CellCount; cell++)
@@ -211,8 +227,9 @@ public sealed class AggregateRun : IOutboundRun
     public int LiveSlots => _live;
     public string? Failure => _failure;
 
-    public static AggregateRun Start(PhysicalRunInput input, int maxBins = 0, double timeLimitSeconds = 0d, bool recordDetail = false) =>
-        new(input, maxBins, timeLimitSeconds, recordDetail);
+    public static AggregateRun Start(PhysicalRunInput input, int maxBins = 0, double timeLimitSeconds = 0d,
+        bool recordDetail = false, IReadOnlySet<int>? traceLinks = null) =>
+        new(input, maxBins, timeLimitSeconds, recordDetail, traceLinks);
 
     public static AggregateReport Run(PhysicalRunInput input, int maxBins = 0, double timeLimitSeconds = 0d)
     {
@@ -424,6 +441,76 @@ public sealed class AggregateRun : IOutboundRun
         into.AddRange(_grants);
     }
 
+    internal double TraceSlot(int cell, int local) =>
+        _stock[_cur][_input.Cells[cell].SlotBase + local];
+    internal IReadOnlySet<int>? TraceLinks => _traceLinks;
+
+    internal (double Stock, double Sending, double Receiving) TraceCellBudget(int cell) =>
+        _traceBudget[cell];
+
+    internal double TraceInternalFlow(int cell, int group) => _traceInternal[cell * 3 + group];
+
+    internal void TraceRequests(Action<PhysicalStepRequest> visit)
+    {
+        foreach (var index in _traceRequestIndices)
+        {
+            var request = _requests[index];
+            int destination, slot;
+            byte purpose, leg;
+            if (request.Queue)
+            {
+                var source = _input.Queues[request.Slot];
+                destination = source.Destination;
+                purpose = source.Purpose;
+                leg = source.Leg;
+                slot = -1;
+            }
+            else
+            {
+                var local = request.Slot - _input.Cells[_input.LinkFirst[request.Link] + _input.LinkCells[request.Link] - 1].SlotBase;
+                var commodity = _input.Commodities[_input.LinkCommodityStart[request.Link] + local];
+                destination = commodity.Destination;
+                purpose = commodity.Purpose;
+                leg = commodity.Leg;
+                slot = local;
+            }
+            visit(new PhysicalStepRequest(request.Queue, request.Queue ? request.Slot : -1, slot,
+                request.Queue ? -1 : request.Link, request.Queue ? _input.Cells[request.Target].Link : request.Next,
+                request.Group, destination, purpose, leg, request.Amount, _traceBeforeSignal[index],
+                _traceAfterSignal[index], _traceAfterSignal[index], _traceAfterSignal[index],
+                Math.Min(Math.Max(0d, request.Grant), Math.Max(0d, request.Amount))));
+        }
+    }
+
+    internal double TraceQueue(int queue) => _queues[queue];
+    internal double TraceAvailable(int queue) => _available[queue];
+    internal double TraceRoundoff => _roundoff;
+
+    internal (double Admitted, double Discharged) TraceCumulative(int link)
+    {
+        double admitted = 0, discharged = 0;
+        int offset = link * TrafficSettings.Steps;
+        for (int bin = 0; bin < TrafficSettings.Steps; bin++)
+        {
+            admitted += _admitted[offset + bin];
+            discharged += _discharge[offset + bin];
+        }
+        return (admitted, discharged);
+    }
+
+    internal (double Green, double Budget, bool Fallback) TraceSignal(int link, int group, int bin)
+    {
+        if (group == 0) return (0, 0, false);
+        var junction = _input.NodeJunction[_input.Demand.Graph.Links[link].To];
+        var fallback = _override && junction >= 0 && _fallbackSeen[junction];
+        var green = group == 1
+            ? (fallback ? _leftNow![link] : _input.LeftGreen[bin][link])
+            : (fallback ? _throughNow![link] : _input.ThroughGreen[bin][link]);
+        var budget = group == 1 ? DynamicDay.LeftBudget(green, _input.StepSeconds)
+            : DynamicDay.ThroughBudget(green, _input.StepSeconds);
+        return (green, budget, fallback);
+    }
+
     private void Seed(double[] initial)
     {
         var count = Math.Min(initial.Length, _stock[0].Length);
@@ -495,7 +582,14 @@ public sealed class AggregateRun : IOutboundRun
     private void Integrate(int clock, int bin)
     {
         if (_detail)
+        {
             _grants.Clear();
+            if (_traceLinks == null) Array.Clear(_traceInternal);
+            else
+                foreach (int link in _traceLinks)
+                    for (int offset = 0; offset < _input.LinkCells[link]; offset++)
+                        Array.Clear(_traceInternal, (_input.LinkFirst[link] + offset) * 3, 3);
+        }
         var current = _stock[_cur];
         foreach (var cell in _active)
         {
@@ -549,6 +643,11 @@ public sealed class AggregateRun : IOutboundRun
                 {
                     Add(nextBase + local, leaving);
                     actual += leaving;
+                    if (_detail && (_traceLinks == null || _traceLinks.Contains(model.Link)))
+                    {
+                        var group = _input.Commodities[_input.LinkCommodityStart[model.Link] + local].SignalGroup;
+                        _traceInternal[cell * 3 + group] += leaving;
+                    }
                 }
                 else if (leaving > 0d)
                 {
@@ -566,6 +665,15 @@ public sealed class AggregateRun : IOutboundRun
                 _meters[model.Link * TrafficSettings.Steps + bin] += model.Geometry.Length * actual;
         }
 
+        // Commit resets the working budgets before the post-step observer runs.
+        if (_detail)
+        {
+            void Save(int j) => _traceBudget[j] = (_total[j], _send[j], _receive[j]);
+            if (_traceLinks == null)
+                for (int j = 0; j < _input.CellCount; j++) Save(j);
+            else foreach (int i in _traceLinks)
+                for (int j = 0; j < _input.LinkCells[i]; j++) Save(_input.LinkFirst[i] + j);
+        }
         Collect(current);
         _requestCount += _requests.Count;
         ResolveFallback(clock);
@@ -579,6 +687,7 @@ public sealed class AggregateRun : IOutboundRun
     private void Collect(double[] current)
     {
         _requests.Clear();
+        if (_detail) _traceRequestIndices.Clear();
         foreach (var cell in _active)
         {
             var model = _input.Cells[cell];
@@ -608,6 +717,14 @@ public sealed class AggregateRun : IOutboundRun
                     TransitionStart = commodity.TransitionStart,
                     TransitionCount = commodity.TransitionCount,
                 });
+                if (_detail)
+                {
+                    int index = _requests.Count - 1;
+                    _traceBeforeSignal[index] = send * amount / stock;
+                    if ((_traceLinks == null || _traceLinks.Contains(model.Link)) ||
+                        (commodity.Next >= 0 && (_traceLinks == null || _traceLinks.Contains(commodity.Next))))
+                        _traceRequestIndices.Add(index);
+                }
             }
         }
 
@@ -629,6 +746,12 @@ public sealed class AggregateRun : IOutboundRun
                 TransitionStart = queue.TransitionStart,
                 TransitionCount = queue.TransitionCount,
             });
+            if (_detail)
+            {
+                int requestIndex = _requests.Count - 1;
+                _traceBeforeSignal[requestIndex] = amount;
+                if (_traceLinks == null || _traceLinks.Contains(queue.Link)) _traceRequestIndices.Add(requestIndex);
+            }
         }
     }
 
@@ -718,6 +841,9 @@ public sealed class AggregateRun : IOutboundRun
             request.Grant *= scale;
             _requests[index] = request;
         }
+        if (_detail)
+            foreach (var index in _traceRequestIndices)
+                _traceAfterSignal[index] = _requests[index].Grant;
     }
 
     private void LimitReceivers()
