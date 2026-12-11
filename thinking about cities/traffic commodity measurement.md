@@ -1,12 +1,31 @@
 # Dynamic day — commodity measurement
 
-December 2026. This is the result of Stage 6A and Stage 6B from `traffic_simulation_stage_6_commodity_aggregation.md`. It follows `traffic performance.md`. The cell solver was not rewritten. Stages 6C, 6D, 6E, and 6F were not started.
+December 2026. The exact-continuation gate below failed, and the revised destination-routing plan was measured after it. Read the update before the original measurement.
+
+## Update — shared destination policy (6B.2 and 6B.3)
+
+Reference freeze is commit `0c42a8b`. The shared policy is `DestinationRouting` in the working tree after that commit. It is not wired into the day solver. Stages 6C–6F are not started.
+
+The old origin-based split and the new shared policy are the same route on this save. Across 377,029 outbound choice lists on the loaded city (6,480 tours, 208 destination policies):
+
+| Comparison | Same bits | Last-bit noise only | Probability shift ≥ 1e-9 | Different exits |
+|---|---:|---:|---:|---:|
+| Old tour vs shared policy | 299,258 | 77,771 | 0 | 0 |
+| Two old tours, same node and destination | 303,984 | 62,919 | 0 | 0 |
+
+The largest absolute probability gap was 6.7×10⁻¹⁶. Replaying every loaded tour on the shared policy delivered the injected mass on both legs (437,259 arrived, which is twice the 218,629.5 loaded vehicles), with no zero-road transfers and no lost mass. Work-link volumes matched the old `WorkOut` assignment. Policy compile took 0.39 s after a 3.19 s route compile. The tie window is 0.0001 s, the same window as the existing path DAG. Suffix counts use log-sum-exp. A 22-layer grid of 6 equal roads stays uniform past the point where raw path counts leave the exact integer range.
+
+So the 1.8× result was not a different legal route. About one choice in five differs in the last bits of an otherwise identical ratio, because each origin stores `ways[child] / ways[node]` and those path totals differ. The exact-bit signature treats that as a different child, and every node upstream of it becomes a different class. No sampled node had a different set of exits, so a boulevard node is a sufficient routing state on this save. A turn that depended on the incoming approach was not found.
+
+The live record count for the shared policy was not re-measured. The earlier (cell, destination, purpose, leg, next link) figure of about 80,000 on the 05:10 bin remains the best offline estimate, and it was counted on the old solver. The new cell solver has to measure its own records.
+
+The original measurement follows.
 
 The decision is to stop. On the saved city, an exact remaining-split class shrinks the live road records by about 1.8×. The provisional gate was 5×, with 10× preferred. A destination-only key would be about 23×, and that key mixes homes whose downstream forks differ. That mix is the one this stage was written to refuse.
 
 ## 1. What was built
 
-`DynamicDay.Run` is still the production solver and the reference. There is no second solver and no `ReferenceDynamicDay` type. The game still calls this method with one warm-up day. The run stays on a worker thread. The progress bar is the fraction of completed 5-second steps. Scrubbing the clock does not rerun the day.
+`DynamicDay.Run` is still the production solver and the reference. There is no second solver and no `ReferenceDynamicDay` type. The button calls it as one cold day from midnight. The run stays on a worker thread. The progress bar is the fraction of completed 5-second steps. Scrubbing the clock does not rerun the day.
 
 `RouteCommodity.Compile(graph, plan)` interns continuation signatures from the existing per-tour choice lists. It does not change `CompileRoutes`, `PathDag`, gravity, signals, or link flows.
 
