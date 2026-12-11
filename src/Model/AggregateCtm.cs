@@ -326,6 +326,54 @@ public sealed class AggregateRun
         }
     }
 
+    public (int Positive, double Mass, double Largest) StockBands(double[] upper, long[] counts, double[] mass, bool queues)
+    {
+        Array.Clear(counts);
+        Array.Clear(mass);
+        var positive = 0;
+        var total = 0d;
+        var largest = 0d;
+        if (queues)
+        {
+            foreach (var index in _activeQueues)
+                AddBand(_queues[index], upper, counts, mass, ref positive, ref total, ref largest);
+            return (positive, total, largest);
+        }
+
+        var current = _stock[_cur];
+        foreach (var cell in _active)
+        {
+            var model = _input.Cells[cell];
+            var origin = model.SlotBase;
+            for (var local = 0; local < model.SlotCount; local++)
+                AddBand(current[origin + local], upper, counts, mass, ref positive, ref total, ref largest);
+        }
+
+        return (positive, total, largest);
+    }
+
+    private static void AddBand(double amount, double[] upper, long[] counts, double[] mass, ref int positive, ref double total, ref double largest)
+    {
+        if (amount <= 0d)
+            return;
+        positive++;
+        total += amount;
+        if (amount > largest)
+            largest = amount;
+        var band = upper.Length - 1;
+        for (var index = 0; index < upper.Length; index++)
+        {
+            if (amount <= upper[index])
+            {
+                band = index;
+                break;
+            }
+        }
+
+        counts[band]++;
+        mass[band] += amount;
+    }
+
     public void CopyQueues(List<CommodityView> into)
     {
         into.Clear();
@@ -839,7 +887,7 @@ public sealed class AggregateRun
         foreach (var slot in _touched)
         {
             var amount = written[slot];
-            if (amount <= 1e-15)
+            if (amount <= RoadFlow.RoundoffCutoff)
             {
                 _roundoff += Math.Max(0d, amount);
                 written[slot] = 0d;
@@ -869,7 +917,7 @@ public sealed class AggregateRun
                 return;
             }
 
-            if (_total[cell] > 1e-15)
+            if (_total[cell] > RoadFlow.RoundoffCutoff)
                 continue;
             _roundoff += Math.Max(0d, _total[cell]);
             _total[cell] = 0d;
@@ -891,7 +939,7 @@ public sealed class AggregateRun
         for (var index = _activeQueues.Count - 1; index >= 0; index--)
         {
             var queue = _activeQueues[index];
-            if (_queues[queue] > 1e-15)
+            if (_queues[queue] > RoadFlow.RoundoffCutoff)
                 continue;
             _roundoff += Math.Max(0d, _queues[queue]);
             _queues[queue] = 0d;
@@ -913,7 +961,7 @@ public sealed class AggregateRun
             var model = _input.Cells[cell];
             for (var local = 0; local < model.SlotCount; local++)
             {
-                if (current[model.SlotBase + local] > 1e-15)
+                if (current[model.SlotBase + local] > RoadFlow.RoundoffCutoff)
                     count++;
             }
         }

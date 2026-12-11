@@ -175,6 +175,30 @@ public class AggregateBenchTests
         File.WriteAllText(Path.Combine(Path.GetTempPath(), "megablock-6c-morning.txt"), note.ToString());
     }
 
+    [Fact]
+    public void City_r1_morning_and_outbound_day()
+    {
+        if (Environment.GetEnvironmentVariable("MEGABLOCK_BENCH") != "1")
+            return;
+        var loaded = LoadCity();
+        var city = loaded.Session.City;
+        var demand = TrafficDemand.Compile(city, loaded.Session.Library);
+        var note = new StringBuilder();
+        note.AppendLine(Machine());
+        var r1 = PhysicalRunInput.Compile(demand, city.Traffic, new PhysicalOptions
+        {
+            Resolution = new CtmResolution { CellTargetMeters = 100d, MaxStepSeconds = 7d },
+        });
+        Assert.True(r1.Failure == null, r1.Failure);
+        note.AppendLine("R1 morning " + Describe(r1));
+        Observe(r1, 54, new[] { 31, 41, 47, 53 }, note);
+        var day = PhysicalRunInput.Compile(demand, city.Traffic);
+        Assert.True(day.Failure == null, day.Failure);
+        note.AppendLine("R0 day " + Describe(day));
+        Observe(day, TrafficSettings.Steps, new[] { 31, 41, 47, 53, 65, 101, 143 }, note);
+        File.WriteAllText(Path.Combine(Path.GetTempPath(), "megablock-6c-day.txt"), note.ToString());
+    }
+
     private static void Warm()
     {
         var settings = new TrafficSettings();
@@ -252,6 +276,68 @@ public class AggregateBenchTests
         note.AppendLine($"paired candidate {report.ElapsedSeconds:0.000}s physics {report.PhysicsSeconds:0.000}s schedule {report.ScheduleSeconds:0.000}s visits {report.CommodityVisits} requests {report.NodeRequests} transitions {report.TransitionApplies} fallback {report.FallbackSteps} residual {report.MaxResidual:0.000e0}");
         note.AppendLine($"paired reference {finished.ElapsedSeconds:0.000}s physics {finished.PhysicsSeconds:0.000}s schedule {finished.ScheduleSeconds:0.000}s fallback {finished.FallbackSteps} scheduled {finished.Scheduled:0.000} arrivals {finished.ActivityArrivals + finished.HomeArrivals:0.000} road {finished.Road:0.000} queued {finished.Queued:0.000}");
         return new PairResult(report, report.ElapsedSeconds, finished.ElapsedSeconds, finished.PhysicsSeconds, reference.CompletedBins, reference.Cancelled, reference.PacketsAtBin, peak, maxGap);
+    }
+
+    private static readonly double[] StockUpper = { 1e-12, 1e-9, 1e-6, 1e-4, 1e-3, 0.01, 0.1, 1d, 10d, double.PositiveInfinity };
+
+    private static void Observe(PhysicalRunInput input, int bins, int[] sampleAt, StringBuilder note)
+    {
+        var run = AggregateRun.Start(input, bins);
+        var binSeconds = new double[bins];
+        var wall = Stopwatch.StartNew();
+        var binClock = new Stopwatch();
+        var counts = new long[StockUpper.Length];
+        var mass = new double[StockUpper.Length];
+        var queueCounts = new long[StockUpper.Length];
+        var queueMass = new double[StockUpper.Length];
+        for (var bin = 0; bin < bins; bin++)
+        {
+            binClock.Restart();
+            for (var step = 0; step < input.StepsPerBin; step++)
+            {
+                if (!run.Advance())
+                    break;
+            }
+
+            binSeconds[bin] = binClock.Elapsed.TotalSeconds;
+            if (Array.IndexOf(sampleAt, bin) < 0)
+                continue;
+            var road = run.StockBands(StockUpper, counts, mass, queues: false);
+            var queued = run.StockBands(StockUpper, queueCounts, queueMass, queues: true);
+            note.AppendLine($"sample {TrafficSettings.Clock(bin + 1)} road {FormatBands(road, counts, mass)}");
+            note.AppendLine($"sample {TrafficSettings.Clock(bin + 1)} queue {FormatBands(queued, queueCounts, queueMass)}");
+        }
+
+        wall.Stop();
+        var report = run.Finish();
+        var seconds = 0d;
+        foreach (var value in report.VehicleSeconds)
+            seconds += value;
+        var process = Process.GetCurrentProcess();
+        process.Refresh();
+        note.AppendLine($"completed {report.CompletedBins} cancelled {report.Cancelled} failed {report.Failed} {report.Failure}");
+        note.AppendLine($"wall {wall.Elapsed.TotalSeconds:0.000}s physics {report.PhysicsSeconds:0.000}s schedule {report.ScheduleSeconds:0.000}s setup {input.SetupSeconds:0.000}s");
+        note.AppendLine($"arrivals {report.Arrivals:0.000} road {report.Road:0.000} queued {report.Queued:0.000} scheduled {report.Scheduled:0.000} roundoff {report.Roundoff:0.000e0} residual {report.Residual:0.000e0}");
+        note.AppendLine($"queueSeconds {report.QueueVehicleSeconds:0.000} roadSeconds {seconds:0.000} peakLive {report.PeakLiveSlots} maxBin {binSeconds.Max():0.000} workingSet {process.WorkingSet64}");
+        note.AppendLine("binSeconds " + string.Join(" ", binSeconds.Select(static value => value.ToString("0.000"))));
+        Assert.False(report.Failed, report.Failure);
+        Assert.Equal(bins, report.CompletedBins);
+        Assert.True(Math.Abs(report.Residual) <= 1e-4 + 1e-8 * Math.Abs(report.Scheduled), note.ToString());
+    }
+
+    private static string FormatBands((int Positive, double Mass, double Largest) total, long[] counts, double[] mass)
+    {
+        var text = new StringBuilder();
+        text.Append($"positive {total.Positive} mass {total.Mass:0.000} largest {total.Largest:0.000}");
+        var covered = 0d;
+        for (var index = 0; index < counts.Length; index++)
+        {
+            covered += mass[index];
+            var label = double.IsPositiveInfinity(StockUpper[index]) ? "inf" : StockUpper[index].ToString("0e0");
+            text.Append($" | <={label} n {counts[index]} veh {mass[index]:0.000} cum {covered:0.000}");
+        }
+
+        return text.ToString();
     }
 
     private readonly record struct BinnedRun(AggregateReport Report, double Seconds, double[] BinSeconds);

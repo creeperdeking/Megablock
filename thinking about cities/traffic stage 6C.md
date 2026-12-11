@@ -6,7 +6,7 @@ Measured on an Intel Core i5-10210U (1.60 GHz, 8 logical processors), 16 GB RAM,
 
 ## What was added
 
-`PhysicalRunInput.Compile` builds one injection schedule, one signal table, and link-local commodity slots. A commodity is a destination block, a purpose, a leg, and the committed next link (or the sink). `AggregateRun` moves those stocks with the same sending, receiving, signal, and receiver rules as the day solver. `DynamicDay.MatchedReference` plays the same schedule through the per-tour engine with return release turned off. Both stay on fractional vehicles and the 1e-15 cleanup.
+`PhysicalRunInput.Compile` builds one injection schedule, one signal table, and link-local commodity slots. A commodity is a destination block, a purpose, a leg, and the committed next link (or the sink). `AggregateRun` moves those stocks with the same sending, receiving, signal, and receiver rules as the day solver. `DynamicDay.MatchedReference` plays the same schedule through the per-tour engine with return release turned off. Both stay on fractional vehicles. A positive stock at or below 1e-8 is dropped and counted as roundoff.
 
 The production path is unchanged when no matched binding is supplied. Static maps, `Movement.Daily`, BPR, and the run button were not touched.
 
@@ -92,6 +92,30 @@ R3 and R5 both miss the 1% journey band. Road-plus-queue vehicle-hours stay insi
 
 The short-link unit test still forces a smaller step, and a link under 1 m is still rejected. On this city the coarser caps did take effect: R1 runs at 6.897 s, R3 at 13.636 s, R5 at 27.273 s.
 
+### R1 through 09:00
+
+Same cells as R0, 87 steps per bin, dt = 6.897 s. Wall 20.5 s, physics 20.0 s, slowest bin 1.21 s. Against the R0 morning: arrivals 103,551.9 versus 103,541.8 (+0.01%), road stock 20,219 versus 20,268, queue 213 versus 175. Road vehicle-seconds agree to 0.1%. Queue vehicle-seconds are 1.36× (1,140,303 versus 838,880). The road-stock histogram matches R0 at 05:20 and 07:00 and stays within a few stocks of it at 08:00 and 09:00.
+
+### Stock sizes
+
+Positive road stocks, R0. R1 matches these bands until the queue forms. A stock has to exceed 1e-15 to stay.
+
+| At | Stocks | Vehicles | What holds the mass |
+|---|---:|---:|---|
+| 05:20 | 80,448 | 322.8 | Nothing is below 1e-4. 31,872 stocks of at most 0.001 hold 15.5 vehicles. 41,228 stocks between 0.001 and 0.01 hold 136. 7,300 stocks between 0.01 and 0.1 hold 166. Largest stock 0.14. |
+| 08:00 | 80,448 | 9,810.7 | Stocks of at most 0.01 are 19,679 records and 108 vehicles. The mass is 3,964 vehicles in the 0.1–1 band and 4,095 in the 1–10 band. Three stocks exceed 10; the largest is 14.3. |
+| 09:00 | 140,840 | 20,267.8 | Every allocated slot is positive. 70,026 stocks of at most 0.01 hold 183 vehicles. 4,844 stocks between 1 and 10 hold 12,315. Eighteen stocks exceed 10; the largest is 15.0. |
+| 17:00 | 140,660 | 763.5 | 80,268 stocks are at most 1e-12 and sum to nothing measurable. |
+| 24:00 | 139,918 | under 0.001 | 120,721 are at most 1e-12 and 19,188 are at most 1e-9. The reported road total is 0. |
+
+The 80,448 records at 05:20 are small shares, not underflow. The underflow shows up after the peak, once a stock has drained below 1e-12 and the 1e-15 cleanup has not removed it. Queues stay empty until 08:00. At 09:00 the queue is 1,971 stocks and 175 vehicles, largest 2.4.
+
+### One outbound day
+
+R0, all 144 bins, returns left out. Setup 1.73 s, schedule 4.05 s, physics 244.1 s, wall 248.5 s. All 218,629.486 served vehicles arrive. The reported road and queue are empty. Roundoff is 2.5e-7 and the conservation residual is −2.0e-6. Peak live stocks 140,840. Process working set 279 MB.
+
+Bins 30–41 (05:00–07:00) take 1.0–1.8 s. From 08:20 to 11:00 many bins take 3–5 s. The slowest is 5.02 s, ending at 09:40. That is the full allocated table with real mass in it, not the 05:20 tail. There is no evening return wave in this run.
+
 ## Left as they are
 
-Return trips are not released by the aggregate. A return in a fixture is an exogenous offer. There is no arrival attribution back to homes, no LTM, and no change to the button. A full day of Los Angeles was not run and is not estimated here.
+Return trips are not released by the aggregate. A return in a fixture is an exogenous offer. There is no arrival attribution back to homes, no LTM, and no change to the button.

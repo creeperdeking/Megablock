@@ -964,6 +964,7 @@ public static partial class DynamicDay
             {
                 var packets = _road[cell];
                 Merge(packets);
+                Compact(packets);
                 var sum = 0d;
                 for (var index = 0; index < packets.Count; index++)
                     sum += packets[index].Amount;
@@ -1519,7 +1520,7 @@ public static partial class DynamicDay
             var write = 0;
             for (var read = 0; read < packets.Count; read++)
             {
-                if (packets[read].Amount <= 1e-15)
+                if (packets[read].Amount <= RoadFlow.RoundoffCutoff)
                 {
                     _roundoff += Math.Max(0d, packets[read].Amount);
                     continue;

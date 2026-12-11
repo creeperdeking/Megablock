@@ -35,6 +35,9 @@ public static class RoadFlow
     public const int ThroughLanes = 2;
     public const double BinSeconds = 600d;
 
+    /// <summary>A positive stock at or below this value is dropped and counted as roundoff.</summary>
+    public const double RoundoffCutoff = 1e-8;
+
     public static FlowCell[] Split(double lengthMeters, double freeSpeed, double capacityPerHour) =>
         Split(lengthMeters, freeSpeed, capacityPerHour, TargetCellMeters);
 
