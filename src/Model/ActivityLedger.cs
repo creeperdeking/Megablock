@@ -16,11 +16,9 @@ public struct ActivityFlow
 
 public sealed class ActivityReport
 {
-    public TourInventory Start { get; internal set; }
     public TourInventory End { get; internal set; }
     public ActivityFlow Total;
-    public ActivityFlow Window;
-    // Absolute bins include the optional warm day. Purpose zero is work.
+    // One day from midnight. Purpose zero is work.
     public ActivityFlow[][] Flows { get; }
     public TourInventory[] Inventory { get; }
     public double[] SourceGrants { get; }
@@ -104,7 +102,7 @@ internal sealed class ActivityLedger
     }
     private readonly int _horizon;
     private readonly PhysicalRunInput _input;
-    private readonly int _perBin, _start;
+    private readonly int _perBin;
     private int _step, _bin, _pending, _sources;
     private readonly double[] _actual, _assigned, _admitted;
     internal readonly List<Account> Accounts = new();
@@ -114,15 +112,14 @@ internal sealed class ActivityLedger
 
     private static List<T>[] Lists<T>(int n) => Enumerable.Range(0,n).Select(_ => new List<T>()).ToArray();
 
-    internal ActivityLedger(PhysicalRunInput input, LinkBoundaries links, int days, int keys,
+    internal ActivityLedger(PhysicalRunInput input, LinkBoundaries links, int keys,
         Action<BoundaryEvent>? observer, long budget, BoundaryService[] services)
     {
         _input = input;
         _observer = observer;
         Receive = Grant;
         _perBin = links.Grid.StepsPerBin;
-        _start = (days - 1) * TrafficSettings.Steps;
-        int bins = days * TrafficSettings.Steps;
+        int bins = TrafficSettings.Steps;
         Report = new(bins,input.Queues.Length,input.LinkCount,keys);
         _actual = new double[keys];
         _assigned = new double[keys];
@@ -217,9 +214,9 @@ internal sealed class ActivityLedger
         if (shift < 0) throw new ArgumentOutOfRangeException(nameof(settings.ShoppingReturnDelayHours));
         long jobs = input.Tours.Count(t => t.Work);
         long shops = input.Tours.Length - jobs;
-        long shoppingKeys = shops * shop.Count(x => x > 0) * days;
-        long rows = jobs * days * (work.Count(x => x > 0) + back.Count(x => x > 0)) + 2 * shoppingKeys;
-        Report.EstimatedBytes = 160 * (jobs * days + shoppingKeys) + 48 * rows
+        long shoppingKeys = shops * shop.Count(x => x > 0);
+        long rows = jobs * (work.Count(x => x > 0) + back.Count(x => x > 0)) + 2 * shoppingKeys;
+        Report.EstimatedBytes = 160 * (jobs + shoppingKeys) + 48 * rows
             + 64L * width * input.Queues.Length + 256L * input.Tours.Length + 128L * keys;
         if (Report.EstimatedBytes > budget) throw new InvalidOperationException("Activity schedules exceed the run memory budget.");
         _calendar = Lists<Part>(_earliest == null && _bounds == null ? width : _horizon + 1);
@@ -242,10 +239,10 @@ internal sealed class ActivityLedger
             Account? owner = null;
             for (int b = 0; b < bins; b++)
             {
-                int clock = b % 144;
+                int clock = b;
                 if (t.Work && clock == 0 || !t.Work && shop[clock] > 0)
                 {
-                    owner = new(i,t.Work ? b / 144 : b,t);
+                    owner = new(i,t.Work ? 0 : b,t);
                     Accounts.Add(owner);
                     if (t.Work) Report.WorkKeys++; else Report.ShopKeys++;
                 }
@@ -357,6 +354,12 @@ internal sealed class ActivityLedger
             {
                 a.OutQueue -= x;
                 a.Admitted += x;
+                if (_bounds == null && _earliest == null)
+                {
+                    _calendar[(_step+_delay[q]) % _calendar.Length].Add(new(a,x));
+                    _pending++;
+                    continue;
+                }
                 double left = x;
                 while (left > 0)
                 {
@@ -484,11 +487,11 @@ internal sealed class ActivityLedger
         if (left > 0) pool.Unassigned += left;
     }
 
-    private ActivityFlow Sum(int first)
+    private ActivityFlow Sum()
     {
         ActivityFlow sum = default;
         foreach (var purpose in Report.Flows)
-            for (int i = first; i <= _bin; i++)
+            for (int i = 0; i <= _bin; i++)
             {
                 ref var f = ref purpose[i];
                 sum.Offered += f.Offered; sum.Admitted += f.Admitted; sum.Arrived += f.Arrived;
@@ -542,21 +545,11 @@ internal sealed class ActivityLedger
             unassigned += _pools[k].Unassigned;
             Balance(arrivals[k],_assigned[k]+_pools[k].Unassigned,"Arrival claims",offers[k]);
         }
-        var total = Report.Total = Sum(0);
+        var total = Report.Total = Sum();
         var end = Report.End = new(qo,road,parked,unassigned,qb,back,unpaid,future,pending.Sum(),eligible.Sum());
         Balance(total.Offered,end.Live+total.Home,"Tour balance",total.Offered);
         Balance(total.Due,total.Prior+total.Released+unpaid,"Credits",total.Due);
         Balance(total.Offered+total.Released,offers.Sum(),"Physical offers",total.Offered+total.Released);
-        if (endBin)
-        {
-            Report.Inventory[_bin] = end;
-            if (_bin+1 == _start) Report.Start = end;
-        }
-        if (_bin >= _start)
-        {
-            var window = Report.Window = Sum(_start);
-            Balance(Report.Start.Live+window.Offered,end.Live+window.Home,"Window",window.Offered+Report.Start.Live);
-            Balance(Report.Start.Unpaid+window.Due,window.Prior+window.Released+unpaid,"Window credits",window.Due+Report.Start.Unpaid);
-        }
+        if (endBin) Report.Inventory[_bin] = end;
     }
 }

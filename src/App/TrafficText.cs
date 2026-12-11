@@ -89,12 +89,12 @@ public static class TrafficText
         else if (overlay is TrafficOverlay.DynamicFlow or TrafficOverlay.DynamicOccupancy)
         {
             if (day == null || day.Failed)
-                text += "\nRun the LTM outbound preview to see discharge and occupancy.";
+                text += "\nRun the representative weekday to see discharge and occupancy.";
             else
             {
                 var occupancy = day.MeanOccupancy(link, hour);
                 var occupancyText = double.IsNaN(occupancy) ? "no traffic" : occupancy.ToString("P0");
-                text += $"\nOutbound discharge {day.DischargePerHour(link, hour):N0} veh/h, occupancy {occupancyText}";
+                text += $"\nWeekday discharge {day.DischargePerHour(link, hour):N0} veh/h, occupancy {occupancyText}";
             }
         }
 

@@ -62,21 +62,19 @@ public static class TrafficSimulation
 
     public static TrafficReport Run(TrafficDemandResult demand, TrafficSettings settings,
         DynamicProgress? progress = null, Action<BoundaryEvent>? observe = null,
-        TrafficMode mode = TrafficMode.OutboundOnly, int warmupDays = 0)
+        TrafficMode mode = TrafficMode.OutboundOnly)
     {
-        if (warmupDays is < 0 or > 1 || (mode != TrafficMode.ActivityDay && warmupDays != 0))
-            throw new ArgumentOutOfRangeException(nameof(warmupDays));
         var input = PhysicalRunInput.Compile(demand, settings.Snapshot(),
             new PhysicalOptions { ActivityDay = mode == TrafficMode.ActivityDay });
         if (input.Failure != null)
-            return new TrafficReport { Mode = mode, WarmupDays = warmupDays, Stamp = demand.Stamp, Failed = true, Failure = input.Failure };
-        var run = new MulticommodityLtmRun(input, new LtmOptions { Observe = observe, WarmupDays = warmupDays });
-        progress?.Prepare((1 + warmupDays) * TrafficSettings.Steps * run.Grid.StepsPerBin, run.Grid.StepsPerBin);
+            return new TrafficReport { Mode = mode, Stamp = demand.Stamp, Failed = true, Failure = input.Failure };
+        var run = new MulticommodityLtmRun(input, new LtmOptions { Observe = observe });
+        progress?.Prepare(TrafficSettings.Steps * run.Grid.StepsPerBin, run.Grid.StepsPerBin);
         int step = 0;
         while (true)
         {
             if (progress?.Cancelled == true)
-                return new TrafficReport { Mode = mode, WarmupDays = warmupDays, Stamp = demand.Stamp, Cancelled = true };
+                return new TrafficReport { Mode = mode, Stamp = demand.Stamp, Cancelled = true };
             if (!run.Advance()) return run.Finish();
             progress?.AdvanceTo(++step);
         }

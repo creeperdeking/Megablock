@@ -13,7 +13,6 @@ public sealed record TrafficReport
     public double[] RoadTime { get; init; } = Array.Empty<double>();
     public TrafficStamp Stamp { get; init; }
     public TrafficMode Mode { get; init; }
-    public int WarmupDays { get; init; }
     public ActivityReport? Activity { get; init; }
     public double Unserviceable { get; init; }
     public double Intrablock { get; init; }

@@ -7,7 +7,6 @@ internal sealed class LtmOptions
     public double StepCap { get; init; } = 10;
     public Action<BoundaryEvent>? Observe { get; init; }
     public int Bins { get; init; } = TrafficSettings.Steps;
-    public int WarmupDays { get; init; }
     public bool CheckEveryStep { get; init; }
     public bool DiagnosticTrace { get; init; }
     public IReadOnlySet<int>? DiagnosticLinks { get; init; }
@@ -28,9 +27,7 @@ internal sealed class MulticommodityLtmRun
 {
     internal readonly ActivityLedger? Activity;
     private readonly Action<int,double> _offer, _complete;
-    private readonly double[] _cumulativeArrivals;
     private double _offerError, _arrivalError;
-    private double _initial, _startScheduled, _startArrived;
     private readonly PhysicalRunInput _input;
     private readonly LtmOptions _options;
     private readonly LinkBoundaries _links;
@@ -101,11 +98,10 @@ internal sealed class MulticommodityLtmRun
             PhysicalRunInput.MemoryCeiling - bytes, _options.DiagnosticTrace, _options.DiagnosticLinks);
         _offer = Offer;
         _complete = CompleteDirect;
-        if (_options.WarmupDays is < 0 or > 1 || _options.WarmupDays > 0 && !input.ActivityDay ||
-            input.ActivityDay && _options.SourceRates != null) throw new ArgumentException("Invalid day options.");
+        if (input.ActivityDay && _options.SourceRates != null) throw new ArgumentException("Invalid day options.");
         if (input.ActivityDay)
         {
-            Activity = new ActivityLedger(input,_links,1+_options.WarmupDays,keys,_options.Observe,
+            Activity = new ActivityLedger(input,_links,keys,_options.Observe,
                 PhysicalRunInput.MemoryCeiling - bytes - _pending.Bytes,_options.Service);
             bytes += Activity.Report.EstimatedBytes;
         }
@@ -131,7 +127,7 @@ internal sealed class MulticommodityLtmRun
         _ledger = new double[slots];
         _series = new TrafficReport {
             Mode = input.ActivityDay ? TrafficMode.ActivityDay : TrafficMode.OutboundOnly,
-            WarmupDays = _options.WarmupDays, Activity = Activity?.Report,
+            Activity = Activity?.Report,
             Unserviceable = input.Unserviceable, Intrablock = input.Intrablock, PolicyRejected = input.PolicyRejected,
             Stamp = input.Demand.Stamp, LinkCount = n, LinkSlots = slots, SlotCount = slots, StepSeconds = Grid.StepSeconds,
             LimitingLink = Grid.ShortestLink, StepsPerBin = Grid.StepsPerBin, EstimatedBytes = bytes + _pending.Bytes,
@@ -140,7 +136,6 @@ internal sealed class MulticommodityLtmRun
             Admitted = new double[n*Bins], Discharge = new double[n*Bins], RoadTime = new double[n*Bins],
             ArrivalsByKey = new double[keys], BinArrivals = new double[keys*Bins], LiveAtBin = new int[Bins]
         };
-        _cumulativeArrivals = _options.WarmupDays == 0 ? Arrivals : new double[keys];
         _series = _series with { SetupSeconds = input.SetupSeconds + Seconds(Stopwatch.GetTimestamp() - start) };
     }
 
@@ -178,9 +173,8 @@ internal sealed class MulticommodityLtmRun
 
     public bool Advance()
     {
-        if (CompletedBins >= _options.Bins + Bins*_options.WarmupDays) return false;
-        int bin = CompletedBins % Bins;
-        if (_step == Bins * Grid.StepsPerBin) BeginWindow();
+        if (CompletedBins >= _options.Bins) return false;
+        int bin = CompletedBins;
         if (_options.DiagnosticTrace)
         {
             if (_options.DiagnosticLinks == null) Array.Clear(_matured);
@@ -235,7 +229,7 @@ internal sealed class MulticommodityLtmRun
         if (boundary || _options.CheckEveryStep)
         {
             Check();
-            Activity?.Audit(OfferedByKey,_cumulativeArrivals,_source,boundary);
+            Activity?.Audit(OfferedByKey,Arrivals,_source,boundary);
         }
         _step++;
         if (boundary)
@@ -282,29 +276,13 @@ internal sealed class MulticommodityLtmRun
         return mark - start;
     }
 
-    private void BeginWindow()
-    {
-        _startScheduled = _scheduled;
-        _startArrived = _arrived;
-        _initial = _road + _queued;
-        _series.Time.BeginWindow();
-        Array.Clear(_series.Admitted);
-        Array.Clear(_series.Discharge);
-        Array.Clear(_series.RoadTime);
-        Array.Clear(_series.EndStock);
-        Array.Clear(_series.EndQueueByLink);
-        Array.Clear(_series.BinArrivals);
-        Array.Clear(Arrivals);
-        Array.Clear(_series.LiveAtBin);
-    }
-
     private void CompleteDirect(int key, double mass)
     {
         if (Activity == null) _scheduled += mass;
         else Accumulate(ref _scheduled, ref _offerError, mass);
         OfferedByKey[key] += mass;
         _series.Time.Direct += mass;
-        Arrive(key, CompletedBins % Bins, mass);
+        Arrive(key, CompletedBins, mass);
     }
 
     private void Offer(int q, double mass)
@@ -449,7 +427,6 @@ internal sealed class MulticommodityLtmRun
         if (Activity == null) _arrived += amount;
         else Accumulate(ref _arrived, ref _arrivalError, amount);
         Arrivals[key] += amount;
-        if (_options.WarmupDays != 0) _cumulativeArrivals[key] += amount;
         _series.BinArrivals[key * Bins + bin] += amount;
     }
 
@@ -548,7 +525,7 @@ internal sealed class MulticommodityLtmRun
         foreach (var q in _waiting) HeldByKey[_queueKey[q]] += _source[q];
         for (int k = 0; k < HeldByKey.Length; k++)
         {
-            var gap = Math.Abs(OfferedByKey[k] - (HeldByKey[k] + _cumulativeArrivals[k]));
+            var gap = Math.Abs(OfferedByKey[k] - (HeldByKey[k] + Arrivals[k]));
             MaxKeyResidual = Math.Max(MaxKeyResidual, gap);
             if (!(gap <= LinkTolerance.Network(OfferedByKey[k])))
                 throw new InvalidOperationException($"Destination key {k} step {_step} residual {gap}.");
@@ -563,8 +540,8 @@ internal sealed class MulticommodityLtmRun
     {
         _clock.Stop();
         return _series with {
-            CompletedBins = Math.Max(0,CompletedBins - Bins*_options.WarmupDays), Initial = _initial,
-            Scheduled = _scheduled - _startScheduled, Arrivals = _arrived - _startArrived, Road = _road, Queued = _queued,
+            CompletedBins = CompletedBins,
+            Scheduled = _scheduled, Arrivals = _arrived, Road = _road, Queued = _queued,
             FallbackSteps = _nodes.FallbackSteps,
             MaxResidual = _maxResidual,
             ElapsedSeconds = _clock.Elapsed.TotalSeconds, ScheduleSeconds = Seconds(_scheduleTicks),

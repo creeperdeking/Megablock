@@ -355,40 +355,114 @@
   {
     "id": "GP-017",
     "title": "Endogenous return trips and blocked home origin",
-    "status": "NOT_IMPLEMENTED",
+    "status": "ACTIVE",
     "requires": [
-      "Stage 6D admission/arrival attribution and return scheduler."
+      "LTM committed source and sink grants",
+      "activity cohorts",
+      "causal eligibility calendar"
     ],
     "tier": "fast",
     "mode": "end_to_end",
-    "test": null,
+    "test": "WeekdayTests.Work",
     "baseline": "Cold two-home commute and shopping, common destination",
     "intervention": "Block one origin before admission, then downstream after admission. Include late arrival and midnight cases",
     "metrics": "admitted cohorts, attribution error, parking, credited releases, unpaid demand, carryover",
     "assertions": [
-      "Work/shop returns ≤ credited actual activity arrivals by eligible cohort, no same-step release, blocked zero-admission home gets zero return credits, test both admitted-but-differently-delayed origins and attribution uncertainty. Balance complete-day tour inventory including parking and unpaid return requests. Test late arrivals, midnight carryover, cold/optional warm-up, no artificial prior-day stock."
+      "Work/shop returns ≤ credited actual activity arrivals by eligible cohort, no same-step release, blocked zero-admission home gets zero return credits, test both admitted-but-differently-delayed origins and attribution uncertainty. Balance complete-day tour inventory including parking and unpaid return requests. Test late arrivals, midnight inventory, single day only, no artificial prior-day stock.",
+      "Source shares 15/10 under a 25-vehicle grant on 60/40 stock, on both legs.",
+      "No parked funding in the same step. No credit for zero admissions. No credit before feasible route maturity.",
+      "Default, zero and three-hour shopping shifts retain departure identity across midnight. Credit outside the day cannot release a return today.",
+      "Check unequal-delay timing at 600 s within one vehicle on the specified two-home fixture. Report false early attribution separately from conservation."
     ],
     "tolerances": "LinkTolerance and analytical fixture bounds, see validation README",
-    "limitations": "Requires Stage 6D admission/arrival attribution and return scheduler."
+    "limitations": "Admission is exact. Mixed sink attribution estimates timing by home. The guard accounts for route delays and prescribed closures, never individual congestion histories. See GP-017E for estimation error with low positive service.",
+    "companions": [
+      "WeekdayTests.EarlyCredit",
+      "WeekdayTests.SharedBatch",
+      "WeekdayTests.BlockedOrigin",
+      "WeekdayTests.UnequalDelay",
+      "WeekdayTests.PurposeAndCohorts",
+      "WeekdayTests.Shopping",
+      "WeekdayTests.Midnight",
+      "WeekdayTests.ReturnQueue",
+      "WeekdayTests.DirectAndUnreachable",
+      "WeekdayTests.TinyAndEmpty",
+      "WeekdayTests.GrantAudit",
+      "WeekdayTests.SharedReceiver",
+      "WeekdayTests.DelayedShoppingAndPhysicalCarry",
+      "WeekdayTests.ShortConnector",
+      "WeekdayTests.NoVehiclesAndIntrablock",
+      "WeekdayTests.PartialCycleLedger"
+    ]
+  },
+  {
+    "id": "GP-017E",
+    "title": "Admitted but delayed origin",
+    "status": "CHARACTERIZATION",
+    "tier": "fast",
+    "mode": "fixed_routing",
+    "test": "WeekdayTests.ImpededButOpenOrigin",
+    "requires": [
+      "Mixed destination claims",
+      "Controlled service windows"
+    ],
+    "baseline": "Two origins with 100 work trips each, distinct approaches and common final road. Second approach closed until 1800 s.",
+    "intervention": "Allow 0.01 veh/s at the second movement instead of zero before 1800 s.",
+    "metrics": "upper bound from actual movement exits, attributed arrivals, early releases at 1800 s and final home arrivals",
+    "assertions": [
+      "No assignment beyond actual admissions or the mandatory first movement service envelope. All 200 return after reopening. Report origin error separately from mass conservation."
+    ],
+    "tolerances": "LinkTolerance, review above 5 vehicles and 10% of origin demand or persistent error across a bin",
+    "limitations": "The vehicle identities after merge are unknown. This fixture bounds the bias and does not establish empirical accuracy."
   },
   {
     "id": "GP-018",
     "title": "Representative weekday and access",
-    "status": "NOT_IMPLEMENTED",
+    "status": "ACTIVE",
     "requires": [
-      "Stage 6D plus complete-day UI/reporting."
+      "ActivityDay",
+      "credit and inventory diagnostics",
+      "worker cancellation and progress"
     ],
     "tier": "fast",
     "mode": "end_to_end",
-    "test": null,
+    "test": "WeekdayTests.WeekdayLifecycle",
     "baseline": "Validated activity day with fixed profiles",
-    "intervention": "Shift the commute peak and undo the edit, compare safe grids",
+    "intervention": "Relieve outbound and return constraints separately. Halve car share with fixed workers. Invalidate changed inputs and rerun.",
     "metrics": "arrival windows, home completions, peak delay, carryover, UI response and runtime",
     "assertions": [
-      "Morning outbound and later return traffic with credible congestion and complete physical/activity ledgers. Record remaining stocks at midnight, access delays, arrival windows, departure-profile edit invalidation, no stale result. Benchmark L10; L5 reference sensitivity as needed. Do not force all trips to finish by midnight."
+      "Morning outbound and later return traffic with credible congestion and complete physical/activity ledgers. Record remaining stocks at midnight, access delays, arrival windows, departure-profile edit invalidation, no stale result. Benchmark L10; L5 reference sensitivity as needed. Do not force all trips to finish by midnight.",
+      "At 480 fixed trips, widening the binding 0.5 veh/s approach improves the targeted 600 s arrival count by at least 5%, reduces its queue and reproduces the baseline on reversal.",
+      "Half car share preserves assigned workers and halves releases on a drained day."
     ],
     "tolerances": "LinkTolerance and analytical fixture bounds, see validation README",
-    "limitations": "Requires Stage 6D plus complete-day UI/reporting."
+    "limitations": "Synthetic trips and local city benchmark. No observed calibration or exact per-home arrival times.",
+    "companions": [
+      "WeekdayTests.Interventions",
+      "WeekdayTests.ModeShare",
+      "WeekdayTests.SharedReceiver",
+      "TrafficGameplayTests.PreviewLifecycle"
+    ]
+  },
+  {
+    "id": "GP-018A",
+    "title": "Single weekday evidence",
+    "status": "ACTIVE",
+    "tier": "benchmark",
+    "mode": "end_to_end",
+    "test": "WeekdayTests.Measure",
+    "requires": [
+      "Uniform zoning input identified in baseline-manifest.json or deterministic Small fixture"
+    ],
+    "baseline": "Cold L10 activity day, 144 ten-minute bins",
+    "intervention": "Compare L5 on the small fixture with the same single-day horizon.",
+    "metrics": "per-purpose absolute-bin events, stocks, road and queue integrals, home completions, memory, timing and attribution work",
+    "assertions": [
+      "Reconcile the 144 bins, exclude prior-day requests from releases and report live stock at midnight.",
+      "Verify both legs, frozen served demand and 144 measured bins."
+    ],
+    "tolerances": "LinkTolerance, 5% aggregate time sensitivity review, 60 s complete weekday objective",
+    "limitations": "Opt-in hardware measurement. Single day only. No steady-state claim."
   },
   {
     "id": "GP-019",

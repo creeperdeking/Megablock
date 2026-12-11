@@ -176,7 +176,7 @@ public class TrafficGameplayTests(Xunit.Abstractions.ITestOutputHelper output)
         Assert.Empty(rejected.Queues);
     }
 
-    private static (TrafficDemandResult Demand, TrafficSettings Settings) Employment(double share, double nearJobs)
+    internal static (TrafficDemandResult Demand, TrafficSettings Settings) Employment(double share, double nearJobs)
     {
         var s = new TrafficSettings { WorkCarModePercent = share, WorkplaceAttendancePercent = 100,
             EmployedResidentPercent = 100, WorkOccupantsPerVehicle = 1, ShoppingVisitsPercent = 0 };

@@ -23,6 +23,25 @@ Remove-Item Env:MEGABLOCK_BENCH
 
 Each process warms a two-link fixture before compiling the actual cold run. Use SmallL10 for the synthetic export, L5 or SmallL5 for resolution diagnostics. The city workload requires the exact local Uniform zoning save. Missing or different input is unavailable evidence. Files are created exclusively, so use a fresh folder. IDs ending in 1 also save gzip-compressed JSON and check L10 parity after timing. The arrays In, Out, End, Queue and Time are link-major, Arrivals is key-major, all with stride 144. Key = 4 × destination + 2 × purpose + leg. Storage and Demand give denominators and assigned outward volumes. JSON summaries retain by-key totals, corrected time per bin, access stock, overload diagnostics and work.
 
+## Representative weekday
+
+Run the normal suite first with the benchmark environment variable unset. Filter on WeekdayTests for the deterministic activity fixtures. For the single-day and finer-grid matrix use these commands after the Release test build.
+
+~~~powershell
+$env:MEGABLOCK_BENCH = '1'
+$env:MEGABLOCK_RESULTS = '.godot/weekday-' + [guid]::NewGuid().ToString('N')
+foreach ($case in 'cold1','cold2','cold3','small','smallfine') {
+    $env:MEGABLOCK_ID = $case
+    dotnet test tests/Megablock.Tests.csproj -c Release --no-build --filter FullyQualifiedName~WeekdayTests.Measure
+    if ($LASTEXITCODE) { throw 'Weekday failed' }
+}
+Remove-Item Env:MEGABLOCK_BENCH
+~~~
+
+Each invocation warms a tiny separate round trip. Keep builds, profilers and other runs out of the measurement window. The city workload requires the frozen save. The small case uses the synthetic parcel generator. Use the same preview commands above with ID audit1 for a grant audit. SavedCityStaticBuckets independently replays both routing directions. Do not equate returns that would be desired at free flow with measured releases.
+
+GP-017 checks actual admission, causal eligibility, assignment and scheduled release. GP-017E characterizes remaining bias under positive bottleneck service. Investigate false early release above both five vehicles and 10% of affected demand, window errors over ten percentage points, persistent wrong-origin availability or intervention reversal. GP-018 checks paired weekday changes, progress and cancellation. GP-018A measures single days of 144 bins. Reconcile offers with home completions and all remaining inventory at midnight. Zero admission with positive assigned arrivals, causal violations or duplicate grants fail regardless of timing. Review combined time sensitivity over 5%, complete weekday integration over 60 s, bins over 1 s and activity overhead over 20%. These performance objectives do not change hard tolerances.
+
 ## Registry lifecycle
 
 ACTIVE means an executable check, CHARACTERIZATION means a diagnostic with an open limitation, and NOT_IMPLEMENTED requires a missing capability and future acceptance conditions. Record execution separately. Add a paired deterministic hypothesis before editing a feature. Activate its pending cases in the same change. A hard failure blocks acceptance. GP-013 conserves mass now and retains a separate known starvation example. GP-014 is opt-in. GP-027 has no independent observations.

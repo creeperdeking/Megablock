@@ -46,8 +46,8 @@ public partial class TrafficPanel : PanelContainer
     private const string DemandLegend = "Assigned traffic demand, in vehicles per hour. Gray is none, light blue is under 500, blue is 500 to 1,000, and dark blue is above 1,000. The colors stay fixed across the day. Dots are the assigned signal saturation for this time.";
     private const string SaturationLegend = "Roads compare demand with through capacity, 3,600 vehicles per hour: two lanes at 1,800. Dots are the crossings of a 4-lane boulevard with a dedicated left-turn lane. Green time is split across the branches, so one busy turn raises the whole crossing. Green is under 50%, then yellow-green, orange, red, and dark red above 100%.";
     private const string EstimateLegend = "Estimated speed from the assigned flow, using a volume-delay curve. Green is at least 85% of free-flow, yellow is 65%, orange is 40%, and red is slower. Dots stay the assigned signal saturation.";
-    private const string FlowLegend = "Outbound only (no returns). Discharge: vehicles that actually left each road during these 10 minutes, drawn as vehicles per hour. Gray means this view has no finished preview. Dots stay the assigned signal saturation.";
-    private const string OccupancyLegend = "Outbound only (no returns). Mean occupancy: share of the two through lanes' storage in use. The same green-to-red scale as saturation. Gray means no finished preview. Dots stay the assigned signal saturation.";
+    private const string FlowLegend = "Weekday discharge includes outbound and return traffic. It counts vehicles that actually left each road during these 10 minutes, drawn as vehicles per hour. Gray means this view has no finished weekday. Dots stay the assigned signal saturation.";
+    private const string OccupancyLegend = "Mean occupancy shows the share of the two through lanes' storage in use across both legs. It does not measure delay. The same green-to-red scale as saturation. Gray means no finished weekday. Dots stay the assigned signal saturation.";
     private TrafficSettings? _settings;
     private Action? _persist;
     private bool _applying;
@@ -111,12 +111,12 @@ public partial class TrafficPanel : PanelContainer
         var demand = ModeButton("Assigned demand", modeGroup);
         _saturation = ModeButton("Saturation", modeGroup);
         _estimate = ModeButton("Estimate", modeGroup);
-        _dynamicFlow = ModeButton("Outbound discharge", modeGroup);
+        _dynamicFlow = ModeButton("Discharge", modeGroup);
         _dynamicOccupancy = ModeButton("Occupancy", modeGroup);
         demand.ButtonPressed = true;
         column.AddChild(ModeRow(demand, _saturation, _estimate));
         column.AddChild(ModeRow(_dynamicFlow, _dynamicOccupancy));
-        _run = UiKit.MakeButton("Run LTM outbound preview");
+        _run = UiKit.MakeButton("Run representative weekday");
         _run.CustomMinimumSize = new Vector2(0, 36);
         _run.Pressed += () =>
         {
@@ -276,7 +276,7 @@ public partial class TrafficPanel : PanelContainer
     private void SetRunLocked(bool locked)
     {
         _calculate.Disabled = locked;
-        _run.Text = locked ? "Cancel preview" : "Run LTM outbound preview";
+        _run.Text = locked ? "Cancel weekday" : "Run representative weekday";
         _graph.Locked = locked;
         foreach (var spin in new[]
         {

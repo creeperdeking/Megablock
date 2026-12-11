@@ -524,7 +524,7 @@ public partial class Main : Control
             PlaceMapHover();
         };
         _trafficPanel.CalculateRequested += CalculateTraffic;
-        _trafficPanel.DynamicRequested += RunOutboundPreview;
+        _trafficPanel.DynamicRequested += RunWeekday;
         _trafficPanel.OverlayChanged += () =>
         {
             _canvas.SetTrafficView(_trafficPanel.Step, _trafficPanel.Overlay);
@@ -843,25 +843,37 @@ public partial class Main : Control
         var status = TrafficText.Summary(_trafficResult) + $" Peak this interval {peak:N0} veh/h.";
         if (stale)
             status += " Out of date — calculate again.";
-        else if (_dynamic != null)
-            status += $" LTM outbound only (no returns), cold midnight start, {_dynamic.ElapsedSeconds:0.0} s, {_dynamic.LinkCount} links, step {_dynamic.StepSeconds:0.00} s (limiting link {_dynamic.LimitingLink}).";
+        else if (_dynamic?.Activity is { } day)
+        {
+            var f = day.Total;
+            var end = day.End;
+            status = $"Weekday from empty roads · {_dynamic.StepSeconds:0.##} s step · {_dynamic.ElapsedSeconds:0.0} s elapsed\n"
+                + $"Outbound {f.Offered:N0} · at activities {f.Arrived:N0}\n"
+                + $"Returns released {f.Released:N0} · admitted {f.BackAdmitted:N0} · home {f.Home:N0}\n"
+                + $"Midnight queues (out/back) {end.OutQueue:N1} / {end.BackQueue:N1} · on roads {end.OutRoad:N1} / {end.BackRoad:N1}\n"
+                + $"Parked {end.Parked:N1} · unassigned {end.Unassigned:G2} · unpaid requests {end.Unpaid:N1} · prior day excluded {f.Prior:N1}";
+            if (end.Live > 0 && end.Live < 0.05)
+                status += $"\nResidual live stock {end.Live:G3} vehicles.";
+            if (end.OutRoad + end.BackRoad > 0.005 * f.Offered || end.OutQueue + end.BackQueue > 0.001 * f.Offered)
+                status += "\nSignificant traffic remains at midnight.";
+        }
         else if (_trafficPanel.Overlay is TrafficOverlay.DynamicFlow or TrafficOverlay.DynamicOccupancy)
-            status += " Run the LTM outbound preview to fill this view.";
+            status += " Run the representative weekday to fill this view.";
         _trafficPanel.SetStatus(status);
     }
 
-    private void RunOutboundPreview()
+    private void RunWeekday()
     {
         if (_trafficResult == null)
         {
-            _trafficPanel.SetStatus("Calculate traffic before running the LTM outbound preview.");
+            _trafficPanel.SetStatus("Calculate traffic before running the representative weekday.");
             return;
         }
 
         var stamp = TrafficStamp.Capture(_session.City, _session.Library, _session.City.Traffic);
         if (stamp != _trafficResult.Stamp)
         {
-            _trafficPanel.SetStatus("This assignment is out of date — calculate again before running the preview.");
+            _trafficPanel.SetStatus("This assignment is out of date — calculate again before running the weekday.");
             return;
         }
 
@@ -872,13 +884,13 @@ public partial class Main : Control
         var settings = _session.City.Traffic.Snapshot();
         var progress = new DynamicProgress();
         _trafficPanel.BeginRun(progress);
-        _trafficPanel.SetStatus("Running LTM outbound only from midnight. Empty roads, no return trips.");
+        _trafficPanel.SetStatus("Running weekday from midnight with empty roads. Returns require activity arrivals.");
         Task.Run(() =>
         {
             TrafficReport report;
             try
             {
-                report = TrafficSimulation.Run(demand, settings, progress: progress);
+                report = TrafficSimulation.Run(demand, settings, progress, mode: TrafficMode.ActivityDay);
             }
             catch (Exception ex)
             {
@@ -886,11 +898,11 @@ public partial class Main : Control
             }
 
             _pendingDynamic = report;
-            Callable.From(FinishOutboundPreview).CallDeferred();
+            Callable.From(FinishWeekday).CallDeferred();
         });
     }
 
-    private void FinishOutboundPreview()
+    private void FinishWeekday()
     {
         var report = _pendingDynamic;
         _pendingDynamic = null;
@@ -902,14 +914,14 @@ public partial class Main : Control
         {
             _dynamic = null;
             _canvas.SetDynamic(null);
-            _trafficPanel.SetStatus(report.Cancelled ? "Preview cancelled." : report.Failure);
+            _trafficPanel.SetStatus(report.Cancelled ? "Weekday cancelled." : report.Failure);
             return;
         }
 
         var stamp = TrafficStamp.Capture(_session.City, _session.Library, _session.City.Traffic);
-        if (stamp != report.Stamp)
+        if (stamp != report.Stamp || report.Mode != TrafficMode.ActivityDay || report.CompletedBins != TrafficSettings.Steps)
         {
-            _trafficPanel.SetStatus("The LTM outbound preview finished after the city changed, so it was discarded.");
+            _trafficPanel.SetStatus("The weekday finished after the city changed, so it was discarded.");
             return;
         }
 
