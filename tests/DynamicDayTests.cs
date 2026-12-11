@@ -53,6 +53,20 @@ public class DynamicDayTests
     }
 
     [Fact]
+    public void Fallback_counts_each_approach_group_once_across_shared_movements()
+    {
+        var junction = Assert.Single(IntersectionModel.Build(Plus()));
+        var incoming = junction.Approaches.Single(a => Math.Abs(a.Heading) < 0.05d).IncomingLink;
+        double Scheduled(Movement movement) => On(junction, movement, -Math.PI / 2d, TurnKind.Through, 900d);
+        var expected = IntersectionModel.PhysicalService(junction, movement => Scheduled(movement)
+            + On(junction, movement, 0d, TurnKind.Left, 300d)
+            + On(junction, movement, 0d, TurnKind.Through, 1200d));
+        var actual = IntersectionModel.PhysicalService(junction, Scheduled,
+            link => link == incoming ? (300d, 1200d) : (0d, 0d));
+        Assert.Equal(expected, actual);
+    }
+
+    [Fact]
     public void An_uncongested_round_trip_comes_home_and_an_early_return_waits()
     {
         var settings = Open();

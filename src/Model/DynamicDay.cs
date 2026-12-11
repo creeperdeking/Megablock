@@ -396,7 +396,6 @@ public static partial class DynamicDay
         private readonly Dictionary<(int Link, int Group), List<int>> _groups = new();
         private readonly Dictionary<int, List<int>> _targets = new();
         private readonly Stack<List<int>> _indexLists = new();
-        private readonly List<double> _scratch = new();
         internal readonly double[] _discharge;
         internal readonly double[] _admitted;
         internal readonly double[] _meters;
@@ -1033,7 +1032,7 @@ public static partial class DynamicDay
                 if (cell != _net.LinkFirst[link] + _net.LinkCountCells[link] - 1)
                     continue;
                 var packets = _road[cell];
-                var stock = Stock(packets);
+                var stock = _stock[cell];
                 if (stock <= 1e-15 || _send[cell] <= 0d)
                     continue;
                 for (var slot = 0; slot < packets.Count; slot++)
@@ -1115,67 +1114,16 @@ public static partial class DynamicDay
 
             foreach (var junction in junctions)
             {
-                var service = IntersectionModel.PhysicalService(_demand.Junctions[junction], movement =>
-                    AssignedPlusFallback(movement, clock, extra));
+                var service = IntersectionModel.PhysicalService(_demand.Junctions[junction],
+                    movement => movement.Daily.VehiclesPerHour(clock, _settings),
+                    link => (extra.GetValueOrDefault((link, 1)) / _net.StepSeconds * 3600d,
+                             extra.GetValueOrDefault((link, 2)) / _net.StepSeconds * 3600d));
                 foreach (var approach in service)
                 {
                     _leftNow[approach.IncomingLink] = approach.LeftGreen;
                     _throughNow[approach.IncomingLink] = approach.ThroughGreen;
                 }
             }
-        }
-
-        private double AssignedPlusFallback(Movement movement, int clock, Dictionary<(int Link, int Group), double> extra)
-        {
-            var assigned = Math.Max(0d, movement.Daily.VehiclesPerHour(clock, _settings));
-            var link = ApproachOf(movement);
-            if (link < 0)
-                return assigned;
-            var group = movement.Kind is TurnKind.Left or TurnKind.UTurn ? 1 : 2;
-            var scheduled = group == 1 ? _greens.Left[clock][link] : _greens.Through[clock][link];
-            if (scheduled > 1e-8 || !extra.TryGetValue((link, group), out var vehicles) || vehicles <= 0d)
-                return assigned;
-            if (!IsFirst(movement, link, group))
-                return assigned;
-            return assigned + vehicles / _net.StepSeconds * 3600d;
-        }
-
-        private bool IsFirst(Movement movement, int link, int group)
-        {
-            foreach (var junction in _demand.Junctions)
-            {
-                foreach (var approach in junction.Approaches)
-                {
-                    if (approach.IncomingLink != link)
-                        continue;
-                    foreach (var candidate in approach.Movements)
-                    {
-                        var candidateGroup = candidate.Kind is TurnKind.Left or TurnKind.UTurn ? 1 : 2;
-                        if (candidateGroup != group)
-                            continue;
-                        return ReferenceEquals(candidate, movement);
-                    }
-                }
-            }
-
-            return false;
-        }
-
-        private int ApproachOf(Movement movement)
-        {
-            foreach (var junction in _demand.Junctions)
-            {
-                foreach (var approach in junction.Approaches)
-                {
-                    foreach (var candidate in approach.Movements)
-                    {
-                        if (ReferenceEquals(candidate, movement))
-                            return approach.IncomingLink;
-                    }
-                }
-            }
-
-            return -1;
         }
 
         private void LimitSignals(List<Request> requests)
@@ -1235,32 +1183,21 @@ public static partial class DynamicDay
 
         private List<int> RentIndexes() => _indexLists.Count > 0 ? _indexLists.Pop() : new List<int>();
 
-        private void ApplyLimit(List<Request> requests, List<int> slots, double limit)
+        private static void ApplyLimit(List<Request> requests, List<int> slots, double limit)
         {
-            _scratch.Clear();
-            for (var index = 0; index < slots.Count; index++)
-                _scratch.Add(requests[slots[index]].Grant);
-            var amounts = _scratch;
+            // Requests start nonnegative and earlier limits can only scale them down.
             var sum = 0d;
-            for (var index = 0; index < amounts.Count; index++)
-            {
-                if (amounts[index] < 0d)
-                    amounts[index] = 0d;
-                sum += amounts[index];
-            }
+            foreach (var slot in slots)
+                sum += requests[slot].Grant;
+            if (sum <= limit || sum <= 1e-15)
+                return;
 
-            if (sum > limit && sum > 1e-15)
+            var scale = Math.Max(0d, limit) / sum;
+            foreach (var slot in slots)
             {
-                var scale = Math.Max(0d, limit) / sum;
-                for (var index = 0; index < amounts.Count; index++)
-                    amounts[index] *= scale;
-            }
-
-            for (var index = 0; index < slots.Count; index++)
-            {
-                var request = requests[slots[index]];
-                request.Grant = amounts[index];
-                requests[slots[index]] = request;
+                var request = requests[slot];
+                request.Grant *= scale;
+                requests[slot] = request;
             }
         }
 

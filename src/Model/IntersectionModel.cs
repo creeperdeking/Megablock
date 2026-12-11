@@ -275,7 +275,8 @@ public static class IntersectionModel
         public bool Infeasible { get; init; }
     }
 
-    public static ApproachService[] PhysicalService(Junction junction, Func<Movement, double> vehiclesPerHour)
+    public static ApproachService[] PhysicalService(Junction junction, Func<Movement, double> vehiclesPerHour,
+        Func<int, (double Left, double Through)>? extraPerHour = null)
     {
         var count = junction.Approaches.Length;
         var yLeft = new double[count];
@@ -291,6 +292,15 @@ public static class IntersectionModel
                     left += volume;
                 else
                     moving += volume;
+            }
+
+            // Fallback demand is already grouped by incoming link and signal phase.
+            // Add it once even if several movements share the same phase.
+            if (extraPerHour != null)
+            {
+                var extra = extraPerHour(junction.Approaches[index].IncomingLink);
+                left += extra.Left;
+                moving += extra.Through;
             }
 
             yLeft[index] = left / (LeftTurnLanes * SaturationFlowPerLane);

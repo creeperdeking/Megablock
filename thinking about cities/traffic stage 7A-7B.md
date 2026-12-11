@@ -155,3 +155,13 @@ Once the network is large, the cost settles near 210–270 ns per link-step. The
 The scalar model is ready to carry commodities in a later stage. The budgets and the grants are already separated, so a later solver can decide which vehicles are allowed to use a budget without changing the cumulative counts. The analytical gates, the histories, and conservation hold.
 
 It is not a reason to retire the aggregate cell solver or to move the production button. The speed gain against an equal-step four-cell corridor is about 1.3× on the longer samples and absent on the short ones. No coarser step is adopted. Stage 7C is not started.
+
+## Follow-up before Stage 7C
+
+The measurements above describe the original implementation. A follow-up on 11 December 2026 fixed partial-step service caps. Each scheduled interval now contributes at most the physical capacity of the boundary, and gaps use that capacity. For connectors the lower of the two link capacities applies. Every link must have both boundaries, and only sources can receive offers.
+
+The runner now computes interpolation weights once per link and commits both cumulative counts under one step tag. History storage fell from 32 to 24 bytes per entry. Setup timing now includes engine allocation. The fixed 5 s default and the production solver selection are unchanged. Both cell solvers now add fallback demand once per approach group without scanning other junctions for each movement.
+
+Release reruns used the small and city corridor tests above, with one warmup and three timed samples per LTM case. Against the pre-change checkout at `7598f3b`, median physics time fell from 0.316 to 0.134 s for the loaded 100-link day, from 0.565 to 0.217 s for 1,792 links over two hours, and from 5.779 to 2.372 s for the 1,792-link day. The last case completed all 179,820 vehicles with an absolute residual below 10⁻⁹ vehicles.
+
+The four-cell comparison took 0.340 s for the 100-link day, 0.237 s for the 1,792-link two-hour case and 5.832 s for the 1,792-link day (one timed sample for that last comparison). The day runs cleared 2× in this sample. The two-hour comparison reached only 1.09×. These are disjoint scalar corridors. Stage 7C and a multicommodity city benchmark remain open.

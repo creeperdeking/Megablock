@@ -630,8 +630,9 @@ public sealed class AggregateRun
             if (junction < 0 || _fallbackSeen[junction])
                 continue;
             _fallbackSeen[junction] = true;
-            var service = IntersectionModel.PhysicalService(_input.Demand.Junctions[junction], movement =>
-                AssignedPlus(movement, clock));
+            var service = IntersectionModel.PhysicalService(_input.Demand.Junctions[junction],
+                movement => movement.Daily.VehiclesPerHour(clock, _input.Settings),
+                link => (FallbackPerHour(link, 1), FallbackPerHour(link, 2)));
             foreach (var approach in service)
             {
                 _leftNow![approach.IncomingLink] = approach.LeftGreen;
@@ -643,56 +644,10 @@ public sealed class AggregateRun
             _groupStamp[key] = 0;
     }
 
-    private double AssignedPlus(Movement movement, int clock)
+    private double FallbackPerHour(int link, int group)
     {
-        var assigned = Math.Max(0d, movement.Daily.VehiclesPerHour(clock, _input.Settings));
-        var link = ApproachOf(movement);
-        if (link < 0)
-            return assigned;
-        var group = movement.Kind is TurnKind.Left or TurnKind.UTurn ? 1 : 2;
-        var scheduled = Green(clock, link, group);
         var key = link * 3 + group;
-        if (scheduled > 1e-8 || _groupStamp[key] != _gen || _groupSum[key] <= 0d || !IsFirst(movement, link, group))
-            return assigned;
-        return assigned + _groupSum[key] / _input.StepSeconds * 3600d;
-    }
-
-    private int ApproachOf(Movement movement)
-    {
-        foreach (var junction in _input.Demand.Junctions)
-        {
-            foreach (var approach in junction.Approaches)
-            {
-                foreach (var candidate in approach.Movements)
-                {
-                    if (ReferenceEquals(candidate, movement))
-                        return approach.IncomingLink;
-                }
-            }
-        }
-
-        return -1;
-    }
-
-    private bool IsFirst(Movement movement, int link, int group)
-    {
-        foreach (var junction in _input.Demand.Junctions)
-        {
-            foreach (var approach in junction.Approaches)
-            {
-                if (approach.IncomingLink != link)
-                    continue;
-                foreach (var candidate in approach.Movements)
-                {
-                    var candidateGroup = candidate.Kind is TurnKind.Left or TurnKind.UTurn ? 1 : 2;
-                    if (candidateGroup != group)
-                        continue;
-                    return ReferenceEquals(candidate, movement);
-                }
-            }
-        }
-
-        return false;
+        return _groupStamp[key] == _gen ? _groupSum[key] / _input.StepSeconds * 3600d : 0d;
     }
 
     private void LimitSignals(int clock)

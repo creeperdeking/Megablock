@@ -131,6 +131,8 @@ public class LinkTransmissionTests
                 var expected = CumulativeHistory.Delayed(full, fullTags, 0, full.Length, step, delay);
                 var actual = CumulativeHistory.Delayed(ring, ringTags, 0, ringLength, step, delay);
                 Assert.True(Math.Abs(expected - actual) <= 1e-9, $"step {step} delay {delay}: {actual} vs {expected}");
+                var compiled = CumulativeHistory.SplitDelay(delay);
+                Assert.Equal(expected, CumulativeHistory.Sample(ring, ringTags, 0, ringLength, step % ringLength, step, compiled));
             }
         }
     }
@@ -298,6 +300,28 @@ public class LinkTransmissionTests
         Near(60d, ring.Completed);
         Near(0d, ring.Road);
         Near(0d, ring.Queued);
+    }
+
+    [Fact]
+    public void Reused_rings_match_full_history_with_mixed_delays_and_a_second_pulse()
+    {
+        var links = new[] { LinkDiagram.Boulevard(), LinkDiagram.Boulevard(150d), LinkDiagram.Boulevard(50d) };
+        var built = Corridor(3, new[] { Rate(0d, 120d, 1.2d), Rate(900d, 940d, 0.3d) },
+            new[] { Rate(35d, 160d, 0d) });
+        var full = Run(links, built, 1200d, 5d, ring: false);
+        var scenario = new ScalarLtmScenario
+        {
+            Links = links, Nodes = built.Nodes, Offers = built.Offers, Service = built.Service,
+            HorizonSeconds = 1200d, Trace = true,
+        };
+        Assert.True(ScalarLtmEngine.TryPrepare(scenario, out var engine, out var failure), failure);
+        for (var run = 0; run < 2; run++)
+        {
+            var ring = engine!.Execute();
+            Assert.Null(ring.Failure);
+            AssertSame(full, ring);
+            Near(156d, ring.Completed);
+        }
     }
 
     [Fact]

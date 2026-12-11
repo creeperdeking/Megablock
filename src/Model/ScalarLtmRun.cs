@@ -123,16 +123,15 @@ public sealed class ScalarLtmEngine
     private readonly double[] _nowA;
     private readonly double[] _nowB;
     private readonly double[] _queue;
-    private readonly double[] _delayForward;
-    private readonly double[] _delayBackward;
+    private readonly (long Skip, double Fraction)[] _delayForward;
+    private readonly (long Skip, double Fraction)[] _delayBackward;
     private readonly double[] _capacityDt;
     private readonly double[] _storage;
     private readonly int[] _historyOffset;
     private readonly int[] _historyLength;
     private readonly double[] _upstream;
     private readonly double[] _downstream;
-    private readonly long[] _upstreamTag;
-    private readonly long[] _downstreamTag;
+    private readonly long[] _historyTag;
     private readonly double[] _sending;
     private readonly double[] _receiving;
     private readonly double[] _admitted;
@@ -147,7 +146,6 @@ public sealed class ScalarLtmEngine
     private readonly int[] _capacityReceiving;
     private readonly bool _trace;
     private readonly bool _invariants;
-    private readonly bool _ring;
     private readonly double _dt;
     private readonly int _steps;
     private readonly int _stepsPerBin;
@@ -162,7 +160,7 @@ public sealed class ScalarLtmEngine
     private double[] _traceQueue = Array.Empty<double>();
     private double[] _traceCompleted = Array.Empty<double>();
 
-    private ScalarLtmEngine(ScalarLtmScenario scenario, TimeGrid grid, int steps, long setupTicks)
+    private ScalarLtmEngine(ScalarLtmScenario scenario, TimeGrid grid, int steps, long setupStart)
     {
         _links = scenario.Links;
         _nodes = scenario.Nodes;
@@ -172,15 +170,13 @@ public sealed class ScalarLtmEngine
         _dt = grid.StepSeconds;
         _steps = steps;
         _stepsPerBin = grid.StepsPerBin;
-        _bins = Math.Max(1, (steps + _stepsPerBin - 1) / _stepsPerBin);
+        _bins = 1 + (steps - 1) / _stepsPerBin;
         _trace = scenario.Trace;
         _invariants = scenario.Invariants;
-        _ring = scenario.Ring;
-        SetupTicks = setupTicks;
 
         var count = _links.Length;
-        _delayForward = new double[count];
-        _delayBackward = new double[count];
+        _delayForward = new (long, double)[count];
+        _delayBackward = new (long, double)[count];
         _capacityDt = new double[count];
         _storage = new double[count];
         _historyOffset = new int[count];
@@ -202,13 +198,13 @@ public sealed class ScalarLtmEngine
         for (var link = 0; link < count; link++)
         {
             var diagram = _links[link];
-            var length = _ring
+            var length = scenario.Ring
                 ? CumulativeHistory.RingLength(diagram.ForwardDelay, diagram.BackwardDelay, _dt)
-                : steps + 1;
+                : checked(steps + 1);
             if (!diagram.Closed)
             {
-                _delayForward[link] = SnapDelay(diagram.ForwardDelay / _dt - 1d);
-                _delayBackward[link] = SnapDelay(diagram.BackwardDelay / _dt - 1d);
+                _delayForward[link] = CumulativeHistory.SplitDelay(diagram.ForwardDelay / _dt - 1d);
+                _delayBackward[link] = CumulativeHistory.SplitDelay(diagram.BackwardDelay / _dt - 1d);
                 _capacityDt[link] = diagram.Capacity * _dt;
                 _storage[link] = diagram.Storage;
             }
@@ -223,11 +219,10 @@ public sealed class ScalarLtmEngine
         }
 
         HistoryEntries = entries;
-        HistoryBytes = (long)entries * 2 * (sizeof(double) + sizeof(long));
+        HistoryBytes = (long)entries * (2 * sizeof(double) + sizeof(long));
         _upstream = new double[entries];
         _downstream = new double[entries];
-        _upstreamTag = new long[entries];
-        _downstreamTag = new long[entries];
+        _historyTag = new long[entries];
 
         _sourceOrdinal = new int[_nodes.Length];
         var sources = 0;
@@ -269,6 +264,8 @@ public sealed class ScalarLtmEngine
             _traceQueue = new double[(steps + 1) * sources];
             _traceCompleted = new double[steps + 1];
         }
+
+        SetupTicks = Stopwatch.GetTimestamp() - setupStart;
     }
 
     public long SetupTicks { get; }
@@ -317,7 +314,7 @@ public sealed class ScalarLtmEngine
 
         if (scenario.Trace)
         {
-            var samples = (long)(steps + 1) * scenario.Links.Length;
+            var samples = (steps + 1L) * scenario.Links.Length;
             if (samples > 20_000_000)
             {
                 failure = "The diagnostic trace would store more than 20 million samples.";
@@ -332,7 +329,7 @@ public sealed class ScalarLtmEngine
 
         try
         {
-            engine = new ScalarLtmEngine(scenario, grid, steps, Stopwatch.GetTimestamp() - started);
+            engine = new ScalarLtmEngine(scenario, grid, steps, started);
         }
         catch (Exception error) when (error is OverflowException or InvalidOperationException)
         {
@@ -371,10 +368,12 @@ public sealed class ScalarLtmEngine
         for (var step = 0; step < _steps && failure == null; step++)
         {
             var time = step * _dt;
+            var end = (step + 1) * _dt;
             var bin = step / _stepsPerBin;
+            var queueNow = 0d;
             for (var source = 0; source < _queue.Length; source++)
             {
-                var offer = Integral(_offers[_sourceNode[source]], time, time + _dt);
+                var offer = Integral(_offers[_sourceNode[source]], time, end);
                 if (offer < 0d || !double.IsFinite(offer))
                 {
                     failure = $"Source {source} produced a negative offer at {time} s.";
@@ -383,19 +382,13 @@ public sealed class ScalarLtmEngine
 
                 _queue[source] += offer;
                 Kahan(ref offered, ref offeredError, offer);
+                queueNow += _queue[source];
+                queueSeconds += _queue[source] * _dt;
+                binQueue[bin] += _queue[source] * _dt;
             }
 
             if (failure != null)
                 break;
-
-            var queueNow = 0d;
-            for (var source = 0; source < _queue.Length; source++)
-            {
-                queueNow += _queue[source];
-                queueSeconds += _queue[source] * _dt;
-                if (bin < _bins)
-                    binQueue[bin] += _queue[source] * _dt;
-            }
 
             if (queueNow > peakQueue)
                 peakQueue = queueNow;
@@ -408,10 +401,7 @@ public sealed class ScalarLtmEngine
                 var inventory = admittedNow - dischargedNow;
                 _linkSeconds[link] += inventory * _dt;
                 roadSeconds += inventory * _dt;
-                if (bin < _bins)
-                    binRoad[bin] += inventory * _dt;
-                if (inventory > _maxInventory[link])
-                    _maxInventory[link] = inventory;
+                binRoad[bin] += inventory * _dt;
 
                 if (_links[link].Closed)
                 {
@@ -422,10 +412,16 @@ public sealed class ScalarLtmEngine
                 }
                 else
                 {
-                    var admittedDelayed = CumulativeHistory.Delayed(_upstream, _upstreamTag, _historyOffset[link], _historyLength[link], step, _delayForward[link]);
-                    var dischargedDelayed = CumulativeHistory.Delayed(_downstream, _downstreamTag, _historyOffset[link], _historyLength[link], step, _delayBackward[link]);
-                    _admittedDelayed[link] = admittedDelayed;
-                    _dischargedDelayed[link] = dischargedDelayed;
+                    var offset = _historyOffset[link];
+                    var length = _historyLength[link];
+                    var current = step % length;
+                    var admittedDelayed = CumulativeHistory.Sample(_upstream, _historyTag, offset, length, current, step, _delayForward[link]);
+                    var dischargedDelayed = CumulativeHistory.Sample(_downstream, _historyTag, offset, length, current, step, _delayBackward[link]);
+                    if (_invariants)
+                    {
+                        _admittedDelayed[link] = admittedDelayed;
+                        _dischargedDelayed[link] = dischargedDelayed;
+                    }
                     var tolerance = LinkTolerance.Link(Math.Max(admittedNow, admittedDelayed), Math.Max(dischargedNow, dischargedDelayed), _storage[link]);
                     if (!LinkBudget.TryCompute(admittedDelayed, dischargedNow, dischargedDelayed, admittedNow, _capacityDt[link], _storage[link], tolerance, out var budget, out var guard, out var budgetFailure))
                     {
@@ -458,13 +454,13 @@ public sealed class ScalarLtmEngine
                 break;
 
             mark = Stopwatch.GetTimestamp();
-            Array.Clear(_admitted);
-            Array.Clear(_discharged);
+            // Topology validation guarantees one writer per boundary every step.
             for (var index = 0; index < _order.Length; index++)
             {
                 var nodeIndex = _order[index];
                 var node = _nodes[nodeIndex];
-                var cap = StepCap(_service[nodeIndex], time, time + _dt);
+                var pieces = _service[nodeIndex];
+                var cap = pieces.Length == 0 ? double.PositiveInfinity : StepCap(node, pieces, time, end);
                 if (cap < 0d || double.IsNaN(cap))
                 {
                     failure = $"Node {nodeIndex} has a negative service cap at {time} s.";
@@ -520,8 +516,11 @@ public sealed class ScalarLtmEngine
                 var held = nextAdmitted - nextDischarged;
                 if (held > _maxInventory[link])
                     _maxInventory[link] = held;
-                CumulativeHistory.Write(_upstream, _upstreamTag, _historyOffset[link], _historyLength[link], step + 1, nextAdmitted);
-                CumulativeHistory.Write(_downstream, _downstreamTag, _historyOffset[link], _historyLength[link], step + 1, nextDischarged);
+                // Commit both boundaries together before publishing their shared tick.
+                var slot = _historyOffset[link] + (step + 1) % _historyLength[link];
+                _upstream[slot] = nextAdmitted;
+                _downstream[slot] = nextDischarged;
+                _historyTag[slot] = step + 1;
                 if (_trace)
                 {
                     var point = (step + 1) * linkCount + link;
@@ -532,11 +531,8 @@ public sealed class ScalarLtmEngine
                     _traceDischarged[flow] = leaving;
                 }
 
-                if (bin < _bins)
-                {
-                    binAdmitted[bin] += entering;
-                    binDischarged[bin] += leaving;
-                }
+                binAdmitted[bin] += entering;
+                binDischarged[bin] += leaving;
 
                 if (!_invariants)
                     continue;
@@ -597,7 +593,7 @@ public sealed class ScalarLtmEngine
                 _traceCompleted[step + 1] = completed;
             }
 
-            if (bin < _bins && ((step + 1) % _stepsPerBin == 0 || step + 1 == _steps))
+            if ((step + 1) % _stepsPerBin == 0 || step + 1 == _steps)
             {
                 binEndRoad[bin] = RoadStock();
                 binEndQueue[bin] = QueueStock();
@@ -605,7 +601,7 @@ public sealed class ScalarLtmEngine
 
             if (_invariants)
             {
-                var stepResidual = Math.Abs(offered + offeredError - (QueueStock() + RoadStock() + completed));
+                var stepResidual = Math.Abs(offered - (QueueStock() + RoadStock() + completed));
                 if (stepResidual > LinkTolerance.Network(offered))
                 {
                     failure = $"Mass residual {stepResidual} at {time + _dt} s exceeds {LinkTolerance.Network(offered)}.";
@@ -614,7 +610,6 @@ public sealed class ScalarLtmEngine
             }
         }
 
-        offered += offeredError;
         var physics = Stopwatch.GetTimestamp() - physicsStart;
         var road = RoadStock();
         var queued = QueueStock();
@@ -691,10 +686,7 @@ public sealed class ScalarLtmEngine
 
     private void Reset()
     {
-        Array.Clear(_upstream);
-        Array.Clear(_downstream);
-        Array.Fill(_upstreamTag, -1L);
-        Array.Fill(_downstreamTag, -1L);
+        Array.Fill(_historyTag, -1L);
         Array.Clear(_queue);
         Array.Clear(_nowA);
         Array.Clear(_nowB);
@@ -706,8 +698,9 @@ public sealed class ScalarLtmEngine
         Array.Clear(_capacityReceiving);
         for (var link = 0; link < _links.Length; link++)
         {
-            CumulativeHistory.Write(_upstream, _upstreamTag, _historyOffset[link], _historyLength[link], 0, 0d);
-            CumulativeHistory.Write(_downstream, _downstreamTag, _historyOffset[link], _historyLength[link], 0, 0d);
+            var slot = _historyOffset[link];
+            _upstream[slot] = _downstream[slot] = 0d;
+            _historyTag[slot] = 0;
         }
     }
 
@@ -717,7 +710,7 @@ public sealed class ScalarLtmEngine
         var error = 0d;
         for (var link = 0; link < _links.Length; link++)
             Kahan(ref sum, ref error, _nowA[link] - _nowB[link]);
-        return sum + error;
+        return sum;
     }
 
     private double QueueStock()
@@ -726,13 +719,6 @@ public sealed class ScalarLtmEngine
         for (var source = 0; source < _queue.Length; source++)
             sum += _queue[source];
         return sum;
-    }
-
-    private static double SnapDelay(double delay)
-    {
-        if (delay < -1e-6)
-            throw new InvalidOperationException($"The step is longer than the link delay ({delay} steps).");
-        return delay < 0d ? 0d : delay;
     }
 
     private static bool TryTopology(ScalarLtmScenario scenario, out string? failure)
@@ -747,6 +733,12 @@ public sealed class ScalarLtmEngine
         for (var index = 0; index < scenario.Nodes.Length; index++)
         {
             var node = scenario.Nodes[index];
+            if (node.Kind != ScalarNodeKind.Source && scenario.Offers[index] is { Length: > 0 })
+            {
+                failure = $"Node {index} has an offer but is not a source.";
+                return false;
+            }
+
             if (node.Kind == ScalarNodeKind.Source)
             {
                 if ((uint)node.Downstream >= (uint)links)
@@ -779,7 +771,7 @@ public sealed class ScalarLtmEngine
 
                 discharge[node.Upstream] = index;
             }
-            else
+            else if (node.Kind == ScalarNodeKind.Connector)
             {
                 if ((uint)node.Upstream >= (uint)links || (uint)node.Downstream >= (uint)links || node.Upstream == node.Downstream)
                 {
@@ -796,6 +788,11 @@ public sealed class ScalarLtmEngine
                 discharge[node.Upstream] = index;
                 admit[node.Downstream] = index;
                 next[node.Upstream] = node.Downstream;
+            }
+            else
+            {
+                failure = $"Node {index} has an unknown kind.";
+                return false;
             }
         }
 
@@ -830,6 +827,15 @@ public sealed class ScalarLtmEngine
             {
                 color[cursor] = 2;
                 cursor = next[cursor];
+            }
+        }
+
+        for (var link = 0; link < links; link++)
+        {
+            if (admit[link] < 0 || discharge[link] < 0)
+            {
+                failure = $"Link {link} needs both an upstream and a downstream node.";
+                return false;
             }
         }
 
@@ -894,10 +900,16 @@ public sealed class ScalarLtmEngine
         return sum;
     }
 
-    private static double StepCap(RatePiece[] pieces, double start, double end)
+    private double StepCap(ScalarNode node, RatePiece[] pieces, double start, double end)
     {
-        if (pieces.Length == 0)
-            return double.PositiveInfinity;
+        // Gaps run at physical capacity. A high service rate during one interval
+        // cannot make up for a closure during another interval in the same step.
+        var capacity = node.Kind switch
+        {
+            ScalarNodeKind.Source => _links[node.Downstream].Capacity,
+            ScalarNodeKind.Sink => _links[node.Upstream].Capacity,
+            _ => Math.Min(_links[node.Upstream].Capacity, _links[node.Downstream].Capacity),
+        };
         var covered = 0d;
         var allowance = 0d;
         var span = end - start;
@@ -909,12 +921,10 @@ public sealed class ScalarLtmEngine
             if (to <= from)
                 continue;
             covered += to - from;
-            allowance += (to - from) * piece.VehiclesPerSecond;
+            allowance += (to - from) * Math.Min(capacity, piece.VehiclesPerSecond);
         }
 
-        if (covered < span - 1e-9)
-            return double.PositiveInfinity;
-        return allowance;
+        return allowance + Math.Max(0d, span - covered) * capacity;
     }
 
     private static double Min3(double left, double middle, double right)
@@ -925,6 +935,7 @@ public sealed class ScalarLtmEngine
 
     private static void Kahan(ref double sum, ref double error, double add)
     {
+        // The rounded result is sum. The error is subtracted from the next term.
         var corrected = add - error;
         var next = sum + corrected;
         error = (next - sum) - corrected;

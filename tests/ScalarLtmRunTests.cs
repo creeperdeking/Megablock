@@ -213,6 +213,51 @@ public class ScalarLtmRunTests
     }
 
     [Fact]
+    public void Partial_service_windows_limit_only_the_time_they_cover()
+    {
+        var demand = new[] { Rate(0d, 30d, 1d) };
+        var built = ChainNodes(2, demand, new[] { Rate(31d, 34d, 0d) },
+            new[] { Rate(16d, 18d, 0.25d), Rate(18d, 20d, 2d) });
+        built.Service[0] = new[] { Rate(1d, 3d, 0d) };
+        var report = Run(new[] { Aligned(), Aligned() }, built, 100d);
+
+        Near(3d, Flow(report.TraceAdmitted, 0, 0, 2));
+        Near(2d, Point(report.TraceQueue, 1));
+        // One unrestricted second, two at 0.25 veh/s, two at link capacity.
+        Near(3.5d, Flow(report.TraceDischarged, 3, 0, 2));
+        Near(2d, Flow(report.TraceDischarged, 6, 1, 2));
+        Near(30d, report.Completed);
+        Near(0d, report.Residual);
+    }
+
+    [Fact]
+    public void A_connector_uses_the_slower_links_capacity_during_open_intervals()
+    {
+        var slower = LinkDiagram.Triangular(100d, 10d, 2d, 0.30d, 0.5d);
+        var built = ChainNodes(2, new[] { Rate(0d, 20d, 1d) }, Array.Empty<RatePiece>(),
+            new[] { Rate(10d, 13d, 0d) });
+        var report = Run(new[] { Aligned(), slower }, built, 100d);
+        Near(1d, Flow(report.TraceDischarged, 2, 0, 2));
+        Near(20d, report.Completed);
+    }
+
+    [Fact]
+    public void Corridors_require_both_boundaries_and_offers_only_at_sources()
+    {
+        var links = new[] { Aligned() };
+        foreach (var node in new[] { ScalarNode.Source(0), ScalarNode.Sink(0) })
+        {
+            Assert.False(Prepare(links, new[] { node }, Blank(1), Blank(1), 20d, out var failure, out _));
+            Assert.Contains("Link 0", failure);
+        }
+
+        var built = ChainNodes(1, Array.Empty<RatePiece>(), Array.Empty<RatePiece>());
+        built.Offers[1] = new[] { Rate(0d, 10d, 1d) };
+        Assert.False(Prepare(links, built.Nodes, built.Offers, built.Service, 20d, out var misplaced, out _));
+        Assert.Contains("source", misplaced, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public void Unsupported_topologies_are_rejected()
     {
         var links = new[] { Aligned(), Aligned(), Aligned() };
