@@ -44,7 +44,7 @@ public static class TrafficText
         return text.ToString().TrimEnd();
     }
 
-    public static string Edge(TrafficDemandResult result, int link, int hour, TrafficSettings settings, TrafficOverlay overlay = TrafficOverlay.Demand, DynamicReport? day = null)
+    public static string Edge(TrafficDemandResult result, int link, int hour, TrafficSettings settings, TrafficOverlay overlay = TrafficOverlay.Demand, TrafficReport? day = null)
     {
         var volume = result.Volumes[link];
         var edge = result.Graph.Links[link];
@@ -86,17 +86,15 @@ public static class TrafficText
                 ? $"\nEstimated {estimate.TimeSeconds:0.0} s ({estimate.ExtraDelaySeconds:0.0} s extra), {estimate.RelativeSpeed:P0} of free-flow"
                 : "\nEstimated speed unavailable";
         }
-        else if (overlay is TrafficOverlay.DynamicFlow or TrafficOverlay.DynamicSpeed or TrafficOverlay.DynamicOccupancy)
+        else if (overlay is TrafficOverlay.DynamicFlow or TrafficOverlay.DynamicOccupancy)
         {
             if (day == null || day.Failed)
-                text += "\nRun the dynamic day to see discharge, speed, and occupancy.";
+                text += "\nRun the LTM outbound preview to see discharge and occupancy.";
             else
             {
-                var speed = day.Speed(link, hour);
-                var occupancy = day.Occupancy(link, hour);
-                var speedText = double.IsNaN(speed) ? "no traffic" : $"{speed * 3.6:0.0} km/h";
+                var occupancy = day.MeanOccupancy(link, hour);
                 var occupancyText = double.IsNaN(occupancy) ? "no traffic" : occupancy.ToString("P0");
-                text += $"\nDynamic discharge {day.DischargeRate(link, hour):N0} veh/h, speed {speedText}, occupancy {occupancyText}";
+                text += $"\nOutbound discharge {day.DischargePerHour(link, hour):N0} veh/h, occupancy {occupancyText}";
             }
         }
 

@@ -6,23 +6,19 @@ namespace Megablock.Tests;
 
 public class CommodityBenchTests
 {
-    [Fact]
+    [TrafficBenchmark]
     public void Corridors()
     {
-        if (Environment.GetEnvironmentVariable("MEGABLOCK_BENCH") != "1") return;
         Directory.CreateDirectory(TrafficStudy.Folder);
         var path = Path.Combine(TrafficStudy.Folder, $"corridors-{Guid.NewGuid():N}.jsonl");
         foreach (var size in new[] { 10, 100, 1792 })
         foreach (int labels in new[] { 1, 8, 32 })
         {
-            var ctm = Build(size, labels, false);
-            var ltm = Build(size, labels, true);
-            Assert.Equal(ctm.LinkSlots, ltm.LinkSlots);
+            var ltm = Build(size, labels);
             const int bins = 4;
-            foreach (int h in new[] { 0, 5, 10, 20 })
+            foreach (int h in new[] { 5, 10 })
             {
-                IOutboundRun Start(int limit) => h == 0 ? AggregateRun.Start(ctm, limit)
-                    : new MulticommodityLtmRun(ltm, new LtmOptions { StepCap = h, Bins = limit });
+                MulticommodityLtmRun Start(int limit) => new MulticommodityLtmRun(ltm, new LtmOptions { StepCap = h, Bins = limit });
                 var warm = Start(1);
                 while (warm.Advance()) { }
                 var run = Start(bins);
@@ -38,7 +34,7 @@ public class CommodityBenchTests
                 Assert.InRange(Math.Abs(r.Residual), 0, LinkTolerance.Network(r.Scheduled));
                 Assert.Equal(ltm.QueueRates[0].Sum(x => x.PerSecond) * 600, r.Scheduled, 5);
                 var multi = run as MulticommodityLtmRun;
-                var row = new { size, labels, model = h == 0 ? "CTM" : "LTM", r.StepSeconds,
+                var row = new { size, labels, model = "LTM", r.StepSeconds,
                     r.LinkSlots, r.EstimatedBytes, r.PeakLiveSlots, r.Scheduled, r.Arrivals, r.Residual, r.Roundoff,
                     wall = clock.Elapsed.TotalSeconds, r.PhysicsSeconds, r.TransitionApplies, r.NodeRequests,
                     bytes, gc0, peak = Process.GetCurrentProcess().PeakWorkingSet64,
@@ -49,7 +45,7 @@ public class CommodityBenchTests
         }
     }
 
-    private static PhysicalRunInput Build(int count, int labels, bool linkOnly)
+    private static PhysicalRunInput Build(int count, int labels)
     {
         // Equal numbers of free and bottlenecked chains. Distinct destination
         // blocks have gates at every terminal. Physical corridors are disjoint.
@@ -76,6 +72,6 @@ public class CommodityBenchTests
             }
         }
         var graph = BoulevardGraph.FromDirected(nodes.ToArray(), edges.ToArray(), gates.ToArray(), chains+labels, 10, 30);
-        return CommodityLtmTests.Compile(graph, offers.ToArray(), linkOnly);
+        return CommodityLtmTests.Compile(graph, offers.ToArray());
     }
 }

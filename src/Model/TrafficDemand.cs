@@ -102,6 +102,8 @@ public readonly record struct TrafficStamp(int Geometry, int Demand)
         hash = Mix(hash, settings.IntrablockSeconds);
         hash = Mix(hash, settings.BoulevardSpeedKmh);
         hash = Mix(hash, settings.ShoppingReturnDelayHours);
+        foreach (var curve in new[] { settings.ToWork, settings.FromWork, settings.Shopping })
+            foreach (double value in curve) hash = Mix(hash, value);
         return hash;
     }
 

@@ -8,28 +8,27 @@ public class CommodityLtmTests
         new() { StartSeconds = from, EndSeconds = until, VehiclesPerSecond = rate };
 
     internal static PhysicalRunInput Compile(BoulevardGraph graph, ExogenousOffer[] offers,
-        bool linkOnly = true, GreenPatch[]? greens = null, double h = 5)
+        GreenPatch[]? greens = null)
     {
         var settings = new TrafficSettings();
         var parcels = Enumerable.Range(0, graph.Gates.Length)
             .Select(i => new TrafficParcel(i, 0, 1, 1, 0, 0, 0)).ToArray();
         var demand = TrafficDemand.Solve(graph, parcels, settings);
         var input = PhysicalRunInput.Compile(demand, settings, new PhysicalOptions {
-            LinkOnly = linkOnly, Offers = offers, Greens = greens ?? Array.Empty<GreenPatch>(),
-            Resolution = new CtmResolution { MaxStepSeconds = h, MatchLinkTriangle = true }
+            Offers = offers, Greens = greens ?? Array.Empty<GreenPatch>(),
         });
         Assert.Null(input.Failure);
         return input;
     }
 
     internal static PhysicalRunInput Chain(int links, int labels, double length = 384, double capacity = 3600,
-        double speed = 50 / 3.6, bool linkOnly = true)
+        double speed = 50 / 3.6)
     {
         var graph = BoulevardGraph.FromDirected(Enumerable.Range(0, links+1).Select(i => ((double)i, 0d)).ToArray(),
             Enumerable.Range(0, links).Select(i => (i, i+1, length, speed, capacity)).ToArray(),
             Enumerable.Range(0, labels+1).Select(i => (i, i == 0 ? 0 : links)).ToArray(), labels+1, 10, 30);
         return Compile(graph, Enumerable.Range(1, labels)
-            .Select(i => new ExogenousOffer(0, i, true, false, 0, 600d/labels)).ToArray(), linkOnly);
+            .Select(i => new ExogenousOffer(0, i, true, false, 0, 600d/labels)).ToArray());
     }
 
     [Theory]
@@ -43,7 +42,6 @@ public class CommodityLtmTests
     public void Scalar_reference_matches_every_step(int count, int labels, double length, double cap)
     {
         var input = Chain(count, labels, length);
-        Assert.Empty(input.Cells);
         int bins = count == 100 ? 12 : 4;
         var offer = new[] { Rate(0, 160, 1.2), Rate(1200, 1237, 0.35) };
         var sink = new[] { Rate(0, 190, 0), Rate(190, 321, 0.4) };
@@ -105,7 +103,7 @@ public class CommodityLtmTests
         var input = Chain(1, 2);
         var rates = new[] { new[] { Rate(0, 5, 1) }, new[] { Rate(5, 10, 1) } };
         var run = new MulticommodityLtmRun(input, new LtmOptions {
-            Bins = 1, CheckEveryStep = true, SourceRates = rates,
+            StepCap = 5, Bins = 1, CheckEveryStep = true, SourceRates = rates,
             Service = new[] { new BoundaryService(0, -1, new[] { Rate(0, 50, 0) }) }
         });
         var fifo = new Queue<(int Key, double Stock)>(new[] { (4, 5d), (8, 5d) });
@@ -158,8 +156,6 @@ public class CommodityLtmTests
     public void Closed_links_preserve_queues_and_service_validation_is_shared()
     {
         var input = Chain(1, 2, capacity: 0);
-        Assert.Throws<ArgumentException>(() => AggregateRun.Start(input));
-        Assert.Throws<InvalidOperationException>(() => DynamicDay.MatchedReference.Start(input));
         var run = new MulticommodityLtmRun(input, new LtmOptions { Bins = 1, CheckEveryStep = true });
         while (run.Advance()) { }
         var report = run.Finish();

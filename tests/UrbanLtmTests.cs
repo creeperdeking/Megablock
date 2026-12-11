@@ -11,7 +11,7 @@ public class UrbanLtmTests(Xunit.Abstractions.ITestOutputHelper output)
     [InlineData(true, true, 0)]
     public void Physical_cycles_are_legal_and_diamonds_keep_their_committed_split(bool equal, bool blocked, double first)
     {
-        var graph = AggregateCtmTests.Diamond(equal, blocked);
+        var graph = TrafficFixtures.Diamond(equal, blocked);
         var input = Compile(graph, new[] { new ExogenousOffer(0, 1, true, false, 0, 600) });
         var report = Run(input, 3);
         double viaFirst = 0;
@@ -28,7 +28,7 @@ public class UrbanLtmTests(Xunit.Abstractions.ITestOutputHelper output)
         var graph = Fork(3600);
         var input = Compile(graph, Load());
         var run = new MulticommodityLtmRun(input, new LtmOptions {
-            Bins = 3, CheckEveryStep = true,
+            StepCap = 5, Bins = 3, CheckEveryStep = true,
             Service = new[] { new BoundaryService(0, 2, new[] { Rate(0, 210, 0) }) }
         });
         double early = 0, late = 0, dischargeAt195 = 0;
@@ -58,20 +58,18 @@ public class UrbanLtmTests(Xunit.Abstractions.ITestOutputHelper output)
         Near(0, run.Finish().Queued);
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void Removing_a_permanent_bottleneck_improves_both_engines(bool link)
+    [Fact]
+    public void Removing_a_permanent_bottleneck_improves_throughput()
     {
-        AggregateReport Test(double capacity)
+        TrafficReport Test(double capacity)
         {
-            var input = Compile(Fork(capacity), Load(), link);
-            return link ? Run(input, 3) : AggregateRun.Run(input, 3);
+            var input = Compile(Fork(capacity), Load());
+            return Run(input, 3);
         }
         var blocked = Test(0);
         var open = Test(3600);
         foreach (var r in new[] { blocked, open })
-            output.WriteLine($"LTM {link}, arrivals {r.Arrivals}, held {r.Queued}, road {r.Road}, time {r.Time.Total.TotalSeconds}");
+            output.WriteLine($"LTM, arrivals {r.Arrivals}, held {r.Queued}, road {r.Road}, time {r.Time.Total.TotalSeconds}");
         Near(0, blocked.Arrival(2, 0, 0));
         Assert.True(blocked.Arrival(1, 0, 0) > 0);
         Assert.True(blocked.Queued > 0);
@@ -112,7 +110,7 @@ public class UrbanLtmTests(Xunit.Abstractions.ITestOutputHelper output)
         var input = Compile(graph, new[] { new ExogenousOffer(0,2,true,false,0,360),
             new ExogenousOffer(1,2,false,false,0,360), new ExogenousOffer(0,1,true,false,0,120) });
         Assert.Empty(input.Demand.Junctions);
-        var run = new MulticommodityLtmRun(input, new LtmOptions { Bins = 3, CheckEveryStep = true });
+        var run = new MulticommodityLtmRun(input, new LtmOptions { StepCap = 5, Bins = 3, CheckEveryStep = true });
         for (int n = 0; n < 3; n++) Assert.True(run.Advance());
         var grants = run.Requests.ToArray().Where(r => r.To == 1).ToArray();
         Assert.Equal(2, grants.Length);
@@ -137,7 +135,6 @@ public class UrbanLtmTests(Xunit.Abstractions.ITestOutputHelper output)
         var input = Compile(graph, new[] { new ExogenousOffer(0,1,true,false,0,60),
             new ExogenousOffer(0,2,false,false,0,60) });
         Assert.Single(input.Demand.Junctions);
-        Assert.Empty(input.Cells);
         var report = Run(input,3);
         Assert.True(report.FallbackSteps > 0);
         Assert.Equal(Math.Min(length/20, 5), report.StepSeconds, 8);
@@ -153,9 +150,9 @@ public class UrbanLtmTests(Xunit.Abstractions.ITestOutputHelper output)
             new[] { (0,1,100d,10d,3600d),(1,2,100d,10d,3600d),(1,3,100d,10d,turn) },
             new[] { (0,0),(1,2),(2,3) },3,10,30);
 
-    private static AggregateReport Run(PhysicalRunInput input, int bins)
+    private static TrafficReport Run(PhysicalRunInput input, int bins)
     {
-        var run = new MulticommodityLtmRun(input, new LtmOptions { Bins = bins, CheckEveryStep = true });
+        var run = new MulticommodityLtmRun(input, new LtmOptions { StepCap = 5, Bins = bins, CheckEveryStep = true });
         while (run.Advance()) { }
         return run.Finish();
     }

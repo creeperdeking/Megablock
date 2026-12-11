@@ -2,9 +2,10 @@ using System.Diagnostics;
 
 namespace Megablock;
 
-public sealed class LtmOptions
+internal sealed class LtmOptions
 {
-    public double StepCap { get; init; } = 5;
+    public double StepCap { get; init; } = 10;
+    public Action<BoundaryEvent>? Observe { get; init; }
     public int Bins { get; init; } = TrafficSettings.Steps;
     public bool CheckEveryStep { get; init; }
     public bool DiagnosticTrace { get; init; }
@@ -22,7 +23,7 @@ public readonly record struct LtmWork(long Links, long ActiveLinks, long Reads, 
 
 /// <summary>Cold, outbound link transmission. A slot identifies a destination, purpose,
 /// leg and fixed movement. Eligible labels mix proportionally, without chronological FIFO.</summary>
-public sealed class MulticommodityLtmRun : IOutboundRun
+internal sealed class MulticommodityLtmRun
 {
     private readonly PhysicalRunInput _input;
     private readonly LtmOptions _options;
@@ -30,7 +31,7 @@ public sealed class MulticommodityLtmRun : IOutboundRun
     private readonly MaturityCalendar _pending;
     private readonly Action<int, double> _release, _inspect;
     private readonly UrbanNodeAllocator _nodes;
-    private readonly AggregateReport _series;
+    private readonly TrafficReport _series;
     private readonly int[] _key, _queueKey;
     private readonly double[] _eligible, _eligibleTotal, _held, _available, _source, _transit, _ledger;
     private readonly double[] _matured, _traceAvailable;
@@ -76,12 +77,12 @@ public sealed class MulticommodityLtmRun : IOutboundRun
         long start = Stopwatch.GetTimestamp();
         _input = input;
         _options = options ?? new LtmOptions();
-        if (input.Failure != null || !input.LinkOnly || input.Seeds.Length != 0 || _options.Bins is < 1 or > Bins)
+        if (input.Failure != null || _options.Bins is < 1 or > Bins)
             throw new ArgumentException(input.Failure ?? "Compile a cold link-only input and select 1–144 bins.");
         if (_options.SourceRates is { } rates)
         {
             if (rates.Length != input.Queues.Length) throw new ArgumentException("Expected one schedule per source.");
-            if (!ScalarLtmEngine.TryPieces(rates, "offer", out var error)) throw new ArgumentException(error);
+            if (!RateSchedule.TryPieces(rates, "offer", out var error)) throw new ArgumentException(error);
         }
         _links = new LinkBoundaries(input.Demand.Graph.Links, _options.StepCap,
             _options.DiagnosticTrace, _options.DiagnosticLinks);
@@ -112,9 +113,9 @@ public sealed class MulticommodityLtmRun : IOutboundRun
         OfferedByKey = new double[keys];
         HeldByKey = new double[keys];
         _ledger = new double[slots];
-        _series = new AggregateReport {
-            LinkCount = n, LinkSlots = slots, SlotCount = slots, StepSeconds = Grid.StepSeconds,
-            StepsPerBin = Grid.StepsPerBin, EstimatedBytes = bytes + _pending.Bytes,
+        _series = new TrafficReport {
+            Stamp = input.Demand.Stamp, LinkCount = n, LinkSlots = slots, SlotCount = slots, StepSeconds = Grid.StepSeconds,
+            LimitingLink = Grid.ShortestLink, StepsPerBin = Grid.StepsPerBin, EstimatedBytes = bytes + _pending.Bytes,
             Time = new TrafficTimeAccounting(sources, Bins), Storage = _links.Links.Select(l => l.Storage).ToArray(),
             EndStock = new double[n*Bins], EndQueueByLink = new double[n*Bins],
             Admitted = new double[n*Bins], Discharge = new double[n*Bins], RoadTime = new double[n*Bins],
@@ -172,7 +173,7 @@ public sealed class MulticommodityLtmRun : IOutboundRun
         if (_options.SourceRates is { } rates)
         {
             for (int q = 0; q < rates.Length; q++)
-                Offer(q, ScalarLtmEngine.Integral(rates[q], _step*h, (_step+1)*h));
+                Offer(q, RateSchedule.Integral(rates[q], _step*h, (_step+1)*h));
         }
         else
             foreach (var (queue, rate) in _input.QueueRates[bin])
@@ -203,6 +204,8 @@ public sealed class MulticommodityLtmRun : IOutboundRun
         bool boundary = (_step + 1) % Grid.StepsPerBin == 0;
         if (boundary || _options.CheckEveryStep) Check();
         _step++;
+        if (_options.Observe is { } observe)
+            Publish(observe, bin, h);
         if (boundary)
         {
             foreach (var q in _waiting)
@@ -216,6 +219,28 @@ public sealed class MulticommodityLtmRun : IOutboundRun
         }
         else if (_options.CheckEveryStep) _checkTicks += Lap(ref mark);
         return true;
+    }
+
+    // Publish only committed grants. Internal road transfers are neither departures nor arrivals.
+    private void Publish(Action<BoundaryEvent> observe, int bin, double h)
+    {
+        double end = _step * h;
+        foreach (var (d, p, l, rate) in _input.DirectRates[bin])
+            if (rate > 0) observe(new(BoundaryKind.DirectArrival, end, -1, d, p, l, rate * h));
+        foreach (ref readonly var r in Requests)
+        {
+            if (r.Amount <= 0) continue;
+            if (r.From < 0)
+            {
+                ref readonly var q = ref _input.Queues[r.Index];
+                observe(new(BoundaryKind.Admission, end, r.To, q.Destination, q.Purpose, q.Leg, r.Amount));
+            }
+            else if (r.To < 0)
+            {
+                ref readonly var c = ref _input.Commodities[r.Index];
+                observe(new(BoundaryKind.Arrival, end, r.From, c.Destination, c.Purpose, c.Leg, r.Amount));
+            }
+        }
     }
 
     private static long Lap(ref long mark)
@@ -455,13 +480,13 @@ public sealed class MulticommodityLtmRun : IOutboundRun
             throw new InvalidOperationException($"Network residual {residual} at step {_step}.");
     }
 
-    public AggregateReport Finish()
+    public TrafficReport Finish()
     {
         _clock.Stop();
         return _series with {
             CompletedBins = CompletedBins, Scheduled = _scheduled, Arrivals = _arrived, Road = _road, Queued = _queued,
             FallbackSteps = _nodes.FallbackSteps,
-            MaxResidual = _maxResidual, QueueVehicleSeconds = _series.Time.Total.LegacyRawQueueSeconds,
+            MaxResidual = _maxResidual,
             ElapsedSeconds = _clock.Elapsed.TotalSeconds, ScheduleSeconds = Seconds(_scheduleTicks),
             PhysicsSeconds = PhysicsSeconds, CommodityVisits = _visits, NodeRequests = _nodes.Visits,
             TransitionApplies = _transitions, PeakLiveSlots = _peak

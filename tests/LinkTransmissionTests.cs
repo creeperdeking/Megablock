@@ -16,7 +16,6 @@ public class LinkTransmissionTests
         var diagram = LinkDiagram.Boulevard();
 
         Assert.Equal(5d, RoadFlow.WaveSpeed);
-        Assert.Equal(1e-8, RoadFlow.RoundoffCutoff);
         Assert.Equal(384d, diagram.Length);
         Assert.Equal(speed, diagram.FreeSpeed);
         Assert.Equal(jam, diagram.JamDensity);

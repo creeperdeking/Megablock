@@ -1,0 +1,60 @@
+{
+  "revision": "4b89e112b96754c92a367e94c0c3cb1aaf0ac997",
+  "mode": "OutboundOnly",
+  "grid": "10 second cap, 144 bins, cold",
+  "series": "SHA256 of uncompressed System.Text.Json TrafficStudy.Series in .NET 8",
+  "SmallL10": {
+    "blocks": 25,
+    "LinkCount": 240,
+    "StepSeconds": 10,
+    "Scheduled": 1666.4854064297062,
+    "Arrivals": 1666.48540642291,
+    "SourceAdmitted": 1666.4854064297062,
+    "Direct": 0,
+    "Queued": 0,
+    "Road": -6.465938895416912e-13,
+    "Roundoff": 0,
+    "Residual": 6.796881280024536e-09,
+    "MaxResidual": 6.800974006182514e-09,
+    "FallbackSteps": 30,
+    "Total": {
+      "LegacyRawQueueSeconds": 16664.854064256986,
+      "HeldEndQueueSeconds": 0,
+      "QueueVehicleSeconds": 0,
+      "LegacyRoadSeconds": 244267.169474966,
+      "RoadVehicleSeconds": 244267.16947496615,
+      "TotalSeconds": 244267.16947496615
+    },
+    "Unserviceable": 392.18126024190803,
+    "PolicyRejected": 0,
+    "input": "TrafficStudy.Small, alternating 5x5 parcels, default TrafficSettings",
+    "seriesSha256": "8A5A06CC2C46BA81B442B4A149153B58F80800323961DE7D605FFEC8C5CE7466"
+  },
+  "L10": {
+    "blocks": 208,
+    "LinkCount": 1792,
+    "StepSeconds": 10,
+    "Scheduled": 218629.48586294995,
+    "Arrivals": 218629.48586221834,
+    "SourceAdmitted": 218629.4858629632,
+    "Direct": 0,
+    "Queued": 0,
+    "Road": 4.329048230999888e-11,
+    "Roundoff": 0,
+    "Residual": 7.315829861909151e-07,
+    "MaxResidual": 1.0973308235406876e-06,
+    "FallbackSteps": 57,
+    "Total": {
+      "LegacyRawQueueSeconds": 2515865.503228401,
+      "HeldEndQueueSeconds": 329570.64459798916,
+      "QueueVehicleSeconds": 329570.64459799335,
+      "LegacyRoadSeconds": 174397942.2424835,
+      "RoadVehicleSeconds": 174397942.24248347,
+      "TotalSeconds": 174727512.88708147
+    },
+    "Unserviceable": 5892.799805850497,
+    "PolicyRejected": 0,
+    "input": "9F3AC3E2A49F36AEAC69B9ECBDA0C5D05BB3A2769A8B41510EEA9E605EEE0F4F",
+    "seriesSha256": "3834032A2508A78134D378DFC5D9119BEFE296BB3D793F7A374B4A8B458ACF91"
+  }
+}

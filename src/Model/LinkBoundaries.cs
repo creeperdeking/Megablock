@@ -107,7 +107,7 @@ internal sealed class LinkBoundaries
         }
     }
 
-    public double Commit(int step, int bin, AggregateReport report)
+    public double Commit(int step, int bin, TrafficReport report)
     {
         var road = 0d;
         if (_diagnosticTrace) Array.Clear(StepExcess);

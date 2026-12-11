@@ -28,7 +28,7 @@ public class TrafficTimeTests
     public void Immediate_admission_is_free_and_direct_trips_never_wait(double h)
     {
         var input = Fixture(h, 3600, 600);
-        var report = AggregateRun.Run(input, 2);
+        var report = Run(input, 2, h);
         Assert.Equal(h, report.StepSeconds);
         Assert.Equal(600 * h, report.Time.Total.LegacyRawQueueSeconds, 7);
         Assert.Equal(0, report.Time.Total.QueueVehicleSeconds, 7);
@@ -41,25 +41,30 @@ public class TrafficTimeTests
     }
 
     [Fact]
-    public void Blocked_sources_retain_identity_across_bins_and_cleanup_is_classified()
+    public void Blocked_sources_retain_identity_across_bins_including_tiny_mass()
     {
-        var blocked = AggregateRun.Run(Fixture(5, 0, 600), 2);
+        var blocked = Run(Fixture(5, 0, 600), 2);
         Assert.Equal(600, blocked.Queued, 7);
         Assert.Equal(540000, blocked.Time.Total.QueueVehicleSeconds, 6);
         Assert.Equal(2, blocked.Time.BySource.Length);
         Assert.Equal(blocked.Time.Total.QueueVehicleSeconds, blocked.Time.BySource.Sum(t => t.QueueVehicleSeconds), 6);
-        var tiny = AggregateRun.Run(Fixture(5, 0, 1e-7), 1);
-        Assert.Equal(1e-7, tiny.Time.QueueCleanup, 14);
-        Assert.Equal(0, tiny.Queued);
-        Assert.Equal(0, tiny.Time.Total.QueueVehicleSeconds);
-        Assert.Equal(tiny.Time.Total.LegacyRawQueueSeconds, 5 * tiny.Time.QueueCleanup, 14);
+        var tiny = Run(Fixture(5, 0, 1e-7), 1);
+        Assert.Equal(1e-7, tiny.Queued, 14);
+        Assert.Equal(0, tiny.Time.QueueCleanup);
+    }
+
+    private static TrafficReport Run(PhysicalRunInput input, int bins, double h = 5)
+    {
+        var run = new MulticommodityLtmRun(input, new LtmOptions { Bins = bins, StepCap = h });
+        while (run.Advance()) { }
+        return run.Finish();
     }
 
     [Fact]
     public void Empty_slots_do_not_reappear_when_the_other_buffer_is_reused()
     {
         var input = Fixture(5, 3600, 300, oneTick: true);
-        var report = AggregateRun.Run(input, 3);
+        var report = Run(input, 3);
         Assert.False(report.Failed, report.Failure);
         Assert.InRange(report.MaxResidual, 0, 1e-8);
         Assert.Equal(120, report.Arrival(1, 0, 0), 8);
@@ -76,7 +81,6 @@ public class TrafficTimeTests
         var demand = TrafficDemand.Solve(graph, Enumerable.Range(0, 3)
             .Select(i => new TrafficParcel(i, 0, 1, 1, 0, 0, 0)).ToArray(), settings);
         return PhysicalRunInput.Compile(demand, settings, new PhysicalOptions {
-            Resolution = new CtmResolution { CellTargetMeters = 400, MaxStepSeconds = h },
             Offers = new[] { new ExogenousOffer(0, 1, true, false, 0, vehicles * 0.4),
                 new ExogenousOffer(0, 1, false, false, 1, oneTick ? vehicles : 0),
                 new ExogenousOffer(0, 1, false, false, 0, vehicles * 0.6),

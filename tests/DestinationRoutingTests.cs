@@ -181,12 +181,10 @@ public class DestinationRoutingTests
         }
     }
 
-    [Fact]
+    [TrafficBenchmark]
     public void Saved_city_policy_diagnosis()
     {
-        if (Environment.GetEnvironmentVariable("MEGABLOCK_BENCH") != "1")
-            return;
-        var data = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "data"));
+        var data = Path.Combine(TrafficStudy.ProjectRoot, "data");
         var loaded = ProjectStore.Load(data);
         var city = loaded.Session.City;
         var demand = TrafficDemand.Compile(city, loaded.Session.Library);

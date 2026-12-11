@@ -40,6 +40,15 @@ public sealed class TrafficSettings
     /// <summary>Shopping returns leave this many hours after the outbound departure. Midnight wraps. Each hour is six 10-minute steps.</summary>
     public int ShoppingReturnDelayHours { get; set; } = 1;
 
+    public TrafficSettings Snapshot()
+    {
+        var copy = (TrafficSettings)MemberwiseClone();
+        copy.ToWork = (double[])ToWork.Clone();
+        copy.FromWork = (double[])FromWork.Clone();
+        copy.Shopping = (double[])Shopping.Clone();
+        return copy;
+    }
+
     public static int StepOf(int hour) => Math.Clamp(hour, 0, Hours - 1) * StepsPerHour;
 
     public static string Clock(int step)
@@ -47,11 +56,11 @@ public sealed class TrafficSettings
         var minutes = ((step % Steps) + Steps) % Steps * Minutes;
         return $"{minutes / 60:00}:{minutes % 60:00}";
     }
-    public double[] ToWork { get; } = Curve(
+    public double[] ToWork { get; private set; } = Curve(
         (5, 2), (6, 12), (7, 35), (8, 35), (9, 12), (10, 4));
-    public double[] FromWork { get; } = Curve(
+    public double[] FromWork { get; private set; } = Curve(
         (14, 2), (15, 5), (16, 15), (17, 35), (18, 28), (19, 10), (20, 5));
-    public double[] Shopping { get; } = Curve(
+    public double[] Shopping { get; private set; } = Curve(
         (8, 2), (9, 4), (10, 7), (11, 9), (12, 10), (13, 8),
         (14, 7), (15, 9), (16, 10), (17, 12), (18, 11), (19, 7), (20, 4));
 

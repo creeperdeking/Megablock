@@ -71,7 +71,7 @@ public partial class WorldCanvas : Node2D
     private ViewLayer _guides = null!;
     private ViewLayer _trafficLayer = null!;
     private TrafficDemandResult? _traffic;
-    private DynamicReport? _dynamic;
+    private TrafficReport? _dynamic;
     private int _trafficStep = TrafficSettings.StepOf(8);
     private TrafficOverlay _trafficOverlay;
     private bool _showTraffic;
@@ -496,7 +496,7 @@ public partial class WorldCanvas : Node2D
         _trafficLayer?.QueueRedraw();
     }
 
-    public void SetDynamic(DynamicReport? report)
+    public void SetDynamic(TrafficReport? report)
     {
         _dynamic = report;
         _trafficLayer?.QueueRedraw();
@@ -3687,8 +3687,8 @@ public partial class WorldCanvas : Node2D
 
     private double ShownVehicles(int link, double demand) => _trafficOverlay switch
     {
-        TrafficOverlay.DynamicFlow or TrafficOverlay.DynamicSpeed or TrafficOverlay.DynamicOccupancy =>
-            _dynamic == null ? 0d : _dynamic.DischargeRate(link, _trafficStep),
+        TrafficOverlay.DynamicFlow or TrafficOverlay.DynamicOccupancy =>
+            _dynamic == null ? 0d : _dynamic.DischargePerHour(link, _trafficStep),
         _ => demand,
     };
 
@@ -3696,11 +3696,8 @@ public partial class WorldCanvas : Node2D
     {
         TrafficOverlay.Saturation => SaturationColor(capacity > 0d ? demand / capacity : null),
         TrafficOverlay.EstimatedSpeed => EstimateColor(edge, demand),
-        TrafficOverlay.DynamicFlow => _dynamic == null ? IdleColor() : DemandColor(_dynamic.DischargeRate(link, _trafficStep)),
-        TrafficOverlay.DynamicSpeed => _dynamic == null
-            ? IdleColor()
-            : SpeedColor(_dynamic.RelativeSpeed(link, _trafficStep, edge.TimeSeconds > 0d ? edge.LengthMeters / edge.TimeSeconds : 0d), available: true),
-        TrafficOverlay.DynamicOccupancy => _dynamic == null ? IdleColor() : OccupancyColor(_dynamic.Occupancy(link, _trafficStep)),
+        TrafficOverlay.DynamicFlow => _dynamic == null ? IdleColor() : DemandColor(_dynamic.DischargePerHour(link, _trafficStep)),
+        TrafficOverlay.DynamicOccupancy => _dynamic == null ? IdleColor() : OccupancyColor(_dynamic.MeanOccupancy(link, _trafficStep)),
         _ => DemandColor(demand),
     };
 

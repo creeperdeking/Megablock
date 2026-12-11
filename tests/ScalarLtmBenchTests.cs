@@ -7,11 +7,9 @@ namespace Megablock.Tests;
 
 public class ScalarLtmBenchTests
 {
-    [Fact]
+    [TrafficBenchmark]
     public void Single_corridors_and_long_links()
     {
-        if (!Bench())
-            return;
         var note = new StringBuilder();
         Header(note);
         note.AppendLine("invariant " + (InvariantProbe() ? "pass" : "FAIL"));
@@ -24,36 +22,26 @@ public class ScalarLtmBenchTests
         note.AppendLine(TimeLink("ring 10x384 loaded 24h", Boulevards(10), loadedOffer, loadedCap, 86400d, 5d, true));
         note.AppendLine(TimeLink("ring 100x384 loaded 24h", Boulevards(100), loadedOffer, loadedCap, 86400d, 5d, true));
         note.AppendLine(TimeLink("full 100x384 loaded 24h", Boulevards(100), loadedOffer, loadedCap, 86400d, 5d, false));
-        note.AppendLine(TimeCtm("ctm 10x384 loaded 24h", 1, 10, 4, 86400d, 5d, congested: true));
-        note.AppendLine(TimeCtm("ctm 100x384 loaded 24h", 1, 100, 4, 86400d, 5d, congested: true));
         foreach (var requested in new[] { 10d, 15d, 20d, 25d })
             note.AppendLine(TimeLink($"ring 100x384 loaded cap {requested:0}s", Boulevards(100), loadedOffer, loadedCap, 86400d, requested, true));
         note.AppendLine(TimeLink("ring 2000m 24h", new[] { Highway(2000d) }, offer, Array.Empty<RatePiece>(), 86400d, 5d, true));
         note.AppendLine(TimeLink("ring 5000m 24h", new[] { Highway(5000d) }, offer, Array.Empty<RatePiece>(), 86400d, 5d, true));
-        note.AppendLine(TimeLongCtm("ctm 2000m 24h", 2000d, 86400d));
-        note.AppendLine(TimeLongCtm("ctm 5000m 24h", 5000d, 86400d));
         File.WriteAllText(Path.Combine(Path.GetTempPath(), "megablock-7b5-bench-small.txt"), note.ToString());
     }
 
-    [Fact]
+    [TrafficBenchmark]
     public void City_sized_disjoint_corridors()
     {
-        if (!Bench())
-            return;
         var note = new StringBuilder();
         Header(note);
         note.AppendLine(TimeCorridor("ring 1792 links 2h", 112, 16, 7200d, 5d));
         note.AppendLine(TimeCorridor("ring 1792 links 24h", 112, 16, 86400d, 5d));
-        note.AppendLine(TimeCtm("ctm 1792 links 2h", 112, 16, 4, 7200d, 5d));
-        note.AppendLine(TimeCtm("ctm 1792 links 24h", 112, 16, 4, 86400d, 5d));
         File.WriteAllText(Path.Combine(Path.GetTempPath(), "megablock-7b5-bench-city.txt"), note.ToString());
     }
 
-    [Fact]
+    [TrafficBenchmark]
     public void Wide_disjoint_corridors()
     {
-        if (!Bench())
-            return;
         var note = new StringBuilder();
         Header(note);
         note.AppendLine(TimeCorridor("ring 8000 links 2h", 500, 16, 7200d, 5d));
@@ -78,14 +66,14 @@ public class ScalarLtmBenchTests
     private static string TimeLink(string name, LinkDiagram[] links, RatePiece[] offer, RatePiece[] sink, double horizon, double requested, bool ring)
     {
         var scenario = Scenario(links, Chain(links.Length, offer, sink), horizon, requested, ring);
-        return Measure(name, scenario, 0);
+        return Measure(name, scenario);
     }
 
     private static string TimeCorridor(string name, int corridors, int linksEach, double horizon, double requested, int repeats = 3)
     {
         var built = Corridors(corridors, linksEach, horizon);
         var scenario = Scenario(built.Links, (built.Nodes, built.Offers, built.Service), horizon, requested, true);
-        return Measure(name, scenario, built.Links.Length * 4, repeats);
+        return Measure(name, scenario, repeats);
     }
 
     private static LinkDiagram[] Boulevards(int count)
@@ -97,104 +85,7 @@ public class ScalarLtmBenchTests
         return links;
     }
 
-    private static string TimeCtm(string name, int corridors, int linksEach, int cellsEach, double horizon, double dt, int repeats = 3, bool congested = false)
-    {
-        var started = Stopwatch.GetTimestamp();
-        var samples = new double[repeats];
-        double exited = 0d;
-        for (var repeat = 0; repeat < repeats + 1; repeat++)
-        {
-            var time = RunCtm(corridors, linksEach, cellsEach, horizon, dt, congested, out exited);
-            if (repeat > 0)
-                samples[repeat - 1] = time;
-        }
-
-        Array.Sort(samples);
-        var cells = corridors * linksEach * cellsEach;
-        var steps = (int)Math.Round(horizon / dt);
-        return $"{name} cells {cells} steps {steps} visits {cells * (long)steps} physics {samples[samples.Length / 2]:0.000}s range {samples[0]:0.000}-{samples[^1]:0.000} exited {exited:0.0} setup {(Stopwatch.GetTimestamp() - started) / (double)Stopwatch.Frequency:0.00}s";
-    }
-
-    private static string TimeLongCtm(string name, double length, double horizon)
-    {
-        var link = Highway(length);
-        var dt = 5d;
-        var minimum = dt * Math.Max(link.FreeSpeed, link.WaveSpeed);
-        var count = Math.Max(1, (int)Math.Ceiling(length / Math.Max(minimum, 100d)));
-        var cells = ScalarCtmAdapter.Cells(link, count);
-        var steps = (int)Math.Round(horizon / dt);
-        var samples = new double[3];
-        for (var repeat = 0; repeat < 4; repeat++)
-        {
-            var clock = Stopwatch.StartNew();
-            ScalarCtmAdapter.Run(cells, dt, steps, Flat(steps, step => step * dt < 3600d ? dt : 0d), Flat(steps, double.PositiveInfinity));
-            clock.Stop();
-            if (repeat > 0)
-                samples[repeat - 1] = clock.Elapsed.TotalSeconds;
-        }
-
-        Array.Sort(samples);
-        return $"{name} cells {count} steps {steps} physics {samples[1]:0.000}s range {samples[0]:0.000}-{samples[2]:0.000}";
-    }
-
-    private static double RunCtm(int corridors, int linksEach, int cellsEach, double horizon, double dt, bool congested, out double exited)
-    {
-        var diagram = LinkDiagram.Boulevard();
-        var prototype = ScalarCtmAdapter.Cells(diagram, cellsEach);
-        var cellsPerCorridor = linksEach * cellsEach;
-        var total = corridors * cellsPerCorridor;
-        var stock = new double[total];
-        var send = new double[total];
-        var receive = new double[total];
-        var steps = (int)Math.Round(horizon / dt);
-        var queues = new double[corridors];
-        var clock = Stopwatch.StartNew();
-        exited = 0d;
-        for (var step = 0; step < steps; step++)
-        {
-            var time = step * dt;
-            for (var cell = 0; cell < total; cell++)
-                RoadFlow.SendingReceiving(prototype[cell % cellsEach], stock[cell], dt, out send[cell], out receive[cell]);
-            for (var corridor = 0; corridor < corridors; corridor++)
-            {
-                var origin = corridor * cellsPerCorridor;
-                var kind = congested ? 2 : corridor % 3;
-                var offer = 0d;
-                if (congested)
-                {
-                    if (time < 7200d)
-                        offer = dt;
-                }
-                else if (kind == 1 && time < Math.Min(1800d, horizon))
-                    offer = 0.3d * dt;
-                else if (kind == 2 && time < Math.Min(3600d, horizon))
-                    offer = 1.2d * dt;
-                queues[corridor] += offer;
-                var enter = Math.Min(queues[corridor], receive[origin]);
-                queues[corridor] -= enter;
-                stock[origin] += enter;
-                for (var cell = 0; cell < cellsPerCorridor - 1; cell++)
-                {
-                    var flow = Math.Min(send[origin + cell], receive[origin + cell + 1]);
-                    stock[origin + cell] -= flow;
-                    stock[origin + cell + 1] += flow;
-                }
-
-                var leave = send[origin + cellsPerCorridor - 1];
-                if (congested && time < 7200d)
-                    leave = Math.Min(leave, 0.5d * dt);
-                else if (!congested && kind == 2)
-                    leave = Math.Min(leave, 0.4d * dt);
-                stock[origin + cellsPerCorridor - 1] -= leave;
-                exited += leave;
-            }
-        }
-
-        clock.Stop();
-        return clock.Elapsed.TotalSeconds;
-    }
-
-    private static string Measure(string name, ScalarLtmScenario scenario, int comparableCells, int repeats = 3)
+    private static string Measure(string name, ScalarLtmScenario scenario, int repeats = 3)
     {
         Assert.True(ScalarLtmEngine.TryPrepare(scenario, out var engine, out var failure), failure);
         var allocatedBefore = GC.GetTotalAllocatedBytes(false);
@@ -216,7 +107,7 @@ public class ScalarLtmBenchTests
         var links = report.Links.Length;
         var visits = links * (long)steps;
         var perLink = visits == 0 ? 0d : report.PhysicsSeconds * 1e9 / visits;
-        return $"{name} links {links} steps {steps} dt {report.StepSeconds:0.###} history {report.HistoryEntries} historyBytes {report.HistoryBytes} visits {visits} comparableCells {comparableCells} physics {samples[samples.Length / 2]:0.000}s range {samples[0]:0.000}-{samples[^1]:0.000} budget {report.BudgetSeconds:0.000}s grants {report.GrantSeconds:0.000}s commit {report.CommitSeconds:0.000}s setup {report.SetupSeconds:0.000}s offered {report.Offered:0.0} completed {report.Completed:0.0} residual {report.Residual:0.000e0} ns/link {perLink:0.0} alloc {allocated} gc0 {GC.CollectionCount(0) - gcBefore} workingSet {Process.GetCurrentProcess().WorkingSet64}";
+        return $"{name} links {links} steps {steps} dt {report.StepSeconds:0.###} history {report.HistoryEntries} historyBytes {report.HistoryBytes} visits {visits} physics {samples[samples.Length / 2]:0.000}s range {samples[0]:0.000}-{samples[^1]:0.000} budget {report.BudgetSeconds:0.000}s grants {report.GrantSeconds:0.000}s commit {report.CommitSeconds:0.000}s setup {report.SetupSeconds:0.000}s offered {report.Offered:0.0} completed {report.Completed:0.0} residual {report.Residual:0.000e0} ns/link {perLink:0.0} alloc {allocated} gc0 {GC.CollectionCount(0) - gcBefore} workingSet {Process.GetCurrentProcess().WorkingSet64}";
     }
 
     private static ScalarLtmScenario Scenario(LinkDiagram[] links, (ScalarNode[] Nodes, RatePiece[][] Offers, RatePiece[][] Service) built, double horizon, double requested, bool ring) =>
@@ -351,5 +242,4 @@ public class ScalarLtmBenchTests
     private static RatePiece Rate(double start, double end, double perSecond) =>
         new() { StartSeconds = start, EndSeconds = end, VehiclesPerSecond = perSecond };
 
-    private static bool Bench() => Environment.GetEnvironmentVariable("MEGABLOCK_BENCH") == "1";
 }

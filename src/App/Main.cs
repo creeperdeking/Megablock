@@ -18,7 +18,7 @@ public partial class Main : Control
     private int _trafficTab = -1;
     private TrafficPanel _trafficPanel = null!;
     private TrafficDemandResult? _trafficResult;
-    private DynamicReport? _dynamic;
+    private TrafficReport? _dynamic;
     private Label _coords = null!;
     private PanelContainer _mapHover = null!;
     private Label _mapHoverText = null!;
@@ -524,7 +524,7 @@ public partial class Main : Control
             PlaceMapHover();
         };
         _trafficPanel.CalculateRequested += CalculateTraffic;
-        _trafficPanel.DynamicRequested += RunDynamicDay;
+        _trafficPanel.DynamicRequested += RunOutboundPreview;
         _trafficPanel.OverlayChanged += () =>
         {
             _canvas.SetTrafficView(_trafficPanel.Step, _trafficPanel.Overlay);
@@ -785,7 +785,7 @@ public partial class Main : Control
     }
 
     private int _dynamicGate;
-    private DynamicReport? _pendingDynamic;
+    private TrafficReport? _pendingDynamic;
 
     private void CalculateTraffic()
     {
@@ -840,28 +840,28 @@ public partial class Main : Control
         var peak = 0d;
         foreach (var volume in _trafficResult.Volumes)
             peak = Math.Max(peak, volume.VehiclesPerHour(_trafficPanel.Step, _session.City.Traffic));
-        var status = TrafficText.Summary(_trafficResult) + $" Peak this hour {peak:N0} veh/h.";
+        var status = TrafficText.Summary(_trafficResult) + $" Peak this interval {peak:N0} veh/h.";
         if (stale)
             status += " Out of date — calculate again.";
         else if (_dynamic != null)
-            status += $" Dynamic day from midnight, {_dynamic.ElapsedSeconds:0.0} s, {_dynamic.CellCount} cells, step {_dynamic.StepSeconds:0.00} s.";
-        else if (_trafficPanel.Overlay is TrafficOverlay.DynamicFlow or TrafficOverlay.DynamicSpeed or TrafficOverlay.DynamicOccupancy)
-            status += " Run the dynamic day to fill this view.";
+            status += $" LTM outbound only (no returns), cold midnight start, {_dynamic.ElapsedSeconds:0.0} s, {_dynamic.LinkCount} links, step {_dynamic.StepSeconds:0.00} s (limiting link {_dynamic.LimitingLink}).";
+        else if (_trafficPanel.Overlay is TrafficOverlay.DynamicFlow or TrafficOverlay.DynamicOccupancy)
+            status += " Run the LTM outbound preview to fill this view.";
         _trafficPanel.SetStatus(status);
     }
 
-    private void RunDynamicDay()
+    private void RunOutboundPreview()
     {
         if (_trafficResult == null)
         {
-            _trafficPanel.SetStatus("Calculate traffic before running the dynamic day.");
+            _trafficPanel.SetStatus("Calculate traffic before running the LTM outbound preview.");
             return;
         }
 
         var stamp = TrafficStamp.Capture(_session.City, _session.Library, _session.City.Traffic);
         if (stamp != _trafficResult.Stamp)
         {
-            _trafficPanel.SetStatus("This assignment is out of date — calculate again before running the day.");
+            _trafficPanel.SetStatus("This assignment is out of date — calculate again before running the preview.");
             return;
         }
 
@@ -869,28 +869,28 @@ public partial class Main : Control
             return;
 
         var demand = _trafficResult;
-        var settings = _session.City.Traffic;
+        var settings = _session.City.Traffic.Snapshot();
         var progress = new DynamicProgress();
         _trafficPanel.BeginRun(progress);
-        _trafficPanel.SetStatus("Running the day from midnight. The roads start empty, and everyone starts at home.");
+        _trafficPanel.SetStatus("Running LTM outbound only from midnight. Empty roads, no return trips.");
         Task.Run(() =>
         {
-            DynamicReport report;
+            TrafficReport report;
             try
             {
-                report = DynamicDay.Run(demand, settings, progress: progress);
+                report = TrafficSimulation.Run(demand, settings, progress: progress);
             }
             catch (Exception ex)
             {
-                report = new DynamicReport { Stamp = stamp, Failed = true, Failure = ex.Message };
+                report = new TrafficReport { Stamp = stamp, Failed = true, Failure = ex.Message };
             }
 
             _pendingDynamic = report;
-            Callable.From(FinishDynamicDay).CallDeferred();
+            Callable.From(FinishOutboundPreview).CallDeferred();
         });
     }
 
-    private void FinishDynamicDay()
+    private void FinishOutboundPreview()
     {
         var report = _pendingDynamic;
         _pendingDynamic = null;
@@ -898,18 +898,18 @@ public partial class Main : Control
         _trafficPanel.EndRun();
         if (report == null)
             return;
-        if (report.Failed)
+        if (report.Cancelled || report.Failed)
         {
             _dynamic = null;
             _canvas.SetDynamic(null);
-            _trafficPanel.SetStatus(report.Failure);
+            _trafficPanel.SetStatus(report.Cancelled ? "Preview cancelled." : report.Failure);
             return;
         }
 
         var stamp = TrafficStamp.Capture(_session.City, _session.Library, _session.City.Traffic);
         if (stamp != report.Stamp)
         {
-            _trafficPanel.SetStatus("The dynamic day finished after the city changed, so it was discarded.");
+            _trafficPanel.SetStatus("The LTM outbound preview finished after the city changed, so it was discarded.");
             return;
         }
 

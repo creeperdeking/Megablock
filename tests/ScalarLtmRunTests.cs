@@ -303,55 +303,6 @@ public class ScalarLtmRunTests
         Assert.Contains("distinct", loopFailure, StringComparison.OrdinalIgnoreCase);
     }
 
-    [Fact]
-    public void The_link_model_matches_analysis_and_the_cell_model_is_reported_separately()
-    {
-        var note = new StringBuilder();
-        var aligned = Aligned();
-        var pulseOffer = Steps(30d, 5d, step => step < 4 ? 2.5d : 0d);
-        var open = Repeat(30d / 5d, double.PositiveInfinity);
-        var ltmPulse = Chain(1, new[] { Rate(0d, 20d, 0.5d) }, Array.Empty<RatePiece>(), 30d);
-        var ctmPulse = ScalarCtmAdapter.Run(ScalarCtmAdapter.Cells(aligned, 2), 5d, 6, pulseOffer, open);
-        note.AppendLine($"aligned free-flow LTM completed {ltmPulse.Completed:G17} CTM {ctmPulse.Exited:G17}");
-        var pulseGap = MaxGap(ltmPulse, ctmPulse, 1);
-        note.AppendLine($"aligned free-flow max |exit or queue gap| {pulseGap:G17}");
-        Near(10d, ltmPulse.Completed);
-        Near(ctmPulse.Offered, ctmPulse.Exited + ctmPulse.QueueEnd + ctmPulse.Stock.Sum());
-
-        var closureOffer = Steps(80d, 5d, step => step < 6 ? 5d : 0d);
-        var closureCap = Steps(80d, 5d, step => step < 8 ? 0d : double.PositiveInfinity);
-        var ltmClosure = Chain(1, new[] { Rate(0d, 30d, 1d) }, new[] { Rate(0d, 40d, 0d) }, 80d);
-        var ctmClosure = ScalarCtmAdapter.Run(ScalarCtmAdapter.Cells(aligned, 2), 5d, 16, closureOffer, closureCap);
-        note.AppendLine($"aligned closure LTM t40 N {Inventory(ltmClosure, 8, 0):G17} CTM road {ctmClosure.Road[8]:G17}");
-        note.AppendLine($"aligned closure LTM t70 B {Point(ltmClosure.TraceDownstream, 14):G17} CTM {ctmClosure.Exit[14]:G17}");
-        Near(30d, Point(ltmClosure.TraceDownstream, 14));
-        Near(ctmClosure.Offered, ctmClosure.Exited + ctmClosure.QueueEnd + ctmClosure.Stock.Sum());
-        var ltmError = Math.Abs(Point(ltmClosure.TraceDownstream, 14) - 30d);
-        var ctmError = Math.Abs(ctmClosure.Exit[14] - 30d);
-        note.AppendLine($"closure exit error at 70 s LTM {ltmError:G17} CTM {ctmError:G17}");
-        Assert.True(ltmError <= ctmError + 1e-8);
-
-        var boulevard = LinkDiagram.Boulevard();
-        var fine = Run(new[] { boulevard }, ChainNodes(1, new[] { Rate(0d, 60d, 0.5d) }, Array.Empty<RatePiece>()), 120d, 5d);
-        var matched = ScalarCtmAdapter.Run(ScalarCtmAdapter.Cells(boulevard, 4), 5d, fine.Steps, Steps(120d, 5d, step => step < 12 ? 2.5d : 0d), Repeat(120d / 5d, double.PositiveInfinity));
-        var legacyCells = new FlowCell[4];
-        for (var index = 0; index < 4; index++)
-            legacyCells[index] = FlowCell.Create(96d, 50d / 3.6d, 1d);
-        var legacy = ScalarCtmAdapter.Run(legacyCells, 5d, fine.Steps, Steps(120d, 5d, step => step < 12 ? 2.5d : 0d), Repeat(120d / 5d, double.PositiveInfinity));
-        note.AppendLine($"boulevard pulse LTM B90 {Point(fine.TraceDownstream, 18):G17} matched CTM {matched.Exit[18]:G17} legacy R0 {legacy.Exit[18]:G17}");
-        note.AppendLine($"boulevard vehicle-seconds LTM {fine.RoadVehicleSeconds + fine.QueueVehicleSeconds:G17} matched {matched.RoadSeconds + matched.QueueSeconds:G17} legacy {legacy.RoadSeconds + legacy.QueueSeconds:G17}");
-        Near(30d, fine.Completed);
-        Assert.Equal(5d, legacyCells[0].Wave, 6);
-
-        var rejected = new StringBuilder();
-        Screen(note, rejected, boulevard, 10d, 60d, 120d, 300d);
-        Screen(note, rejected, boulevard, 15d, 60d, 120d, 300d);
-        Screen(note, rejected, boulevard, 20d, 60d, 120d, 300d);
-        Screen(note, rejected, boulevard, 25d, 100d, 150d, 300d);
-        File.WriteAllText(Path.Combine(Path.GetTempPath(), "megablock-7ab-compare.txt"), note.ToString());
-        Assert.True(rejected.Length == 0, note + rejected.ToString());
-    }
-
     private static void Screen(StringBuilder note, StringBuilder rejected, LinkDiagram link, double requested, double closure, double offerEnd, double horizon)
     {
         var reference = Bottleneck(link, 5d, closure, offerEnd, horizon);
@@ -406,19 +357,6 @@ public class ScalarLtmRunTests
             Near(left.TraceUpstream[index], right.TraceUpstream[index]);
             Near(left.TraceDownstream[index], right.TraceDownstream[index]);
         }
-    }
-
-    private static double MaxGap(ScalarLtmReport ltm, CtmRun ctm, int links)
-    {
-        var gap = 0d;
-        var steps = Math.Min(ltm.Steps, ctm.Exit.Length - 1);
-        for (var step = 0; step <= steps; step++)
-        {
-            gap = Math.Max(gap, Math.Abs(Point(ltm.TraceDownstream, step, links - 1, links) - ctm.Exit[step]));
-            gap = Math.Max(gap, Math.Abs(Point(ltm.TraceQueue, step) - ctm.Queue[step]));
-        }
-
-        return gap;
     }
 
     private static double GapAt(ScalarLtmReport reference, ScalarLtmReport candidate, double time)

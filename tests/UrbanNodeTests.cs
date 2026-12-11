@@ -9,36 +9,22 @@ public class UrbanNodeTests
     [InlineData(0.20, 0.40)]
     [InlineData(0, 0)]
     [InlineData(0.00001, 0.40)]
-    public void Identical_last_cell_requests_match_aggregate_signal_and_fallback(double left, double through)
+    public void Equal_requests_obey_signal_budgets_and_fallback(double left, double through)
     {
-        var (graph, incoming, straight, turn) = AggregateCtmTests.SignalArms();
-        var demand = AggregateCtmTests.Quiet(graph, 3);
-        var input = PhysicalRunInput.Compile(demand, new TrafficSettings(), new PhysicalOptions {
-            Seeds = new[] { new StockSeed(incoming,0,1,true,false,straight,5),
-                new StockSeed(incoming,0,1,false,false,straight,2),
-                new StockSeed(incoming,0,2,true,false,turn,7) },
-            Greens = new[] { new GreenPatch(incoming,0,left,through) }
-        });
-        Assert.Null(input.Failure);
-        var ctm = AggregateRun.Start(input, recordDetail: true);
-        var cell = input.Cells[input.LinkFirst[incoming]];
-        PhysicalRunInput.Sending(cell, 14, out var send, out _);
+        var (graph, incoming, straight, turn) = TrafficFixtures.SignalArms();
+        var input = Compile(graph, [new(0,1,true,false,0,5), new(0,2,true,false,0,5)],
+            [new(incoming,0,left,through)]);
         var allocator = new UrbanNodeAllocator(input, new LinkBoundaries(graph.Links, 5).Links, []);
-        for (int i = 0; i < cell.SlotCount; i++)
-        {
-            var c = input.Commodities[input.LinkCommodityStart[incoming]+i];
-            allocator.Add(i, incoming, c.Next, c.SignalGroup, send * input.InitialStock![cell.SlotBase+i]/14);
-        }
-        var receive = input.LinkFirst.Select(first => input.Cells[first].EmptyReceive).ToArray();
-        allocator.Allocate(0, 0, 5, receive);
-        Assert.True(ctm.Advance());
-        var grants = new List<GrantView>();
-        ctm.CopyGrants(grants);
-        foreach (var target in new[] { straight, turn })
-            Near(grants.Where(g => g.Next == target).Sum(g => g.Amount),
-                allocator.Requests.Take(allocator.Count).Where(r => r.To == target).Sum(r => r.Amount));
-        Assert.Equal(ctm.FallbackSteps, allocator.FallbackSteps);
+        allocator.Add(0, incoming, straight, 2, 2.5);
+        allocator.Add(1, incoming, turn, 1, 2.5);
+        allocator.Allocate(0, 0, 5, Enumerable.Repeat(5d, graph.Links.Length).ToArray());
         Assert.Equal(left == 0 ? 1 : 0, allocator.JunctionEvaluations);
+        if (left > 0)
+        {
+            Near(5 * through, allocator.Requests[0].Amount);
+            Near(2.5 * left, allocator.Requests[1].Amount);
+        }
+        else Assert.All(allocator.Requests.Take(2), r => Assert.InRange(r.Amount, 0.00001, 2.5));
     }
 
     [Fact]
@@ -58,37 +44,26 @@ public class UrbanNodeTests
         }
         var graph = BoulevardGraph.FromDirected(points.ToArray(), roads.ToArray(),
             new[] { (0,0), (1,2), (2,3), (3,4) }, 4, 10, 30);
-        var seeds = new List<StockSeed>();
+        var seeds = new List<ExogenousOffer>();
         for (int d = 1; d <= 3; d++)
             foreach (bool work in new[] { true, false })
-                seeds.Add(new StockSeed(0, 0, d, work, false, 2*d+1, 2));
-        var input = PhysicalRunInput.Compile(AggregateCtmTests.Quiet(graph, 4), new TrafficSettings(),
-            new PhysicalOptions { Seeds = seeds.ToArray() });
+                seeds.Add(new ExogenousOffer(0, d, work, false, 0, 2));
+        var input = PhysicalRunInput.Compile(TrafficFixtures.Quiet(graph, 4), new TrafficSettings(),
+            new PhysicalOptions { Offers = seeds.ToArray() });
         Assert.Null(input.Failure);
         Assert.Equal(2, input.Demand.Junctions.Length);
-        var cell = input.Cells[input.LinkFirst[0]];
-        PhysicalRunInput.Sending(cell, 12, out var send, out _);
         var allocator = new UrbanNodeAllocator(input, new LinkBoundaries(graph.Links, 5).Links, []);
-        var receiving = input.LinkFirst.Select(i => input.Cells[i].EmptyReceive).ToArray();
-        for (int k = 0; k < cell.SlotCount; k++)
+        var receiving = Enumerable.Repeat(5d, graph.Links.Length).ToArray();
+        for (int k = 0; k < input.LinkCommodityCount[0]; k++)
         {
             var c = input.Commodities[input.LinkCommodityStart[0] + k];
-            allocator.Add(k, 0, c.Next, c.SignalGroup, send * input.InitialStock![cell.SlotBase+k] / 12);
+            allocator.Add(k, 0, c.Next, c.SignalGroup, 2d);
         }
         Assert.Equal(6, allocator.Count);
         Assert.Equal(4, allocator.Requests.Take(allocator.Count).Count(r => r.Group == 2));
         allocator.Allocate(0, 0, 5, receiving);
         Assert.Equal(1, allocator.JunctionEvaluations);
-        var ctm = AggregateRun.Start(input, recordDetail: true);
-        Assert.True(ctm.Advance());
-        var grants = new List<GrantView>();
-        ctm.CopyGrants(grants);
-        foreach (int target in new[] { 3, 5, 7 })
-        {
-            var group = grants.Where(g => g.Next == target).Sum(g => g.Amount);
-            Assert.True(group > 0);
-            Near(group, allocator.Requests.Take(allocator.Count).Where(r => r.To == target).Sum(r => r.Amount));
-        }
+        Assert.All(allocator.Requests.Take(6), r => Assert.True(r.Amount > 0));
         allocator.Count = 0;
         allocator.Allocate(1, 0, 5, receiving);
         Assert.Equal(1, allocator.JunctionEvaluations);
@@ -97,7 +72,7 @@ public class UrbanNodeTests
     [Fact]
     public void Tiny_residual_needs_a_phase_even_when_it_triggers_fallback()
     {
-        var (graph, incoming, straight, _) = AggregateCtmTests.SignalArms();
+        var (graph, incoming, straight, _) = TrafficFixtures.SignalArms();
         var input = Compile(graph, new[] { new ExogenousOffer(0,1,true,false,0,1) });
         var allocator = new UrbanNodeAllocator(input, new LinkBoundaries(graph.Links, 5).Links, []);
         var receiving = Enumerable.Repeat(5d, input.LinkCount).ToArray();
@@ -116,7 +91,7 @@ public class UrbanNodeTests
     [Fact]
     public void Signal_then_shared_cap_then_receiver_never_redistributes()
     {
-        var (graph, incoming, straight, turn) = AggregateCtmTests.SignalArms();
+        var (graph, incoming, straight, turn) = TrafficFixtures.SignalArms();
         var input = Compile(graph, new[] { new ExogenousOffer(0,1,true,false,0,300),
             new ExogenousOffer(0,2,true,false,0,300), new ExogenousOffer(0,1,false,false,0,300) },
             greens: new[] { new GreenPatch(incoming, 0, 0.2, 0.4) });
@@ -146,7 +121,7 @@ public class UrbanNodeTests
     [Fact]
     public void Independent_opposing_budgets_and_shared_source_receiver()
     {
-        var (graph, incoming, straight, _) = AggregateCtmTests.SignalArms();
+        var (graph, incoming, straight, _) = TrafficFixtures.SignalArms();
         int opposing = graph.Links[straight].Opposite;
         var input = Compile(graph, new[] { new ExogenousOffer(0,1,true,false,0,20),
             new ExogenousOffer(1,0,true,false,0,20) },

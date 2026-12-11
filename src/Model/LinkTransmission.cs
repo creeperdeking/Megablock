@@ -1,8 +1,7 @@
 namespace Megablock;
 
 /// <summary>
-/// Homogeneous-link parameters for the experimental triangular link-transmission model.
-/// The production cell model keeps its own wave speed; this diagram is not a setting.
+/// Homogeneous-link parameters for the triangular link-transmission model.
 /// </summary>
 public readonly struct LinkDiagram
 {

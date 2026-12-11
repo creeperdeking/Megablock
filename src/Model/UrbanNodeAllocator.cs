@@ -52,7 +52,7 @@ internal sealed class UrbanNodeAllocator
         _allowance = new double[service.Length];
         _ceiling = new double[service.Length];
         _caps = service.Select(s => s.Pieces).ToArray();
-        if (!ScalarLtmEngine.TryPieces(_caps, "service", out var error))
+        if (!RateSchedule.TryPieces(_caps, "service", out var error))
             throw new ArgumentException(error);
         var ids = new Dictionary<(int, int), int>();
         for (int i = 0; i < service.Length; i++)
@@ -92,7 +92,7 @@ internal sealed class UrbanNodeAllocator
                 if (r.Cap >= 0) _allowance[r.Cap] += r.Amount;
             }
             for (int i = 0; i < _caps.Length; i++)
-                _allowance[i] = Factor(ScalarLtmEngine.ServiceAllowance(_ceiling[i], _caps[i], step*h, (step+1)*h), _allowance[i]);
+                _allowance[i] = Factor(RateSchedule.ServiceAllowance(_ceiling[i], _caps[i], step*h, (step+1)*h), _allowance[i]);
             for (int i = 0; i < Count; i++)
             {
                 ref var r = ref Requests[i];
@@ -149,8 +149,8 @@ internal sealed class UrbanNodeAllocator
                 ? (useOverride ? _left[link] : left[link])
                 : (useOverride ? _through[link] : through[link]);
             double budget = key % 3 == 1
-                ? DynamicDay.LeftBudget(green, h)
-                : DynamicDay.ThroughBudget(green, h);
+                ? TrafficSimulation.LeftBudget(green, h)
+                : TrafficSimulation.ThroughBudget(green, h);
             _groups[key] = Factor(budget, _groups[key]);
         }
         for (int i = 0; i < Count; i++)
@@ -171,8 +171,8 @@ internal sealed class UrbanNodeAllocator
         double green = fallback
             ? group == 1 ? _left[link] : _through[link]
             : group == 1 ? input.LeftGreen[bin][link] : input.ThroughGreen[bin][link];
-        double budget = group == 1 ? DynamicDay.LeftBudget(green, _traceStepSeconds)
-            : DynamicDay.ThroughBudget(green, _traceStepSeconds);
+        double budget = group == 1 ? TrafficSimulation.LeftBudget(green, _traceStepSeconds)
+            : TrafficSimulation.ThroughBudget(green, _traceStepSeconds);
         return (green, budget, fallback);
     }
 

@@ -2,33 +2,10 @@ using System.Diagnostics;
 
 namespace Megablock;
 
-/// <summary>
-/// Cell length and time-step cap for an aggregate run. The standard setting is the
-/// production boulevard: about 100 m cells and a 5 s cap. The matched reference
-/// always stays on that setting.
-/// </summary>
-public sealed class CtmResolution
-{
-    public bool MatchLinkTriangle { get; init; }
-    public double CellTargetMeters { get; init; } = RoadFlow.TargetCellMeters;
-    public double MaxStepSeconds { get; init; } = 5d;
-
-    public static CtmResolution Standard { get; } = new();
-
-    public bool IsStandard =>
-        !MatchLinkTriangle && Math.Abs(CellTargetMeters - RoadFlow.TargetCellMeters) < 1e-9
-        && Math.Abs(MaxStepSeconds - 5d) < 1e-12;
-}
-
 public sealed class PhysicalOptions
 {
-    public bool LinkOnly { get; init; }
-    public CtmResolution Resolution { get; init; } = CtmResolution.Standard;
     public ExogenousOffer[] Offers { get; init; } = Array.Empty<ExogenousOffer>();
     public GreenPatch[] Greens { get; init; } = Array.Empty<GreenPatch>();
-    public StockSeed[] Seeds { get; init; } = Array.Empty<StockSeed>();
-    /// <summary>Optional test-only physical lane counts, one per graph link; empty keeps the frozen two-lane geometry.</summary>
-    public int[] LaneCountByLink { get; init; } = Array.Empty<int>();
 }
 
 /// <summary>Fixed vehicles offered in one 10-minute bin. A return's destination is its home block.</summary>
@@ -36,18 +13,9 @@ public readonly record struct ExogenousOffer(int Origin, int Destination, bool W
 
 public readonly record struct GreenPatch(int Link, int Bin, double Left, double Through);
 
-/// <summary>Vehicles already committed on a link. Next is the exit they are committed to, or -1 at a sink.</summary>
-public readonly record struct StockSeed(int Link, int CellOnLink, int Destination, bool Work, bool Returning, int Next, double Amount);
-
 public readonly record struct ServedTour(int Home, int Destination, bool Work, double Daily, double ZeroRoad, (int Link, double Fraction)[] Roads);
 
 public readonly record struct PlannedInjection(int Tour, int Link, byte Leg, double PerSecond);
-
-public readonly record struct CommodityView(int Cell, int Link, int Destination, byte Purpose, byte Leg, int Next, double Amount);
-
-public readonly record struct GrantView(int Link, int Next, bool Queue, double Amount);
-
-public readonly record struct ArrivalView(int Destination, byte Purpose, byte Leg, double Amount);
 
 public readonly struct CommodityDef
 {
@@ -67,34 +35,19 @@ public readonly struct SlotTransition
     public double Probability { get; init; }
 }
 
-public readonly struct CellModel
-{
-    public FlowCell Geometry { get; init; }
-    public int Link { get; init; }
-    public int SlotBase { get; init; }
-    public int SlotCount { get; init; }
-    public int NextCell { get; init; }
-    public double A { get; init; }
-    public double B { get; init; }
-    public double QStep { get; init; }
-    public double EmptyReceive { get; init; }
-    public bool Stop { get; init; }
-}
-
 public readonly struct QueueModel
 {
     public int Link { get; init; }
     public int Destination { get; init; }
     public byte Purpose { get; init; }
     public byte Leg { get; init; }
-    public int FirstCell { get; init; }
     public int TransitionStart { get; init; }
     public int TransitionCount { get; init; }
 }
 
 /// <summary>
 /// One immutable outbound experiment: the served tours, the shared destination policy,
-/// the cells, and the indexed commodities. Built once. The step loop only reads it.
+/// the links, and the indexed commodities. Built once. The step loop only reads it.
 /// </summary>
 public sealed class PhysicalRunInput
 {
@@ -107,17 +60,9 @@ public sealed class PhysicalRunInput
     public TrafficDemandResult Demand { get; private set; } = null!;
     public TrafficSettings Settings { get; private set; } = null!;
     public DestinationRouting Routing { get; private set; } = null!;
-    public CtmResolution Resolution { get; private set; } = CtmResolution.Standard;
     public string? Failure { get; private set; }
     public double SetupSeconds { get; private set; }
-    public double StepSeconds { get; private set; } = 5d;
-    public int StepsPerBin { get; private set; } = 120;
-    public int LimitingLink { get; private set; } = -1;
-    public double MinCellMeters { get; private set; }
-    public double MaxCellMeters { get; private set; }
-    public int CellCount { get; private set; }
     public int LinkCount { get; private set; }
-    public bool LinkOnly { get; private set; }
     public int LinkSlots { get; private set; }
     public int SlotCount { get; private set; }
     public int TransitionCount { get; private set; }
@@ -127,14 +72,9 @@ public sealed class PhysicalRunInput
     public double PolicyRejected { get; private set; }
     public double ServedVehicles { get; private set; }
     public double ZeroRoadVehicles { get; private set; }
-    public int ShortcutMismatches { get; private set; }
     public ServedTour[] Tours { get; private set; } = Array.Empty<ServedTour>();
-    public CellModel[] Cells { get; private set; } = Array.Empty<CellModel>();
-    public int[] LinkFirst { get; private set; } = Array.Empty<int>();
-    public int[] LinkCells { get; private set; } = Array.Empty<int>();
     public int[] LinkCommodityStart { get; private set; } = Array.Empty<int>();
     public int[] LinkCommodityCount { get; private set; } = Array.Empty<int>();
-    public double[] Storage { get; private set; } = Array.Empty<double>();
     public CommodityDef[] Commodities { get; private set; } = Array.Empty<CommodityDef>();
     public SlotTransition[] Transitions { get; private set; } = Array.Empty<SlotTransition>();
     public QueueModel[] Queues { get; private set; } = Array.Empty<QueueModel>();
@@ -143,9 +83,7 @@ public sealed class PhysicalRunInput
     public PlannedInjection[][] Injections { get; private set; } = Array.Empty<PlannedInjection[]>();
     public double[][] LeftGreen { get; private set; } = Array.Empty<double[]>();
     public double[][] ThroughGreen { get; private set; } = Array.Empty<double[]>();
-        public double[]? InitialStock { get; private set; }
-        public StockSeed[] Seeds { get; private set; } = Array.Empty<StockSeed>();
-        public int[] NodeJunction { get; private set; } = Array.Empty<int>();
+    public int[] NodeJunction { get; private set; } = Array.Empty<int>();
 
     public static PhysicalRunInput Compile(TrafficDemandResult demand, TrafficSettings settings, PhysicalOptions? options = null)
     {
@@ -156,9 +94,6 @@ public sealed class PhysicalRunInput
         return built;
     }
 
-    public double ArrivalIndex(int destination, byte purpose, byte leg) =>
-        ((destination * 2 + purpose) * 2) + leg;
-
     private static PhysicalRunInput Build(TrafficDemandResult demand, TrafficSettings settings, PhysicalOptions options)
     {
         var graph = demand.Graph;
@@ -166,10 +101,7 @@ public sealed class PhysicalRunInput
         {
             Demand = demand,
             Settings = settings,
-            Resolution = options.Resolution,
             LinkCount = graph.Links.Length,
-            LinkOnly = options.LinkOnly,
-            Seeds = options.Seeds,
         };
         var plan = TrafficDemand.CompileRoutes(demand, settings);
         input.Unserviceable = plan.Unserviceable;
@@ -187,8 +119,6 @@ public sealed class PhysicalRunInput
             destinations.Add(offer.Destination);
         }
 
-        foreach (var seed in options.Seeds)
-            destinations.Add(seed.Destination);
         input.Routing = DestinationRouting.Compile(graph, destinations);
 
         var failure = new List<string>();
@@ -234,32 +164,10 @@ public sealed class PhysicalRunInput
                 tours.Add(new ServedTour(home, activity, offer.Work, 0d, 0d, Array.Empty<(int, double)>()));
         }
 
-        foreach (var seed in options.Seeds)
-        {
-            if (seed.Amount < 0d || !double.IsFinite(seed.Amount))
-            {
-                failure.Add("A stock seed is not a finite mass.");
-                continue;
-            }
-
-            var home = seed.Returning ? seed.Destination : seed.Destination;
-            var activity = seed.Destination;
-            if (!tours.Any(tour => tour.Destination == seed.Destination && tour.Work == seed.Work && (seed.Returning ? tour.Home == seed.Destination : true)))
-                tours.Add(new ServedTour(home, activity, seed.Work, 0d, 0d, Array.Empty<(int, double)>()));
-        }
-
         input.Tours = tours.ToArray();
-        if (input.LinkOnly)
-        {
-            if (options.Seeds.Length != 0)
-                failure.Add("A cold link run cannot seed stock without admission history.");
-            input.LinkFirst = Enumerable.Range(0, input.LinkCount).ToArray();
-            input.NodeJunction = Enumerable.Repeat(-1, graph.Nodes.Length).ToArray();
-            for (int j = 0; j < demand.Junctions.Length; j++)
-                input.NodeJunction[demand.Junctions[j].Node] = j;
-        }
-        else
-            BuildGeometry(input, options.Resolution, options.LaneCountByLink, failure);
+        input.NodeJunction = Enumerable.Repeat(-1, graph.Nodes.Length).ToArray();
+        for (int j = 0; j < demand.Junctions.Length; j++)
+            input.NodeJunction[demand.Junctions[j].Node] = j;
         BuildGreens(input, failure);
         foreach (var patch in options.Greens)
         {
@@ -309,153 +217,6 @@ public sealed class PhysicalRunInput
             * Math.Clamp(firstPercent, 0d, 100d) / 100d
             * Math.Clamp(carPercent, 0d, 100d) / 100d
             / occupancy;
-    }
-
-    private static void BuildGeometry(PhysicalRunInput input, CtmResolution resolution,
-        int[] laneCountByLink, List<string> failure)
-    {
-        var graph = input.Demand.Graph;
-        if (laneCountByLink.Length != 0 && laneCountByLink.Length != graph.Links.Length)
-        {
-            failure.Add("A lane-count override must name every graph link.");
-            return;
-        }
-        if (laneCountByLink.Any(lanes => lanes < 1))
-        {
-            failure.Add("Every physical lane-count override must be positive.");
-            return;
-        }
-        var cells = new List<FlowCell>();
-        var owners = new List<int>();
-        input.LinkFirst = new int[graph.Links.Length];
-        input.LinkCells = new int[graph.Links.Length];
-        input.Storage = new double[graph.Links.Length];
-        Array.Fill(input.LinkFirst, -1);
-        var minLength = double.PositiveInfinity;
-        var maxLength = 0d;
-        var limiting = -1;
-        var limitingTime = double.PositiveInfinity;
-        for (var link = 0; link < graph.Links.Length; link++)
-        {
-            var edge = graph.Links[link];
-            var speed = edge.TimeSeconds > 1e-9 ? edge.LengthMeters / edge.TimeSeconds : 0d;
-            var lanes = laneCountByLink.Length == 0 ? RoadFlow.ThroughLanes : laneCountByLink[link];
-            var parts = RoadFlow.Split(edge.LengthMeters, speed, edge.CapacityPerHour,
-                resolution.CellTargetMeters, lanes);
-            if (resolution.MatchLinkTriangle && parts.Length > 0 && parts[0].Capacity > 0)
-            {
-                var part = parts[0];
-                var triangle = LinkDiagram.Capped(edge.LengthMeters, speed, part.Wave, part.JamDensity, part.Capacity);
-                Array.Fill(parts, FlowCell.CreateForLanes(part.Length, speed, triangle.Capacity,
-                    lanes, wave: triangle.WaveSpeed));
-            }
-            if (parts.Length == 0)
-                continue;
-            input.LinkFirst[link] = cells.Count;
-            input.LinkCells[link] = parts.Length;
-            foreach (var part in parts)
-            {
-                cells.Add(part);
-                owners.Add(link);
-                input.Storage[link] += part.Storage;
-                minLength = Math.Min(minLength, part.Length);
-                maxLength = Math.Max(maxLength, part.Length);
-                var safe = part.Length / Math.Max(part.FreeSpeed, part.Wave);
-                if (safe > 0d && safe < limitingTime)
-                {
-                    limitingTime = safe;
-                    limiting = link;
-                }
-            }
-        }
-
-        input.CellCount = cells.Count;
-        input.LimitingLink = limiting;
-        input.MinCellMeters = cells.Count == 0 ? 0d : minLength;
-        input.MaxCellMeters = maxLength;
-        if (cells.Count > 0)
-        {
-            var chosen = RoadFlow.ChooseStep(cells, resolution.MaxStepSeconds);
-            input.StepSeconds = chosen.Dt;
-            input.StepsPerBin = chosen.StepsPerBin;
-            var guard = 0;
-            while (guard++ < 8 && !CflHolds(cells, input.StepSeconds))
-            {
-                input.StepsPerBin++;
-                input.StepSeconds = RoadFlow.BinSeconds / input.StepsPerBin;
-            }
-
-            if (!CflHolds(cells, input.StepSeconds))
-                failure.Add("The time step still breaks the CFL limit.");
-        }
-
-        input.NodeJunction = new int[graph.Nodes.Length];
-        Array.Fill(input.NodeJunction, -1);
-        for (var index = 0; index < input.Demand.Junctions.Length; index++)
-            input.NodeJunction[input.Demand.Junctions[index].Node] = index;
-
-        var models = new CellModel[cells.Count];
-        for (var index = 0; index < cells.Count; index++)
-        {
-            var cell = cells[index];
-            var link = owners[index];
-            var stop = index == input.LinkFirst[link] + input.LinkCells[link] - 1;
-            models[index] = new CellModel
-            {
-                Geometry = cell,
-                Link = link,
-                NextCell = stop ? -1 : index + 1,
-                A = cell.Length > 0d ? cell.FreeSpeed * input.StepSeconds / cell.Length : 0d,
-                B = cell.Length > 0d ? cell.Wave * input.StepSeconds / cell.Length : 0d,
-                QStep = cell.Capacity * input.StepSeconds,
-                Stop = stop,
-            };
-        }
-
-        input.Cells = models;
-        input.ShortcutMismatches = CountShortcutMismatches(models, input.StepSeconds);
-        if (input.ShortcutMismatches > 0)
-            failure.Add($"The sending shortcut disagrees with RoadFlow on {input.ShortcutMismatches} cells.");
-    }
-
-    private static bool CflHolds(List<FlowCell> cells, double dt)
-    {
-        foreach (var cell in cells)
-        {
-            if (cell.Length <= 0d)
-                return false;
-            if (cell.FreeSpeed * dt / cell.Length > 1d + 1e-8)
-                return false;
-            if (cell.Wave * dt / cell.Length > 1d + 1e-8)
-                return false;
-        }
-
-        return true;
-    }
-
-    public static void Sending(in CellModel cell, double stock, out double send, out double receive)
-    {
-        var amount = Math.Max(0d, stock);
-        send = Math.Max(0d, Math.Min(amount, Math.Min(cell.A * amount, cell.QStep)));
-        var room = cell.Geometry.Storage - amount;
-        receive = Math.Max(0d, Math.Min(room, Math.Min(cell.B * room, cell.QStep)));
-    }
-
-    private static int CountShortcutMismatches(CellModel[] cells, double dt)
-    {
-        var mismatches = 0;
-        foreach (var cell in cells)
-        {
-            foreach (var stock in new[] { 0d, cell.Geometry.Storage * 0.5d, cell.Geometry.Storage })
-            {
-                Sending(cell, stock, out var send, out var receive);
-                RoadFlow.SendingReceiving(cell.Geometry, stock, dt, out var expectedSend, out var expectedReceive);
-                if (Math.Abs(send - expectedSend) > 1e-8 || Math.Abs(receive - expectedReceive) > 1e-8)
-                    mismatches++;
-            }
-        }
-
-        return mismatches;
     }
 
     private static void BuildGreens(PhysicalRunInput input, List<string> failure)
@@ -574,13 +335,6 @@ public sealed class PhysicalRunInput
             }
         }
 
-        foreach (var seed in options.Seeds)
-        {
-            if (seed.Amount <= 0d)
-                continue;
-            Mark(seed.Link, seed.Destination, (byte)(seed.Work ? 0 : 1), (byte)(seed.Returning ? 1 : 0));
-        }
-
         while (stack.Count > 0 && failure.Count == 0)
         {
             var key = stack.Pop();
@@ -621,12 +375,6 @@ public sealed class PhysicalRunInput
         foreach (var key in reached)
         {
             UnpackReach(key, out var link, out var destination, out var purpose, out var leg);
-            if (input.LinkFirst[link] < 0)
-            {
-                failure.Add($"Link {link} carries a route but has no physical cells.");
-                continue;
-            }
-
             var choices = routing.Choices(destination, graph.Links[link].To);
             drafts[link] ??= new List<Draft>();
             foreach (var (next, probability) in choices)
@@ -679,31 +427,7 @@ public sealed class PhysicalRunInput
             }
         }
 
-        var slot = 0;
-        var models = input.Cells;
-        for (var index = 0; index < models.Length; index++)
-        {
-            var link = models[index].Link;
-            var count = input.LinkCommodityCount[link];
-            var cell = models[index];
-            models[index] = new CellModel
-            {
-                Geometry = cell.Geometry,
-                Link = link,
-                SlotBase = slot,
-                SlotCount = count,
-                NextCell = cell.NextCell,
-                A = cell.A,
-                B = cell.B,
-                QStep = cell.QStep,
-                EmptyReceive = ReceiveEmpty(cell),
-                Stop = cell.Stop,
-            };
-            slot += count;
-        }
-
-        input.Cells = models;
-        input.SlotCount = input.LinkOnly ? commodities.Count : slot;
+        input.SlotCount = commodities.Count;
         input.LinkSlots = commodities.Count;
         var transitions = new List<SlotTransition>();
         for (var index = 0; index < commodities.Count; index++)
@@ -739,12 +463,6 @@ public sealed class PhysicalRunInput
                 var key = Reach(injection.Link, destination, purpose, injection.Leg);
                 if (queueIndex.ContainsKey(key))
                     continue;
-                if (input.LinkFirst[injection.Link] < 0)
-                {
-                    failure.Add($"Queue on link {injection.Link} has no physical cells.");
-                    continue;
-                }
-
                 var (start, count) = AppendSplit(input, localOf, transitions, injection.Link, destination, purpose, injection.Leg, failure);
                 queueIndex[key] = queues.Count;
                 queues.Add(new QueueModel
@@ -753,7 +471,6 @@ public sealed class PhysicalRunInput
                     Destination = destination,
                     Purpose = purpose,
                     Leg = injection.Leg,
-                    FirstCell = input.LinkFirst[injection.Link],
                     TransitionStart = start,
                     TransitionCount = count,
                 });
@@ -817,38 +534,6 @@ public sealed class PhysicalRunInput
         if (input.EstimatedBytes > MemoryCeiling || input.SlotCount < 0)
             failure.Add($"Indexed storage estimates {input.EstimatedBytes} bytes, above the {MemoryCeiling} byte ceiling.");
 
-        if (options.Seeds.Length == 0 || failure.Count > 0)
-            return;
-        var initial = new double[Math.Max(1, input.SlotCount)];
-        foreach (var seed in options.Seeds)
-        {
-            if (seed.Amount <= 0d)
-                continue;
-            if ((uint)seed.Link >= (uint)graph.Links.Length || input.LinkFirst[seed.Link] < 0)
-            {
-                failure.Add($"Seed link {seed.Link} has no cells.");
-                continue;
-            }
-
-            if ((uint)seed.CellOnLink >= (uint)input.LinkCells[seed.Link])
-            {
-                failure.Add($"Seed cell {seed.CellOnLink} is outside link {seed.Link}.");
-                continue;
-            }
-
-            var purpose = (byte)(seed.Work ? 0 : 1);
-            var leg = (byte)(seed.Returning ? 1 : 0);
-            if (!localOf.TryGetValue(Pack(seed.Link, seed.Destination, seed.Next, purpose, leg), out var local))
-            {
-                failure.Add($"Seed on link {seed.Link} commits to exit {seed.Next}, which is not a legal continuation.");
-                continue;
-            }
-
-            var cell = input.LinkFirst[seed.Link] + seed.CellOnLink;
-            initial[input.Cells[cell].SlotBase + local] += seed.Amount;
-        }
-
-        input.InitialStock = initial;
     }
 
     private static (int Start, int Count) AppendSplit(
@@ -893,19 +578,13 @@ public sealed class PhysicalRunInput
                 continue;
             }
 
-            var target = (input.LinkOnly ? input.LinkCommodityStart[link] : input.Cells[input.LinkFirst[link]].SlotBase) + local;
+            var target = input.LinkCommodityStart[link] + local;
             transitions.Add(new SlotTransition { TargetSlot = target, Probability = probability });
         }
 
         if (Math.Abs(sum - 1d) > 1e-5)
             failure.Add($"Entry probabilities on link {link} sum to {sum:0.000000}.");
         return (start, transitions.Count - start);
-    }
-
-    private static double ReceiveEmpty(in CellModel cell)
-    {
-        Sending(cell, 0d, out _, out var receive);
-        return receive;
     }
 
     private static byte Group(PhysicalRunInput input, int link, int next)
@@ -948,7 +627,6 @@ public sealed class PhysicalRunInput
         {
             var bytes = 0L;
             bytes += (long)input.SlotCount * 2 * sizeof(double);
-            bytes += (long)input.CellCount * 4 * sizeof(double);
             bytes += (long)input.TransitionCount * 16;
             bytes += (long)input.Commodities.Length * 32;
             bytes += (long)input.LinkCount * TrafficSettings.Steps * 5 * sizeof(double);

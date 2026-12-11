@@ -35,7 +35,6 @@ public partial class TrafficPanel : PanelContainer
     private readonly Button _saturation;
     private readonly Button _estimate;
     private readonly Button _dynamicFlow;
-    private readonly Button _dynamicSpeed;
     private readonly Button _dynamicOccupancy;
     private readonly SpinBox _tauWork = NumberSpin(60, 7200, 1200, 60, true);
     private readonly SpinBox _tauShop = NumberSpin(60, 7200, 480, 60, true);
@@ -47,9 +46,8 @@ public partial class TrafficPanel : PanelContainer
     private const string DemandLegend = "Assigned traffic demand, in vehicles per hour. Gray is none, light blue is under 500, blue is 500 to 1,000, and dark blue is above 1,000. The colors stay fixed across the day. Dots are the assigned signal saturation for this time.";
     private const string SaturationLegend = "Roads compare demand with through capacity, 3,600 vehicles per hour: two lanes at 1,800. Dots are the crossings of a 4-lane boulevard with a dedicated left-turn lane. Green time is split across the branches, so one busy turn raises the whole crossing. Green is under 50%, then yellow-green, orange, red, and dark red above 100%.";
     private const string EstimateLegend = "Estimated speed from the assigned flow, using a volume-delay curve. Green is at least 85% of free-flow, yellow is 65%, orange is 40%, and red is slower. Dots stay the assigned signal saturation.";
-    private const string FlowLegend = "Dynamic flow: vehicles that actually left each road during these 10 minutes, drawn as vehicles per hour. Gray means this view has no finished day. Dots stay the assigned signal saturation.";
-    private const string SpeedLegend = "Dynamic speed: distance traveled divided by time spent on the road, compared with free-flow. Gray means no traffic in these 10 minutes. Dots stay the assigned signal saturation.";
-    private const string OccupancyLegend = "Dynamic occupancy: share of the two through lanes' storage in use. The same green-to-red scale as saturation. Gray means no finished day. Dots stay the assigned signal saturation.";
+    private const string FlowLegend = "Outbound only (no returns). Discharge: vehicles that actually left each road during these 10 minutes, drawn as vehicles per hour. Gray means this view has no finished preview. Dots stay the assigned signal saturation.";
+    private const string OccupancyLegend = "Outbound only (no returns). Mean occupancy: share of the two through lanes' storage in use. The same green-to-red scale as saturation. Gray means no finished preview. Dots stay the assigned signal saturation.";
     private TrafficSettings? _settings;
     private Action? _persist;
     private bool _applying;
@@ -69,8 +67,6 @@ public partial class TrafficPanel : PanelContainer
                 return TrafficOverlay.EstimatedSpeed;
             if (_dynamicFlow.ButtonPressed)
                 return TrafficOverlay.DynamicFlow;
-            if (_dynamicSpeed.ButtonPressed)
-                return TrafficOverlay.DynamicSpeed;
             if (_dynamicOccupancy.ButtonPressed)
                 return TrafficOverlay.DynamicOccupancy;
             return TrafficOverlay.Demand;
@@ -115,15 +111,18 @@ public partial class TrafficPanel : PanelContainer
         var demand = ModeButton("Assigned demand", modeGroup);
         _saturation = ModeButton("Saturation", modeGroup);
         _estimate = ModeButton("Estimate", modeGroup);
-        _dynamicFlow = ModeButton("Dynamic flow", modeGroup);
-        _dynamicSpeed = ModeButton("Dynamic speed", modeGroup);
+        _dynamicFlow = ModeButton("Outbound discharge", modeGroup);
         _dynamicOccupancy = ModeButton("Occupancy", modeGroup);
         demand.ButtonPressed = true;
         column.AddChild(ModeRow(demand, _saturation, _estimate));
-        column.AddChild(ModeRow(_dynamicFlow, _dynamicSpeed, _dynamicOccupancy));
-        _run = UiKit.MakeButton("Run dynamic day");
+        column.AddChild(ModeRow(_dynamicFlow, _dynamicOccupancy));
+        _run = UiKit.MakeButton("Run LTM outbound preview");
         _run.CustomMinimumSize = new Vector2(0, 36);
-        _run.Pressed += () => DynamicRequested?.Invoke();
+        _run.Pressed += () =>
+        {
+            if (_progress == null) DynamicRequested?.Invoke();
+            else _progress.Cancel();
+        };
         column.AddChild(_run);
         _runBar = new ProgressBar
         {
@@ -203,7 +202,7 @@ public partial class TrafficPanel : PanelContainer
             _clock.Text = TrafficSettings.Clock((int)Math.Round(value));
             OverlayChanged?.Invoke();
         };
-        foreach (var button in new[] { demand, _saturation, _estimate, _dynamicFlow, _dynamicSpeed, _dynamicOccupancy })
+        foreach (var button in new[] { demand, _saturation, _estimate, _dynamicFlow, _dynamicOccupancy })
         {
             button.Toggled += pressed =>
             {
@@ -277,7 +276,7 @@ public partial class TrafficPanel : PanelContainer
     private void SetRunLocked(bool locked)
     {
         _calculate.Disabled = locked;
-        _run.Disabled = locked;
+        _run.Text = locked ? "Cancel preview" : "Run LTM outbound preview";
         _graph.Locked = locked;
         foreach (var spin in new[]
         {
@@ -334,7 +333,6 @@ public partial class TrafficPanel : PanelContainer
         TrafficOverlay.Saturation => SaturationLegend,
         TrafficOverlay.EstimatedSpeed => EstimateLegend,
         TrafficOverlay.DynamicFlow => FlowLegend,
-        TrafficOverlay.DynamicSpeed => SpeedLegend,
         TrafficOverlay.DynamicOccupancy => OccupancyLegend,
         _ => DemandLegend,
     };

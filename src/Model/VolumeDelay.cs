@@ -50,6 +50,5 @@ public enum TrafficOverlay
     Saturation,
     EstimatedSpeed,
     DynamicFlow,
-    DynamicSpeed,
     DynamicOccupancy,
 }
