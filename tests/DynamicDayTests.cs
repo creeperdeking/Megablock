@@ -227,7 +227,7 @@ public class DynamicDayTests
     }
 
     [Fact]
-    public void Saved_city_two_day_benchmark()
+    public void Saved_city_day_benchmark()
     {
         if (Environment.GetEnvironmentVariable("MEGABLOCK_BENCH") != "1")
             return;
@@ -239,13 +239,87 @@ public class DynamicDayTests
         if (File.Exists(trace))
             File.Delete(trace);
         var allocatedBefore = GC.GetTotalAllocatedBytes(true);
-        var report = DynamicDay.Run(demand, city.Traffic, warmupDays: 1);
+        var report = DynamicDay.Run(demand, city.Traffic);
         var allocated = GC.GetTotalAllocatedBytes(true) - allocatedBefore;
         var gap = Math.Abs(report.Scheduled - report.Active);
         var note = $"blocks {demand.Blocks.Length} links {demand.Graph.Links.Length} cells {report.CellCount} tours {TrafficDemand.CompileRoutes(demand, city.Traffic).Tours.Length} setup {report.SetupSeconds:0.00}s run {report.ElapsedSeconds:0.00}s schedule {report.ScheduleSeconds:0.00}s release {report.ReleaseSeconds:0.00}s physics {report.PhysicsSeconds:0.00}s visits {report.TourVisits} peakRoad {report.PeakRoadPackets} peakQueue {report.PeakQueuePackets} peakParked {report.PeakParkedEntries} scheduled {report.Scheduled:0.0} active {report.Active:0.0} gap {gap:0.000} alloc {allocated}";
         File.WriteAllText(Path.Combine(Path.GetTempPath(), "megablock-city-day.txt"), note);
         Assert.False(report.Failed, report.Failure);
         Assert.True(gap <= 1e-2 + 1e-6 * Math.Abs(report.Scheduled), note);
+    }
+
+    [Fact]
+    public void Saved_city_commodity_prefix()
+    {
+        if (Environment.GetEnvironmentVariable("MEGABLOCK_BENCH") != "1")
+            return;
+        var data = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "data"));
+        var loaded = ProjectStore.Load(data);
+        var city = loaded.Session.City;
+        var demand = TrafficDemand.Compile(city, loaded.Session.Library);
+        var routes = System.Diagnostics.Stopwatch.StartNew();
+        var plan = TrafficDemand.CompileRoutes(demand, city.Traffic);
+        routes.Stop();
+        var commodities = System.Diagnostics.Stopwatch.StartNew();
+        var commodity = RouteCommodity.Compile(demand.Graph, plan);
+        commodities.Stop();
+        var daily = 0d;
+        foreach (var tour in plan.Tours)
+            daily += tour.Daily;
+        var probe = DynamicDay.Run(demand, city.Traffic, stepCount: 1);
+        var bins = new BinSample[2];
+        for (var index = 0; index < bins.Length; index++)
+            bins[index] = new BinSample();
+        void Take(int bin, int cell, int link, int tour, int leg, int next, int cohort, double amount)
+        {
+            if (amount <= 0d || cell < 0 || bin < 30 || bin > 31)
+                return;
+            var sample = bins[bin - 30];
+            sample.Packets++;
+            var route = plan.Tours[tour];
+            var destination = leg == 0 ? route.Activity : route.Home;
+            var purpose = route.Work ? 1 : 0;
+            sample.Dest.Add(((long)cell << 32) | (uint)destination);
+            sample.Commit.Add(((long)cell << 40) | ((long)destination << 24) | ((long)purpose << 22) | ((long)leg << 20) | (uint)(next + 1));
+            var cls = commodity.ClassOf(tour, leg, link, next);
+            sample.Class.Add(((long)cell << 32) | (uint)cls);
+            sample.Cohort.Add(((long)cell << 42) | ((long)(uint)cls << 21) | (uint)(cohort + 1));
+            sample.PerCell[cell] = sample.PerCell.GetValueOrDefault(cell) + 1;
+        }
+
+        var report = DynamicDay.Run(demand, city.Traffic, stepCount: 32 * probe.StepsPerBin, observe: Take);
+        static int Percentile(BinSample sample, double p)
+        {
+            var ranked = sample.PerCell.Values.OrderBy(static value => value).ToArray();
+            return ranked.Length == 0 ? 0 : ranked[Math.Clamp((int)(p * (ranked.Length - 1)), 0, ranked.Length - 1)];
+        }
+
+        static string Line(string name, BinSample sample) =>
+            $"{name} packets {sample.Packets} cellDest {sample.Dest.Count} cellCommit {sample.Commit.Count} cellClass {sample.Class.Count} cellClassCohort {sample.Cohort.Count} classRatio {(sample.Class.Count == 0 ? 0 : sample.Packets / (double)sample.Class.Count):0.00} p50 {Percentile(sample, 0.50)} p95 {Percentile(sample, 0.95)} maxCell {Percentile(sample, 1)}";
+        var revision = "unknown";
+        try
+        {
+            var git = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("git", "rev-parse --short HEAD")
+            {
+                WorkingDirectory = Path.GetFullPath(Path.Combine(data, "..")),
+                RedirectStandardOutput = true,
+                UseShellExecute = false,
+            });
+            if (git != null)
+            {
+                revision = git.StandardOutput.ReadToEnd().Trim();
+                git.WaitForExit(5000);
+            }
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            revision = "unknown";
+        }
+
+        var note = $"rev {revision} tours {plan.Tours.Length} unserviceableVehicles {plan.Unserviceable:0.0} loadedVehicles {daily:0.0} continuations {commodity.Continuations} classes {commodity.Classes} maxClassesOnLink {commodity.MaxClassesOnALink} cyclicTours {commodity.CyclicTours} acyclic {commodity.Acyclic} splitError {commodity.MaxSplitError:0.000e0} routeCompile {routes.Elapsed.TotalSeconds:0.00}s commodityCompile {commodities.Elapsed.TotalSeconds:0.00}s prefix {report.ElapsedSeconds:0.00}s | {Line("bin30", bins[0])} | {Line("bin31", bins[1])}";
+        File.WriteAllText(Path.Combine(Path.GetTempPath(), "megablock-commodity.txt"), note);
+        Assert.True(commodity.Classes > 0, note);
+        Assert.False(report.Failed, report.Failure);
     }
 
     [Fact]
@@ -287,6 +361,16 @@ public class DynamicDayTests
         Assert.Equal(0d, none.Scheduled, 9);
         Assert.Equal(0d, none.Road, 9);
         Assert.False(none.Failed);
+    }
+
+    private sealed class BinSample
+    {
+        public int Packets;
+        public readonly HashSet<long> Dest = new();
+        public readonly HashSet<long> Commit = new();
+        public readonly HashSet<long> Class = new();
+        public readonly HashSet<long> Cohort = new();
+        public readonly Dictionary<int, int> PerCell = new();
     }
 
     private static void AssertFinished(DynamicReport report, double vehicles)

@@ -271,8 +271,7 @@ public partial class TrafficPanel : PanelContainer
         var index = Math.Clamp(done, 0, total - 1);
         var perBin = Math.Max(1, progress.StepsPerBin);
         var bin = index / perBin;
-        var phase = bin < progress.WarmupBins ? "Warm-up day" : "Recorded day";
-        _runClock.Text = $"{phase}, {TrafficSettings.Clock(bin)}";
+        _runClock.Text = TrafficSettings.Clock(bin);
     }
 
     private void SetRunLocked(bool locked)

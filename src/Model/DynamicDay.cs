@@ -103,8 +103,9 @@ public sealed class DynamicReport
 }
 
 /// <summary>
-/// One warm-started or cold weekday on the boulevard graph. Routes stay on the compiled
-/// equal-time paths. BPR times are not an input. The recorded clock is 144 bins of the last day.
+/// One weekday on the boulevard graph, starting at midnight with empty roads.
+/// Routes stay on the compiled equal-time paths. BPR times are not an input.
+/// The recorded clock is 144 bins. A positive warmupDays still runs earlier days first.
 /// </summary>
 /// <summary>
 /// Step counter for a run. The solver writes it, and the screen reads it.
@@ -155,7 +156,10 @@ public static class DynamicDay
             amounts[index] *= scale;
     }
 
-    public static DynamicReport Run(TrafficDemandResult demand, TrafficSettings settings, int warmupDays = 0, int stepCount = 0, int firstStep = 0, DynamicProgress? progress = null)
+    /// <summary>Reference solver. A later commodity solver must not replace this until it has passed the same fixtures.</summary>
+    public delegate void RoadPacketObserver(int absoluteBin, int cell, int link, int tour, int leg, int next, int cohort, double amount);
+
+    public static DynamicReport Run(TrafficDemandResult demand, TrafficSettings settings, int warmupDays = 0, int stepCount = 0, int firstStep = 0, DynamicProgress? progress = null, RoadPacketObserver? observe = null)
     {
         warmupDays = Math.Max(0, warmupDays);
         var clock = Stopwatch.StartNew();
@@ -167,7 +171,7 @@ public static class DynamicDay
 
         var setupSeconds = clock.Elapsed.TotalSeconds;
         var integrate = Stopwatch.StartNew();
-        var sim = new Simulator(demand, settings, plan, net, greens, warmupDays);
+        var sim = new Simulator(demand, settings, plan, net, greens, warmupDays, observe);
         var steps = stepCount > 0 ? stepCount : (warmupDays + 1) * TrafficSettings.Steps * net.StepsPerBin;
         progress?.Prepare(steps, net.StepsPerBin, warmupDays * TrafficSettings.Steps);
         for (var step = 0; step < steps; step++)
@@ -393,11 +397,12 @@ public static class DynamicDay
         private readonly bool[] _queueLive;
         private readonly string? _tracePath;
         private readonly Stopwatch _traceClock = new();
+        private readonly RoadPacketObserver? _observe;
         private readonly Dictionary<long, int> _groupOf = new();
         private readonly Dictionary<(int Link, int Group), double> _fallbackExtra = new();
         private const int ReturnCohort = -1;
 
-        public Simulator(TrafficDemandResult demand, TrafficSettings settings, RoutePlan plan, Network net, GreenTable greens, int warmupDays)
+        public Simulator(TrafficDemandResult demand, TrafficSettings settings, RoutePlan plan, Network net, GreenTable greens, int warmupDays, RoadPacketObserver? observe = null)
         {
             _demand = demand;
             _settings = settings;
@@ -405,6 +410,7 @@ public static class DynamicDay
             _net = net;
             _greens = greens;
             _warmupBins = warmupDays * TrafficSettings.Steps;
+            _observe = observe;
             _delayBins = settings.ShoppingReturnDelayHours * TrafficSettings.StepsPerHour;
             var tours = Math.Max(1, plan.Tours.Length);
             _parked = new Dictionary<int, double>[tours];
@@ -509,6 +515,8 @@ public static class DynamicDay
                     Snapshot(record);
                 if (_tracePath != null)
                     File.AppendAllText(_tracePath, $"{bin}\t{_traceClock.Elapsed.TotalSeconds:0.00}\t{_occupied.Count}\t{_peakRoadPackets}\n");
+                if (_observe != null)
+                    Observe(bin);
             }
         }
 
@@ -675,6 +683,30 @@ public static class DynamicDay
             for (var bin = 0; bin < profile.Length; bin++)
                 profile[bin] = TrafficSettings.Fraction(steps, bin);
             return profile;
+        }
+
+        private void Observe(int bin)
+        {
+            foreach (var cell in _occupied)
+            {
+                var link = _net.CellLink[cell];
+                foreach (var packet in _road[cell])
+                {
+                    if (packet.Amount <= 0d)
+                        continue;
+                    _observe!(bin, cell, link, packet.Tour, packet.Leg, packet.Next, packet.Cohort, packet.Amount);
+                }
+            }
+
+            foreach (var link in _activeQueues)
+            {
+                foreach (var packet in _queues[link])
+                {
+                    if (packet.Amount <= 0d)
+                        continue;
+                    _observe!(bin, -1, link, packet.Tour, packet.Leg, packet.Next, packet.Cohort, packet.Amount);
+                }
+            }
         }
 
         private void SamplePeaks()

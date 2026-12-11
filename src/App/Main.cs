@@ -844,7 +844,7 @@ public partial class Main : Control
         if (stale)
             status += " Out of date — calculate again.";
         else if (_dynamic != null)
-            status += $" Dynamic day, warm-up {_dynamic.WarmupDays}, {_dynamic.ElapsedSeconds:0.0} s, {_dynamic.CellCount} cells, step {_dynamic.StepSeconds:0.00} s.";
+            status += $" Dynamic day from midnight, {_dynamic.ElapsedSeconds:0.0} s, {_dynamic.CellCount} cells, step {_dynamic.StepSeconds:0.00} s.";
         else if (_trafficPanel.Overlay is TrafficOverlay.DynamicFlow or TrafficOverlay.DynamicSpeed or TrafficOverlay.DynamicOccupancy)
             status += " Run the dynamic day to fill this view.";
         _trafficPanel.SetStatus(status);
@@ -872,13 +872,13 @@ public partial class Main : Control
         var settings = _session.City.Traffic;
         var progress = new DynamicProgress();
         _trafficPanel.BeginRun(progress);
-        _trafficPanel.SetStatus("Running a warm-up day, then recording the next 24 hours.");
+        _trafficPanel.SetStatus("Running the day from midnight. The roads start empty, and everyone starts at home.");
         Task.Run(() =>
         {
             DynamicReport report;
             try
             {
-                report = DynamicDay.Run(demand, settings, warmupDays: 1, progress: progress);
+                report = DynamicDay.Run(demand, settings, progress: progress);
             }
             catch (Exception ex)
             {
