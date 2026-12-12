@@ -64,6 +64,8 @@ public static class TemplateImage
             foreach (var corner in corners)
                 PaintPolygon(pixels, width, height, corner.Polygon, pixelsPerCell, CellPalette.Sidewalk);
 
+            foreach (var (linkX, linkY) in RoadGeometry.ExternalConnections(template.Width, template.Height))
+                PaintDisc(pixels, width, height, linkX, linkY, 0.32f, pixelsPerCell, CellPalette.BorderLink);
             foreach (var (linkX, linkY) in RoadGeometry.BorderConnections(template.Roads, template.Width, template.Height))
                 PaintDisc(pixels, width, height, linkX, linkY, 0.32f, pixelsPerCell, CellPalette.BorderLink);
 

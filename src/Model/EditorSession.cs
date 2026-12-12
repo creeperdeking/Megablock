@@ -60,6 +60,36 @@ public sealed class EditorSession
     public TemplateLibrary Library { get; } = new();
     public CityDocument City { get; private set; }
 
+    internal void FinishTurn() => _history.Clear();
+
+    public void SetStock(Guid id, double builtHousing, double occupied, double workplaces, double active,
+        QualificationMix? skills = null)
+    {
+        int i = City.Placements.FindIndex(p => p.Stock?.Id == id);
+        if (i < 0) throw new InvalidOperationException("Block no longer present.");
+        var p = City.Placements[i];
+        var next = p.Stock!.SetShares(builtHousing, occupied, workplaces, active);
+        // Existing non-workers stay non-workers. Only newly added residents
+        // contribute new workers at the current city participation rate.
+        if (p.Stock.Labour is { } local && next.Residents > p.Stock.Residents)
+        {
+            double percent = City.Traffic.EmployedResidentPercent;
+            double cityShare = Math.Clamp(percent,0,100)/100;
+            double count = p.Stock.Residents * (percent == local.CityPercent ? local.Share : cityShare)
+                + (next.Residents-p.Stock.Residents)*cityShare;
+            next = next with { Labour = new LocalLabour(Math.Clamp(count/next.Residents,0,1),percent) };
+        }
+        if (skills is { } mix)
+        {
+            if (!mix.Valid()) throw new ArgumentOutOfRangeException(nameof(skills));
+            next = next with { Skills = mix };
+        }
+        NoteEdit();
+        City.Placements[i] = p with { Stock = next };
+        CommitEdit();
+        Changed?.Invoke(new SessionNotice(false, true, true, false));
+    }
+
     /// <summary>Swaps the open city. Block templates stay. Undo of the previous city is dropped.</summary>
     public void AdoptCity(CityDocument city)
     {
@@ -164,6 +194,8 @@ public sealed class EditorSession
 
     public void SetMirror(MirrorMode mirror)
     {
+        if (mirror != MirrorMode.Four)
+            mirror = MirrorMode.Four;
         if (Mirror == mirror && (Editing == null || Editing.Mirror == mirror))
             return;
         NoteEdit();
@@ -172,6 +204,13 @@ public sealed class EditorSession
             Editing.Mirror = mirror;
         CommitEdit();
         Changed?.Invoke(new SessionNotice(false, false, true, true));
+    }
+
+    /// <summary>Square blocks mirror across the vertical and horizontal axes.</summary>
+    private void BindMirror(BlockTemplate template)
+    {
+        template.Mirror = MirrorMode.Four;
+        Mirror = MirrorMode.Four;
     }
 
     public void SetRuler(int spacingX, int spacingY, int originX, int originY)
@@ -238,7 +277,7 @@ public sealed class EditorSession
         Library.Add(template);
         Editing = template;
         Mode = EditorMode.Block;
-        Mirror = template.Mirror;
+        BindMirror(template);
         TemplateMath.Recompute(template, Library);
         CommitEdit();
         Status = $"Editing {template.Name}.";
@@ -252,7 +291,7 @@ public sealed class EditorSession
         if (select)
         {
             Editing = template;
-            Mirror = template.Mirror;
+            BindMirror(template);
         }
     }
 
@@ -263,7 +302,7 @@ public sealed class EditorSession
             return;
         Editing = template;
         Mode = EditorMode.Block;
-        Mirror = template.Mirror;
+        BindMirror(template);
         Status = $"Editing {template.Name}.";
     }
 
@@ -281,7 +320,7 @@ public sealed class EditorSession
 
         Editing = template;
         Mode = EditorMode.Block;
-        Mirror = template.Mirror;
+        BindMirror(template);
         Status = $"Editing {template.Name}.";
         Changed?.Invoke(new SessionNotice(true, false, false, true));
         error = null;
@@ -1704,6 +1743,7 @@ public sealed class EditorSession
     /// <summary>Selects a saved zone and switches to filling regions on the block with it.</summary>
     public void UseBlockZone(SavedZone zone)
     {
+        Library.HouseholdSizes[zone.Id] = zone.Design.PeoplePerHousehold;
         PlacingBlockZoneId = zone.Id;
         PlacingBlockZoneName = zone.Name;
         PlacingBlockPeoplePerSquareMeter = zone.Design.PeoplePerSquareMeter;
@@ -2398,6 +2438,13 @@ public sealed class EditorSession
         (mouseX, mouseY) = AimOnRoad(mouseX, mouseY);
         if (FitRoad(originX, originY, mouseX, mouseY, RoadThicknessMeters, out var line) != RoadFit.Ready)
             return Array.Empty<RoadLine>();
+        var copies = BlockSymmetry.Applies(Editing)
+            ? RoadGeometry.Mirrors(line, Editing.Width, Mirror).ToArray()
+            : new[] { line };
+        if (copies.Any(copy => !RoadGeometry.AllowsOutsideContact(copy, Editing.Width, Editing.Height)))
+            return Array.Empty<RoadLine>();
+        if (!RoadGeometry.WithinFourWays(Editing.Roads, copies, Editing.Width, Editing.Height))
+            return Array.Empty<RoadLine>();
 
         var pieces = RoadGeometry.TrimAgainstThicker(line, Editing.Roads);
         if (!BlockSymmetry.Applies(Editing))
@@ -2423,7 +2470,12 @@ public sealed class EditorSession
         }
         if (RoadOriginX == null)
         {
-            if (RoadGeometry.TrySnapToCenterline(Editing.Roads, x, y, out var snapX, out var snapY))
+            if (RoadGeometry.TrySnapExternalConnection(x, y, Editing.Width, Editing.Height, out var gateX, out var gateY))
+            {
+                x = gateX;
+                y = gateY;
+            }
+            else if (RoadGeometry.TrySnapToCenterline(Editing.Roads, x, y, out var snapX, out var snapY))
             {
                 x = snapX;
                 y = snapY;
@@ -2443,7 +2495,7 @@ public sealed class EditorSession
 
             RoadOriginX = x;
             RoadOriginY = y;
-            SetStatus("Click the other end. On a road, it snaps to the centerline.");
+            SetStatus("Click the other end. On a road, it snaps to the centerline. Near the outside, the start snaps to a connection point.");
             return true;
         }
 
@@ -2461,9 +2513,13 @@ public sealed class EditorSession
 
         if (fit == RoadFit.Wedge)
         {
-            SetStatus(Mirror == MirrorMode.Four
-                ? "Keep that edit inside one quadrant. It is mirrored to the other three."
-                : WedgeStatus);
+            SetStatus("Keep that edit inside one quadrant. It is mirrored to the other three.");
+            return false;
+        }
+
+        if (fit == RoadFit.Outside)
+        {
+            SetStatus("Roads meet the outside only at a connection point.");
             return false;
         }
 
@@ -2476,6 +2532,18 @@ public sealed class EditorSession
         var copies = BlockSymmetry.Applies(Editing)
             ? RoadGeometry.Mirrors(line, Editing.Width, Mirror).ToArray()
             : new[] { line };
+        if (copies.Any(copy => !RoadGeometry.AllowsOutsideContact(copy, Editing.Width, Editing.Height)))
+        {
+            SetStatus("Roads meet the outside only at a connection point.");
+            return false;
+        }
+
+        if (!RoadGeometry.WithinFourWays(Editing.Roads, copies, Editing.Width, Editing.Height))
+        {
+            SetStatus("An intersection can have at most four ways.");
+            return false;
+        }
+
         if (copies.Any(copy => RoadGeometry.CrossesStamp(Editing, Library, copy)))
         {
             SetStatus("That road crosses a stamped block.");
@@ -2712,6 +2780,7 @@ public sealed class EditorSession
 
         City.Placements.Clear();
         City.Placements.AddRange(memento.City);
+        City.Displaced = memento.Displaced;
         City.Zones.Clear();
         City.Zones.AddRange(memento.Zones);
         City.Infrastructure.Restore(memento.InfrastructureNodes, memento.InfrastructureEdges);
@@ -2723,7 +2792,7 @@ public sealed class EditorSession
         City.HydroConduits.AddRange(memento.HydroConduits);
         Editing = memento.EditingId == null ? null : Library.Find(memento.EditingId);
         if (Editing != null)
-            Mirror = Editing.Mirror;
+            BindMirror(Editing);
         foreach (var id in changed)
             TemplateMath.BumpAncestors(Library, id);
         TemplateMath.RecomputeAll(Library);
@@ -2739,7 +2808,7 @@ public sealed class EditorSession
         return (x, y);
     }
 
-    private enum RoadFit { Ready, Empty, Wedge }
+    private enum RoadFit { Ready, Empty, Wedge, Outside }
 
     private RoadFit FitRoad(int originX, int originY, int endX, int endY, float thickness, out RoadLine line)
     {
@@ -2755,14 +2824,19 @@ public sealed class EditorSession
         if (!BlockSymmetry.Applies(Editing))
         {
             line = new RoadLine(originX, originY, clipX, clipY, thickness, PlacingDesign).Ordered();
-            return RoadFit.Ready;
+            return Contact(line);
         }
 
         if (!BlockSymmetry.TryClipToSector(originX, originY, clipX, clipY, Editing.Width, Mirror, out clipX, out clipY))
             return RoadFit.Wedge;
         line = RoadGeometry.Canonical(new RoadLine(originX, originY, clipX, clipY, thickness, PlacingDesign), Editing.Width, Mirror);
-        return InStoredSector(line) ? RoadFit.Ready : RoadFit.Wedge;
+        return InStoredSector(line) ? Contact(line) : RoadFit.Wedge;
     }
+
+    private RoadFit Contact(RoadLine line) =>
+        Editing != null && RoadGeometry.AllowsOutsideContact(line, Editing.Width, Editing.Height)
+            ? RoadFit.Ready
+            : RoadFit.Outside;
 
     private string? PlacingDesign => Tool == PaintTool.Road ? PlacingRoadId : null;
 
@@ -3064,11 +3138,11 @@ public sealed class EditorSession
             StampBrush.Collect(originX, originY, City.Width, City.Height, Brush, BrushSize, _brushCells);
             foreach (var cell in _brushCells)
             {
-                if (StampRules.TryRemoveTop(City.Placements, Library, cell.X, cell.Y, out _))
+                if (City.RemoveAt(Library, cell.X, cell.Y))
                     removed++;
             }
         }
-        else if (StampRules.TryRemoveTop(City.Placements, Library, x, y, out _))
+        else if (City.RemoveAt(Library, x, y))
         {
             removed = 1;
         }
@@ -3087,7 +3161,7 @@ public sealed class EditorSession
 
     private bool TryRemoveCityPlacement(int x, int y)
     {
-        var removed = StampRules.TryRemoveTop(City.Placements, Library, x, y, out _);
+        var removed = City.RemoveAt(Library, x, y);
         CommitEdit();
         if (!removed)
             return false;

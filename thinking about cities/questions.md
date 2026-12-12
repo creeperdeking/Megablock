@@ -1,0 +1,3 @@
+you should use the population pyramid to impement retirees: they don't need jobs, but they need to be able to access retail.
+
+I am wondering how to implement the benefits from concentration of offices/commercial. Currently the meta is to make an homogenous city, but in real life businesses benefits from being close to each other, retail gets economies of scale, offering more product variety at bulk prices, while offices get more valuable if they are close to each other to make deals and colaborate in person. How could this be implemented? essentially more concentrated office space should be able to give higher wages and thus be more attractive, while commercial zones should offer lower prices, of course, realistic scaling laws for these factors should be implemented

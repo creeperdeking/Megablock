@@ -4,9 +4,21 @@ Use [the repository policy](../../AGENTS.md), the [scenario registry](validation
 
 ## What runs
 
+[Congestion prices for hiring](congestion-prices.md) covers the optional 6G experiment, its shared road and turn penalties and the metropolitan comparison with 6F.
+
+[Fractional hiring](fractional-hiring.md) explains the optional 14-round turn calculation, the breakdown of employment reversals and the matched congestion tests for economic phases 6E and 6F.
+
+[Office and retail markets](markets.md) describes the six economic layers in **Preview turn**, wage-sensitive matching, shopping capacity and the metropolitan comparison.
+
+[Employment feedback and block history](turns.md) describes the two-year turn, per-block occupancy, the optional qualification experiment, saved expectations and the difference between a preview and a committed result.
+
+The [Job access planning view](job-access.md) compares free-flow opportunities and capacity-constrained employment with and without a daily commute limit. Its optional workplace move is a temporary comparison. The traffic calculations below retain their original demand.
+
+The [congestion estimate and service test](congestion.md) extend job access with work and shopping pressure, expected delays and a one-pass employment response. This separate planning estimate uses no physical arrival credits.
+
 Static demand, saturation and estimated speed use the four assigned buckets. Calculate freezes the assignment for the current city. Run representative weekday starts at midnight with empty links and no parked vehicles. The action runs both legs together. The developer-only OutboundOnly mode omits returns for baseline checks.
 
-`TrafficSimulation.Run` compiles the destination DAG, movements, source queues, outbound profiles and static signal plans once. The worker uses a snapshot of the profiles. `TimeGrid` picks the largest bin-aligned step at or below ten seconds and every positive-capacity forward and backward delay. Check `TrafficReport.StepSeconds` and `LimitingLink`. Explicit closures have no receiving capacity.
+`TrafficSimulation.Run` compiles the destination DAG, movements, source queues, outbound profiles and static signal plans once. The worker uses a snapshot of the profiles. `TimeGrid` picks the largest bin-aligned step at or below twenty seconds and every positive-capacity forward and backward delay. Check `TrafficReport.StepSeconds` and `LimitingLink`. Explicit closures have no receiving capacity.
 
 The physical model pools storage across all labels on a link. Pending entries mature at the forward delay. Eligible labels mix in proportion to stock. The allocator applies approach budgets, movement caps and shared receiving supply once before simultaneous commit. Lost service is never reassigned within a step. Backward propagation delays the reuse of space. No road slot includes home identity.
 

@@ -59,7 +59,7 @@ public class TrafficStudy
     {
         var settings = new TrafficSettings();
         var demand = Small(settings);
-        var r = TrafficSimulation.Run(demand, settings);
+        var r = TrafficSimulation.Run(demand, settings, stepSeconds: 10);
         Assert.Equal(144, r.CompletedBins);
         Assert.Equal(10, r.StepSeconds);
         var series = new Series(r.Admitted, r.Discharge, r.EndStock, r.EndQueueByLink, r.RoadTime,

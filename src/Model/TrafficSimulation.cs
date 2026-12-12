@@ -62,13 +62,13 @@ public static class TrafficSimulation
 
     public static TrafficReport Run(TrafficDemandResult demand, TrafficSettings settings,
         DynamicProgress? progress = null, Action<BoundaryEvent>? observe = null,
-        TrafficMode mode = TrafficMode.OutboundOnly)
+        TrafficMode mode = TrafficMode.OutboundOnly, double stepSeconds = 20)
     {
         var input = PhysicalRunInput.Compile(demand, settings.Snapshot(),
             new PhysicalOptions { ActivityDay = mode == TrafficMode.ActivityDay });
         if (input.Failure != null)
             return new TrafficReport { Mode = mode, Stamp = demand.Stamp, Failed = true, Failure = input.Failure };
-        var run = new MulticommodityLtmRun(input, new LtmOptions { Observe = observe });
+        var run = new MulticommodityLtmRun(input, new LtmOptions { Observe = observe, StepCap = stepSeconds });
         progress?.Prepare(TrafficSettings.Steps * run.Grid.StepsPerBin, run.Grid.StepsPerBin);
         int step = 0;
         while (true)

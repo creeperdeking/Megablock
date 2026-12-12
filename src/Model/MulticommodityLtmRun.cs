@@ -4,7 +4,7 @@ namespace Megablock;
 
 internal sealed class LtmOptions
 {
-    public double StepCap { get; init; } = 10;
+    public double StepCap { get; init; } = 20;
     public Action<BoundaryEvent>? Observe { get; init; }
     public int Bins { get; init; } = TrafficSettings.Steps;
     public bool CheckEveryStep { get; init; }

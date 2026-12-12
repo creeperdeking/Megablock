@@ -128,7 +128,7 @@ public class TrafficGameplayTests(Xunit.Abstractions.ITestOutputHelper output)
         var run = new MulticommodityLtmRun(input);
         var link = Assert.Single(run.Boundaries.Links);
         Assert.Equal(length * 0.28,link.Storage,8);
-        Assert.Equal(600 / Math.Ceiling(600 / Math.Min(10,Math.Min(link.ForwardDelay,link.BackwardDelay))),
+        Assert.Equal(600 / Math.Ceiling(600 / Math.Min(20,Math.Min(link.ForwardDelay,link.BackwardDelay))),
             run.Grid.StepSeconds,9);
         Assert.InRange(run.HistoryBytes,1,100000);
         Assert.Equal(length / (50 / 3.6),link.ForwardDelay,9);
@@ -252,8 +252,8 @@ public class TrafficGameplayTests(Xunit.Abstractions.ITestOutputHelper output)
         var events = new List<BoundaryEvent>();
         var report = TrafficSimulation.Run(d,s,progress,events.Add);
         Assert.Equal(TrafficMode.OutboundOnly,report.Mode);
-        Assert.Equal(10,report.StepSeconds);
-        Assert.Equal(8640,progress.Completed);
+        Assert.Equal(20,report.StepSeconds);
+        Assert.Equal(4320,progress.Completed);
         Assert.Equal(progress.TotalSteps,progress.Completed);
         Assert.Equal(report.Time.SourceAdmitted,events.Where(e => e.Kind == BoundaryKind.Admission).Sum(e => e.Vehicles),7);
         Assert.Equal(report.Arrivals,events.Where(e => e.Kind == BoundaryKind.Arrival).Sum(e => e.Vehicles),7);

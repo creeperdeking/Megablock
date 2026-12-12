@@ -323,7 +323,7 @@ public class WeekdayTests(Xunit.Abstractions.ITestOutputHelper log)
         var progress = new DynamicProgress();
         var report = TrafficSimulation.Run(d,s,progress,mode:TrafficMode.ActivityDay);
         Assert.Equal(TrafficMode.ActivityDay,report.Mode);
-        Assert.Equal(8640,progress.TotalSteps);
+        Assert.Equal(4320,progress.TotalSteps);
         Assert.Equal(progress.TotalSteps,progress.Completed);
         Assert.Equal(144,report.CompletedBins);
         Assert.Equal(report.Activity!.Total.Home+report.Activity.Total.Arrived,report.BinArrivals.Sum(),5);

@@ -10,6 +10,7 @@ public partial class CityCensusPanel : PanelContainer
     private EditorSession? _session;
     private Label _jobs = null!;
     private Label _inhabitants = null!;
+    private Label _turn = null!;
     private AgePyramidView _pyramid = null!;
     private Label _unavailable = null!;
 
@@ -47,6 +48,9 @@ public partial class CityCensusPanel : PanelContainer
         figures.AddChild(Caption("Inhabitants"));
         _inhabitants = Figure();
         figures.AddChild(_inhabitants);
+        _turn = UiKit.Body("", true);
+        _turn.HorizontalAlignment = HorizontalAlignment.Center;
+        figures.AddChild(_turn);
 
         column.AddChild(new HSeparator());
 
@@ -83,11 +87,36 @@ public partial class CityCensusPanel : PanelContainer
         _jobs.Text = Main.FormatCount(totals.Jobs);
         var inhabitants = (long)Math.Round(Math.Max(0, totals.PopulationCapacity), MidpointRounding.AwayFromZero);
         _inhabitants.Text = Main.FormatCount(inhabitants);
+        var city = _session.City;
+        var lines = new List<string>();
+        if (city.LastTurn is { Rounds.Length: > 0 } turn)
+        {
+            var last = turn.Rounds[^1];
+            string passes = turn.Rounds.Length == 1 ? "1 round" : $"{turn.Rounds.Length} rounds";
+            if (turn.Fractional) passes += turn.ShadowPricing ? " · Priced hiring" : " · Fractional";
+            lines.Add($"{turn.Year}   ·   {passes}   ·   {(turn.Settled ? "Settled" : "Unsettled")}");
+            lines.Add($"{Main.FormatCount(last.Placed)} placed   ·   {Main.FormatCount(last.Unmatched)} unmatched");
+            lines.Add($"{last.ChangedShare:P1} changed matches or status");
+            if (turn.Departures.Total > 0)
+                lines.Add($"{turn.Departures.Total:N1} left   ·   No feasible commute");
+            if (turn.Review is { Filled: > 0 } review)
+                lines.Add($"Mean round trip {review.MeanSeconds/60:N1} min\n{review.ShareBelow90:P1} under 90 min");
+        }
+        if (city.Displaced.People > 0 || city.Displaced.Positions > 0)
+            lines.Add($"Displaced   ·   {city.Displaced.People:N1} residents\n{city.Displaced.Positions:N1} jobs removed by edits");
+        ShowMessage(string.Join("\n",lines));
         var ready = PopulationStructure.TryForYear(_session.City.Year, inhabitants, out var cohorts);
         _pyramid.Visible = ready;
         _unavailable.Visible = !ready;
         if (ready)
             _pyramid.Show(cohorts);
+    }
+
+    public void ShowMessage(string message)
+    {
+        _turn.Text = message;
+        _turn.Visible = message.Length > 0;
+        _turn.AddThemeColorOverride("font_color", UiKit.Accent);
     }
 
     private static Label Caption(string text)

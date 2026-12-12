@@ -14,6 +14,7 @@ public sealed class EditHistory
     public readonly record struct Memento(
         TemplateShot[] Templates,
         Placement[] City,
+        Displacement Displaced,
         string? EditingId,
         CityZone[] Zones,
         InfrastructureNode[] InfrastructureNodes,
@@ -136,6 +137,7 @@ public sealed class EditHistory
         return new Memento(
             templates,
             city.Placements.ToArray(),
+            city.Displaced,
             editingId,
             city.Zones.ToArray(),
             city.Infrastructure.Nodes.ToArray(),
@@ -148,6 +150,7 @@ public sealed class EditHistory
     private static bool Same(Memento left, Memento right)
     {
         if (left.EditingId != right.EditingId
+            || left.Displaced != right.Displaced
             || left.City.Length != right.City.Length
             || left.Zones.Length != right.Zones.Length
             || left.InfrastructureNodes.Length != right.InfrastructureNodes.Length

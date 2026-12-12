@@ -55,6 +55,9 @@ public partial class TrafficPanel : PanelContainer
     public event Action? CalculateRequested;
     public event Action? OverlayChanged;
     public event Action? DynamicRequested;
+    public event Action? AccessChanged;
+    public WorkAccessPanel Access { get; } = new() { Visible = false };
+    public bool Planning => Access.Visible;
 
     public int Step => (int)Math.Round(_hour.Value);
     public TrafficOverlay Overlay
@@ -87,10 +90,25 @@ public partial class TrafficPanel : PanelContainer
         };
         AddChild(scroll);
 
+        var root = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        root.AddThemeConstantOverride("separation", 10);
+        scroll.AddChild(root);
+        var group = new ButtonGroup();
+        var traffic = ModeButton("Traffic", group);
+        var access = ModeButton("Job access", group);
+        traffic.ButtonPressed = true;
+        root.AddChild(ModeRow(traffic, access));
+        root.AddChild(Access);
         var column = new VBoxContainer();
         column.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         column.AddThemeConstantOverride("separation", 8);
-        scroll.AddChild(column);
+        root.AddChild(column);
+        access.Toggled += active =>
+        {
+            Access.Visible = active;
+            column.Visible = !active;
+            AccessChanged?.Invoke();
+        };
 
         column.AddChild(UiKit.Title("Traffic"));
         _calculate = UiKit.MakeButton("Calculate traffic");

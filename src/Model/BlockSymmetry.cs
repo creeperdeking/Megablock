@@ -2,9 +2,9 @@ namespace Megablock;
 
 public enum MirrorMode
 {
-    /// <summary>Reflections across the vertical, horizontal, and both diagonals.</summary>
+    /// <summary>Older files stored this for diagonal mirroring. The editor now always uses <see cref="Four"/>.</summary>
     Eight,
-    /// <summary>Reflections across the vertical and horizontal axes only.</summary>
+    /// <summary>Reflections across the vertical and horizontal axes.</summary>
     Four,
 }
 
@@ -50,13 +50,13 @@ public static class BlockSymmetry
     {
         clipX = originX;
         clipY = originY;
-        var symmetry = SectorSymmetry(originX, originY, size, mode);
         var steps = Math.Max(Math.Abs(endX - originX), Math.Abs(endY - originY));
         if (steps == 0)
             return false;
 
         var stepX = Math.Sign(endX - originX);
         var stepY = Math.Sign(endY - originY);
+        var symmetry = SectorSymmetry(originX, originY, originX + stepX, originY + stepY, size, mode);
         var kept = 0;
         for (var k = 1; k <= steps; k++)
         {
@@ -90,16 +90,31 @@ public static class BlockSymmetry
         return mode == MirrorMode.Four || Math.Abs(rx) + 0.01 >= Math.Abs(ry);
     }
 
-    private static int SectorSymmetry(int x, int y, int size, MirrorMode mode)
+    /// <summary>
+    /// The reflection that stores this stroke. A start on the mirror axis follows the
+    /// side the first step enters, so a diagonal off the middle of an edge is kept.
+    /// </summary>
+    private static int SectorSymmetry(int originX, int originY, int probeX, int probeY, int size, MirrorMode mode)
     {
+        var fallback = 0;
+        var foundOrigin = false;
         foreach (var symmetry in Symmetries(mode))
         {
-            var image = MapVertex(symmetry, x, y, size);
-            if (InSectorVertex(image.X, image.Y, size, mode))
+            var origin = MapVertex(symmetry, originX, originY, size);
+            if (!InSectorVertex(origin.X, origin.Y, size, mode))
+                continue;
+            if (!foundOrigin)
+            {
+                fallback = symmetry;
+                foundOrigin = true;
+            }
+
+            var probe = MapVertex(symmetry, probeX, probeY, size);
+            if (InSectorVertex(probe.X, probe.Y, size, mode))
                 return symmetry;
         }
 
-        return 0;
+        return fallback;
     }
 
     private static GridCell MapVertex(int symmetry, int x, int y, int size)
@@ -122,7 +137,7 @@ public static class BlockSymmetry
     }
 
     /// <summary>True when one symmetry carries the whole footprint into the stored wedge.</summary>
-    public static bool LiesInOneWedge(int x, int y, int width, int height, int size, MirrorMode mode = MirrorMode.Eight)
+    public static bool LiesInOneWedge(int x, int y, int width, int height, int size, MirrorMode mode = MirrorMode.Four)
     {
         foreach (var symmetry in Symmetries(mode))
         {
@@ -198,7 +213,7 @@ public static class BlockSymmetry
         return mode == MirrorMode.Four || Math.Abs(rx) >= Math.Abs(ry);
     }
 
-    public static List<StampCopy> StampCopies(int x, int y, int width, int height, int size, MirrorMode mode = MirrorMode.Eight)
+    public static List<StampCopy> StampCopies(int x, int y, int width, int height, int size, MirrorMode mode = MirrorMode.Four)
     {
         var copies = new List<StampCopy>();
         var seen = new HashSet<(int X, int Y, int Width, int Height)>();

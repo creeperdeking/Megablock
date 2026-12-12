@@ -8,7 +8,33 @@ public readonly record struct TrafficParcel(
     int Height,
     double Population,
     double Jobs,
-    double CommercialFloorM2);
+    double CommercialFloorM2)
+{
+    // Used only by the employment planner. Keep legacy traffic fixtures identical.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public QualificationMix Skills { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public double? ResidentWorkerShare { get; init; }
+
+    public double Workers(double cityShare)
+    {
+        double share = ResidentWorkerShare ?? cityShare;
+        if (!(share >= 0 && share <= 1)) throw new InvalidOperationException("Invalid worker share.");
+        return Math.Max(0, Population) * share;
+    }
+
+    public static int Find(TrafficParcel[] parcels, double x, double y)
+    {
+        for (var i = parcels.Length - 1; i >= 0; i--)
+        {
+            var p = parcels[i];
+            if (x >= p.X && y >= p.Y && x < p.X + p.Width && y < p.Y + p.Height)
+                return i;
+        }
+        return -1;
+    }
+}
 
 public readonly record struct TrafficNode(double XCells, double YCells);
 
@@ -50,7 +76,7 @@ public sealed class BoulevardGraph
     public int[][] Incoming { get; }
     public ParcelGate[] Gates { get; }
 
-    public RouteSearch Route(int parcel, bool towardOrigin)
+    public RouteSearch Route(int parcel, bool towardOrigin, bool openOnly = false)
     {
         var count = Nodes.Length;
         var distance = new double[count];
@@ -79,6 +105,8 @@ public sealed class BoulevardGraph
             foreach (var link in adjacent[node])
             {
                 var edge = Links[link];
+                if (openOnly && !(edge.CapacityPerHour > 0))
+                    continue;
                 var next = towardOrigin ? edge.From : edge.To;
                 var time = soFar + edge.TimeSeconds;
                 if (time >= distance[next])

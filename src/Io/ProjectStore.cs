@@ -48,6 +48,7 @@ public sealed class LoadResult
 
 public static class ProjectStore
 {
+    private const int CityVersion = 2;
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,
@@ -57,6 +58,7 @@ public static class ProjectStore
 
     public static void Save(EditorSession session, string dataDirectory)
     {
+        session.City.Reconcile(session.Library);
         var templatesDirectory = Path.Combine(dataDirectory, "templates");
         Directory.CreateDirectory(templatesDirectory);
 
@@ -76,7 +78,10 @@ public static class ProjectStore
 
         var cityDto = new CityDto
         {
-            Version = SimConstants.DocumentVersion,
+            Version = CityVersion,
+            Displaced = session.City.Displaced,
+            LastTurn = session.City.LastTurn,
+            Expectations = session.City.Expectations,
             Width = session.City.Width,
             Height = session.City.Height,
             Year = session.City.Year,
@@ -222,6 +227,7 @@ public static class ProjectStore
         ApplyHalfBlockAltitudes(city, dataDirectory);
 
         var session = new EditorSession(city);
+        foreach (var size in library.HouseholdSizes) session.Library.HouseholdSizes.Add(size.Key, size.Value);
         foreach (var template in library.All.OrderBy(template => template.Name, StringComparer.OrdinalIgnoreCase))
             session.AdoptLoaded(template, select: false);
 
@@ -279,7 +285,7 @@ public static class ProjectStore
             Directory.CreateDirectory(directory);
         var dto = new CityDto
         {
-            Version = SimConstants.DocumentVersion,
+            Version = CityVersion,
             Width = width,
             Height = height,
             Year = CityDocument.StartYear,
@@ -308,6 +314,7 @@ public static class ProjectStore
 
     private static void DropInvalidCityPlacements(CityDocument city, TemplateLibrary library, List<string> warnings)
     {
+        city.Reconcile(library);
         var kept = new List<Placement>();
         foreach (var placement in city.Placements)
         {
@@ -315,12 +322,14 @@ public static class ProjectStore
             if (template == null)
             {
                 warnings.Add("Removed a city placement that pointed at a missing block.");
+                if (placement.Stock is { } missing) city.Displaced = city.Displaced.Removed(missing);
                 continue;
             }
 
             if (!StampRules.Fits(city.Width, city.Height, placement.X, placement.Y, template.Width, template.Height))
             {
                 warnings.Add("Removed a city placement that did not fit.");
+                if (placement.Stock is { } outside) city.Displaced = city.Displaced.Removed(outside);
                 continue;
             }
 
@@ -338,6 +347,7 @@ public static class ProjectStore
             if (overlaps)
             {
                 warnings.Add("Removed an overlapping city placement.");
+                if (placement.Stock is { } overlap) city.Displaced = city.Displaced.Removed(overlap);
                 continue;
             }
 
@@ -398,7 +408,7 @@ public static class ProjectStore
         template.LoadContents(cells, children, roads, zones, surveys);
         if (hasNetwork)
             template.LoadNetwork(ReadNetwork(dto.Network!, dto.Width, dto.Height));
-        template.Mirror = dto.Mirror == (int)MirrorMode.Four ? MirrorMode.Four : MirrorMode.Eight;
+        template.Mirror = MirrorMode.Four;
         var spacingX = dto.RulerSpacing == 0 ? BlockTemplate.DefaultRulerSpacing : dto.RulerSpacing;
         var spacingY = dto.RulerSpacingY == 0 ? spacingX : dto.RulerSpacingY;
         template.SetRuler(spacingX, spacingY, dto.RulerOriginX, dto.RulerOriginY);
@@ -410,11 +420,14 @@ public static class ProjectStore
         var json = File.ReadAllText(path);
         var dto = JsonSerializer.Deserialize<CityDto>(json, JsonOptions)
             ?? throw new InvalidDataException("City file is empty.");
-        if (dto.Version > SimConstants.DocumentVersion)
+        if (dto.Version > CityVersion)
             throw new InvalidDataException($"City file version {dto.Version} is newer than this editor.");
         var city = new CityDocument(dto.Width, dto.Height)
         {
             Year = dto.Year == 0 ? CityDocument.StartYear : dto.Year,
+            Displaced = dto.Displaced,
+            LastTurn = dto.LastTurn,
+            Expectations = dto.Expectations,
         };
         foreach (var placement in dto.Placements ?? Array.Empty<PlacementDto>())
         {
@@ -424,7 +437,8 @@ public static class ProjectStore
                 continue;
             }
 
-            city.Placements.Add(new Placement(placement.TemplateId, placement.X, placement.Y));
+            city.Placements.Add(new Placement(placement.TemplateId, placement.X, placement.Y, placement.Symmetry ?? 0)
+                { Stock = placement.Stock });
         }
 
         foreach (var zone in dto.Zones ?? Array.Empty<CityZoneDto>())
@@ -739,7 +753,7 @@ public static class ProjectStore
         Name = template.Name,
         Width = template.Width,
         Height = template.Height,
-        Mirror = template.Mirror == MirrorMode.Four ? (int)MirrorMode.Four : (int)MirrorMode.Eight,
+        Mirror = (int)MirrorMode.Four,
         RulerSpacing = template.RulerSpacing,
         RulerSpacingY = template.RulerSpacingY,
         RulerOriginX = template.RulerOriginX,
@@ -799,6 +813,7 @@ public static class ProjectStore
 
     private static PlacementDto ToPlacementDto(Placement placement) => new()
     {
+        Stock = placement.Stock,
         TemplateId = placement.TemplateId,
         X = placement.X,
         Y = placement.Y,
@@ -924,6 +939,7 @@ public static class ProjectStore
 
     private sealed class PlacementDto
     {
+        public BlockStock? Stock { get; set; }
         public string TemplateId { get; set; } = "";
         public int X { get; set; }
         public int Y { get; set; }
@@ -940,6 +956,9 @@ public static class ProjectStore
 
     private sealed class CityDto
     {
+        public Displacement Displaced { get; set; }
+        public TurnSummary? LastTurn { get; set; }
+        public TravelExpectations? Expectations { get; set; }
         public int Version { get; set; }
         public int Width { get; set; }
         public int Height { get; set; }

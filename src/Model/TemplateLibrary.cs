@@ -3,6 +3,7 @@ namespace Megablock;
 public sealed class TemplateLibrary
 {
     private readonly Dictionary<string, BlockTemplate> _byId = new();
+    internal Dictionary<string, float> HouseholdSizes { get; } = new();
 
     public IReadOnlyCollection<BlockTemplate> All => _byId.Values;
 

@@ -7,7 +7,13 @@ public static class ZonePopulation
 {
     public static bool Apply(TemplateLibrary library, IReadOnlyList<SavedZone> zones)
     {
-        var changed = false;
+        var sizes = library.HouseholdSizes;
+        var next = new Dictionary<string, float>();
+        foreach (var zone in zones) next[zone.Id] = zone.Design.PeoplePerHousehold;
+        var changed = library.All.Any(t => t.Zones.Any(z => z.ZoneId is { } id &&
+            sizes.GetValueOrDefault(id) != next.GetValueOrDefault(id)));
+        sizes.Clear();
+        foreach (var pair in next) sizes.Add(pair.Key, pair.Value);
         foreach (var template in library.All)
             changed |= template.ApplyZonePopulation(zones);
         return changed;

@@ -29,6 +29,36 @@ public sealed class CityDocument
     public HalfBlockAltitudes? HalfBlockAltitudes { get; set; }
     public TrafficSettings Traffic { get; } = new();
     public IntersectionLattice Lattice { get; }
+    public Displacement Displaced { get; internal set; }
+    public TravelExpectations? Expectations { get; internal set; }
+    public TurnSummary? LastTurn { get; internal set; }
+
+    public void Reconcile(TemplateLibrary library)
+    {
+        var ids = new HashSet<Guid>();
+        for (int i = 0; i < Placements.Count; i++)
+        {
+            var p = Placements[i];
+            if (library.Find(p.TemplateId) is not { } template) continue;
+            var old = p.Stock;
+            var stock = old?.Rezone(template.Stats) ?? BlockStock.Full(template.Stats, Year);
+            if (stock.Id == Guid.Empty || !ids.Add(stock.Id))
+            {
+                stock = stock with { Id = Guid.NewGuid() };
+                ids.Add(stock.Id);
+            }
+            if (stock == old) continue;
+            if (old != null) Displaced = Displaced.Removed(old, stock);
+            Placements[i] = p with { Stock = stock };
+        }
+    }
+
+    internal bool RemoveAt(TemplateLibrary library, int x, int y)
+    {
+        if (!StampRules.TryRemoveTop(Placements, library, x, y, out var removed)) return false;
+        if (removed?.Stock is { } stock) Displaced = Displaced.Removed(stock);
+        return true;
+    }
 
     public TemplateStats SumPlacements(TemplateLibrary library)
     {
@@ -36,8 +66,16 @@ public sealed class CityDocument
         foreach (var placement in Placements)
         {
             var template = library.Find(placement.TemplateId);
-            if (template != null)
-                sum += template.Stats;
+            if (template == null) continue;
+            var stats = template.Stats;
+            if (placement.Stock is { } stock)
+            {
+                var jobs = stock.ActiveJobs;
+                stats = stats with { PopulationCapacity = stock.Residents, Jobs = jobs.Total,
+                    OfficeJobs = jobs.Office, IndustrialJobs = jobs.Industrial, CommercialJobs = jobs.Commercial,
+                    ServicesJobs = jobs.Services, Dwellings = stock.OccupiedHomes };
+            }
+            sum += stats;
         }
 
         return sum;

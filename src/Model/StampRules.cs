@@ -66,7 +66,7 @@ public static class StampRules
         int x,
         int y,
         out string? error) =>
-        CanPlaceIntoTemplate(host, library, stampId, x, y, MirrorMode.Eight, out error);
+        CanPlaceIntoTemplate(host, library, stampId, x, y, MirrorMode.Four, out error);
 
     public static bool CanPlaceIntoTemplate(
         BlockTemplate host,
@@ -121,7 +121,7 @@ public static class StampRules
         int x,
         int y,
         out string? error) =>
-        TryPlaceIntoTemplate(host, library, stampId, x, y, MirrorMode.Eight, out error);
+        TryPlaceIntoTemplate(host, library, stampId, x, y, MirrorMode.Four, out error);
 
     public static bool TryPlaceIntoTemplate(
         BlockTemplate host,
@@ -203,8 +203,9 @@ public static class StampRules
             return false;
 
         var stamp = library.Find(stampId)!;
-        RemoveOverlapping(city.Placements, library, x, y, stamp.Width, stamp.Height);
-        city.Placements.Add(new Placement(stampId, x, y));
+        if (city.Placements.Any(p => p.X == x && p.Y == y && p.TemplateId == stampId)) return true;
+        RemoveOverlapping(city, library, x, y, stamp.Width, stamp.Height);
+        city.Placements.Add(new Placement(stampId, x, y) { Stock = BlockStock.Full(stamp.Stats, city.Year) });
         return true;
     }
 
@@ -233,8 +234,9 @@ public static class StampRules
         return false;
     }
 
-    private static void RemoveOverlapping(IList<Placement> placements, TemplateLibrary library, int x, int y, int width, int height)
+    private static void RemoveOverlapping(CityDocument city, TemplateLibrary library, int x, int y, int width, int height)
     {
+        var placements = city.Placements;
         for (var i = placements.Count - 1; i >= 0; i--)
         {
             var placement = placements[i];
@@ -243,7 +245,10 @@ public static class StampRules
                 continue;
             var (otherWidth, otherHeight) = BlockSymmetry.OrientedSize(other.Width, other.Height, placement.Symmetry);
             if (Overlaps(x, y, width, height, placement.X, placement.Y, otherWidth, otherHeight))
+            {
+                if (placement.Stock is { } stock) city.Displaced = city.Displaced.Removed(stock);
                 placements.RemoveAt(i);
+            }
         }
     }
 

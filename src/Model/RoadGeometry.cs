@@ -232,6 +232,183 @@ public static class RoadGeometry
         return marks;
     }
 
+    /// <summary>The most approaches that may meet at one corner. A through road counts as two.</summary>
+    public const int MaxIntersectionWays = 4;
+
+    /// <summary>Distinct directions in which a road leaves this corner.</summary>
+    public static int Approaches(IReadOnlyList<RoadLine> roads, int x, int y)
+    {
+        var ways = new HashSet<(int X, int Y)>();
+        foreach (var road in roads)
+        {
+            if (!OnCenterline(road, x, y))
+                continue;
+            if (x != road.X1 || y != road.Y1)
+                ways.Add((Math.Sign(road.X1 - x), Math.Sign(road.Y1 - y)));
+            if (x != road.X0 || y != road.Y0)
+                ways.Add((Math.Sign(road.X0 - x), Math.Sign(road.Y0 - y)));
+        }
+
+        ways.Remove((0, 0));
+        return ways.Count;
+    }
+
+    /// <summary>
+    /// True when every corner these roads touch still has at most four approaches.
+    /// Existing corners the new roads do not touch are left alone.
+    /// The middle of each side of a square block is the exception: one diagonal is
+    /// mirrored onto both sides of that same point, so it may join the ring and a straight road.
+    /// </summary>
+    public static bool WithinFourWays(IReadOnlyList<RoadLine> existing, IReadOnlyList<RoadLine> added, int width, int height)
+    {
+        if (added.Count == 0)
+            return true;
+        var combined = new List<RoadLine>(existing.Count + added.Count);
+        combined.AddRange(existing);
+        combined.AddRange(added);
+        var seen = new HashSet<(int X, int Y)>();
+        foreach (var road in added)
+        {
+            foreach (var vertex in Vertices(road))
+            {
+                if (!seen.Add(vertex))
+                    continue;
+                if (Approaches(combined, vertex.X, vertex.Y) > ApproachLimit(vertex.X, vertex.Y, width, height))
+                    return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static int ApproachLimit(int x, int y, int width, int height)
+    {
+        if (width != height || width < 2)
+            return MaxIntersectionWays;
+        var mid = width / 2;
+        var edgeMiddle = (y == mid && (x == 0 || x == width)) || (x == mid && (y == 0 || y == height));
+        return edgeMiddle ? MaxIntersectionWays + 1 : MaxIntersectionWays;
+    }
+
+    /// <summary>Cells between outside connection points. 96 m at 3 m per cell.</summary>
+    public static int ExternalConnectionCells { get; } =
+        Math.Max(1, (int)MathF.Round(SimConstants.ExternalConnectionMeters / SimConstants.CellSizeMeters));
+
+    /// <summary>
+    /// A cell corner on the block boundary where a road is allowed to meet the outside.
+    /// Points sit every 96 m along each edge, measured from the block origin, and a corner
+    /// also counts when its position along either edge lands on that spacing.
+    /// </summary>
+    public static bool IsExternalConnection(int x, int y, int width, int height)
+    {
+        if (width < 1 || height < 1 || x < 0 || y < 0 || x > width || y > height)
+            return false;
+        var step = ExternalConnectionCells;
+        var horizontal = y == 0 || y == height;
+        var vertical = x == 0 || x == width;
+        if (!horizontal && !vertical)
+            return false;
+        if (horizontal && x % step == 0)
+            return true;
+        return vertical && y % step == 0;
+    }
+
+    /// <summary>The outside connection points of a block, one every 96 m along the boundary.</summary>
+    public static List<(int X, int Y)> ExternalConnections(int width, int height)
+    {
+        var marks = new List<(int X, int Y)>();
+        var step = ExternalConnectionCells;
+        if (step < 1 || width < 1 || height < 1)
+            return marks;
+
+        for (var x = 0; x <= width; x += step)
+        {
+            Consider(x, 0);
+            Consider(x, height);
+        }
+
+        if (width % step != 0)
+        {
+            Consider(width, 0);
+            Consider(width, height);
+        }
+
+        for (var y = step; y < height; y += step)
+        {
+            Consider(0, y);
+            Consider(width, y);
+        }
+
+        if (height % step != 0)
+        {
+            Consider(0, height);
+            Consider(width, height);
+        }
+
+        return marks;
+
+        void Consider(int x, int y)
+        {
+            if (IsExternalConnection(x, y, width, height) && !marks.Contains((x, y)))
+                marks.Add((x, y));
+        }
+    }
+
+    /// <summary>
+    /// The nearest outside connection when the point is on the perimeter road or outside the block.
+    /// The perimeter road is the two-lane ring, so the inside reach is its half-width.
+    /// </summary>
+    public static bool TrySnapExternalConnection(float x, float y, int width, int height, out int snapX, out int snapY)
+    {
+        snapX = 0;
+        snapY = 0;
+        if (!NearOutside(x, y, width, height))
+            return false;
+
+        var best = double.MaxValue;
+        var found = false;
+        foreach (var (cx, cy) in ExternalConnections(width, height))
+        {
+            var dx = x - cx;
+            var dy = y - cy;
+            var distance = dx * dx + dy * dy;
+            if (distance >= best)
+                continue;
+            best = distance;
+            snapX = cx;
+            snapY = cy;
+            found = true;
+        }
+
+        return found;
+    }
+
+    /// <summary>
+    /// A road may meet the block boundary only at an outside connection.
+    /// An end in the interior is always allowed.
+    /// </summary>
+    public static bool AllowsOutsideContact(RoadLine line, int width, int height) =>
+        AllowsOutsideContact(line.X0, line.Y0, width, height)
+        && AllowsOutsideContact(line.X1, line.Y1, width, height);
+
+    public static bool AllowsOutsideContact(int x, int y, int width, int height)
+    {
+        if (x != 0 && y != 0 && x != width && y != height)
+            return true;
+        return IsExternalConnection(x, y, width, height);
+    }
+
+    private static bool NearOutside(float x, float y, int width, int height)
+    {
+        if (width < 1 || height < 1)
+            return false;
+        if (x < 0f || y < 0f || x > width || y > height)
+            return true;
+        var reach = SimConstants.TwoLaneThicknessMeters / (2f * SimConstants.CellSizeMeters);
+        var inset = MathF.Min(MathF.Min(x, width - x), MathF.Min(y, height - y));
+        return inset <= reach + 0.001f;
+    }
+
     /// <summary>
     /// Where a road that is not the block ring meets the outside edge.
     /// The ring's own corners are not connections.
@@ -696,7 +873,7 @@ public static class RoadGeometry
         return false;
     }
 
-    public static RoadLine Canonical(RoadLine line, int size, MirrorMode mode = MirrorMode.Eight)
+    public static RoadLine Canonical(RoadLine line, int size, MirrorMode mode = MirrorMode.Four)
     {
         if (size < 2)
             return line.Ordered();
@@ -711,7 +888,7 @@ public static class RoadGeometry
         return line.Ordered();
     }
 
-    public static IEnumerable<RoadLine> Mirrors(RoadLine line, int size, MirrorMode mode = MirrorMode.Eight)
+    public static IEnumerable<RoadLine> Mirrors(RoadLine line, int size, MirrorMode mode = MirrorMode.Four)
     {
         var seen = new HashSet<(int, int, int, int, int)>();
         foreach (var symmetry in BlockSymmetry.Symmetries(mode))

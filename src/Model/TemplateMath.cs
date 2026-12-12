@@ -5,6 +5,7 @@ public static class TemplateMath
     public static void Recompute(BlockTemplate template, TemplateLibrary library)
     {
         var tally = new JobTally();
+        double homes = 0, represented = 0;
         var cellArea = SimConstants.CellSizeMeters * SimConstants.CellSizeMeters;
 
         foreach (var cell in template.Cells)
@@ -49,7 +50,15 @@ public static class TemplateMath
             if (zone.JobsPerSquareMeter > 0f)
                 tally.AddJobs(zone.Use, zone.RealAreaM2 * zone.JobsPerSquareMeter);
             if (zone.PeoplePerSquareMeter > 0f)
+            {
                 tally.Population += zone.RealAreaM2 * zone.PeoplePerSquareMeter;
+                if (zone.ZoneId != null && library.HouseholdSizes.TryGetValue(zone.ZoneId, out float size) && size > 0)
+                {
+                    double residents = zone.RealAreaM2 * zone.PeoplePerSquareMeter;
+                    represented += residents;
+                    homes += residents / size;
+                }
+            }
             if (zone.JobsPerSquareMeter > 0f || zone.PeoplePerSquareMeter > 0f)
                 continue;
 
@@ -78,6 +87,11 @@ public static class TemplateMath
                 continue;
             tally.Floor += stamped.Stats.FloorAreaM2;
             tally.Population += stamped.Stats.PopulationCapacity;
+            if (stamped.Stats.Dwellings is double units)
+            {
+                represented += stamped.Stats.PopulationCapacity;
+                homes += units;
+            }
             tally.Jobs += stamped.Stats.Jobs;
             tally.Office += stamped.Stats.OfficeJobs;
             tally.Commercial += stamped.Stats.CommercialJobs;
@@ -96,7 +110,8 @@ public static class TemplateMath
             tally.Commercial,
             tally.Industry,
             tally.Services,
-            tally.CommercialFloor));
+            tally.CommercialFloor,
+            tally.Population > 0 && represented == tally.Population ? homes : null));
     }
 
     private struct JobTally

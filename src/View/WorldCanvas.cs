@@ -71,6 +71,9 @@ public partial class WorldCanvas : Node2D
     private ViewLayer _guides = null!;
     private ViewLayer _trafficLayer = null!;
     private TrafficDemandResult? _traffic;
+    private AccessMap? _access;
+    private bool _planning;
+    private int _hoverAccess = -1;
     private TrafficReport? _dynamic;
     private int _trafficStep = TrafficSettings.StepOf(8);
     private TrafficOverlay _trafficOverlay;
@@ -486,6 +489,34 @@ public partial class WorldCanvas : Node2D
     }
 
     public event Action<int>? ParcelChosen;
+    public event Action<string>? AccessHover;
+    public event Action<int>? AccessLinkChosen;
+
+    private int HitAccess(AccessMap map, Vector2 world)
+    {
+        if (!map.Roads) return TrafficParcel.Find(map.Plan.Parcels, world.X, world.Y);
+        var reach = Math.Min(0.18 * SimConstants.BlockCells, 10 / (_camera.Zoom.X * ViewScale.CellPixels));
+        return map.Plan.Congestion!.Graph.HitLink(world.X, world.Y, reach);
+    }
+
+    public void SetAccess(bool planning, AccessMap? map)
+    {
+        _planning = planning;
+        _access = planning ? map : null;
+        _hoverAccess = -1;
+        _trafficLayer?.QueueRedraw();
+    }
+
+    public void FitAccess()
+    {
+        if (_access == null || !_showTraffic || Host == null) return;
+        var sites = _access.Plan.Parcels;
+        if (sites.Length == 0) return;
+        var start = new Vector2(sites.Min(p => p.X), sites.Min(p => p.Y)) * ViewScale.CellPixels;
+        var end = new Vector2(sites.Max(p => p.X + p.Width), sites.Max(p => p.Y + p.Height)) * ViewScale.CellPixels;
+        var fit = Host.Size / (end - start);
+        RestoreMapView((start + end) / 2, Math.Min(fit.X, fit.Y) * 0.9f);
+    }
 
     public void SetTraffic(TrafficDemandResult? result)
     {
@@ -717,10 +748,16 @@ public partial class WorldCanvas : Node2D
 
         if (_showTraffic && @event is InputEventMouseButton trafficButton && trafficButton.ButtonIndex == MouseButton.Left)
         {
-            if (trafficButton.Pressed && _traffic != null && _camera != null)
+            var sites = _planning ? _access?.Plan.Parcels : _traffic?.Parcels;
+            if (trafficButton.Pressed && sites != null && _camera != null)
             {
                 var world = ScreenToWorld(_localMouse, _camera.Zoom.X) / ViewScale.CellPixels;
-                var parcel = _traffic.ParcelAt(world.X, world.Y);
+                if (_planning && _access is { Roads: true } roads)
+                {
+                    AccessLinkChosen?.Invoke(HitAccess(roads, world));
+                    return;
+                }
+                var parcel = TrafficParcel.Find(sites, world.X, world.Y);
                 if (parcel >= 0)
                     ParcelChosen?.Invoke(parcel);
             }
@@ -1616,7 +1653,6 @@ public partial class WorldCanvas : Node2D
         if (template == null)
             return;
         DrawRoads(item, template.Roads, ToColor(CellPalette.Road));
-        DrawBorderLinks(item, template, ViewScale.CellPixels);
     }
 
     private void RefreshZoomLayers()
@@ -1635,6 +1671,7 @@ public partial class WorldCanvas : Node2D
         {
             _guides.QueueRedraw();
             _scaleRuler?.QueueRedraw();
+            _overlay?.QueueRedraw();
         }
         ReportZoom();
     }
@@ -1652,6 +1689,9 @@ public partial class WorldCanvas : Node2D
 
     public void DrawGhost(Node2D overlay)
     {
+        if (Session.Mode == EditorMode.Block && Session.Editing is { } connections)
+            DrawOutsideConnections(overlay, connections);
+
         if (Session.Mode == EditorMode.City)
             DrawCityPlanGhost(overlay);
 
@@ -1737,6 +1777,18 @@ public partial class WorldCanvas : Node2D
                     new Vector2(x1, y1) * ViewScale.CellPixels,
                     color,
                     width);
+            }
+        }
+
+        if (_hasMouse && Session.IsRoadTool && !Session.HasRoadOrigin && Session.Editing is { } snapping && _camera != null)
+        {
+            var world = ScreenToWorld(_localMouse, _camera.Zoom.X) / ViewScale.CellPixels;
+            if (RoadGeometry.TrySnapExternalConnection(world.X, world.Y, snapping.Width, snapping.Height, out var snapX, out var snapY))
+            {
+                var at = new Vector2(snapX, snapY) * ViewScale.CellPixels;
+                var mark = ToColor(CellPalette.BorderLink);
+                var ring = Mathf.Max(9f, ViewScale.CellPixels * 0.85f);
+                overlay.DrawArc(at, ring, 0f, Mathf.Tau, 28, mark, 2.25f / Math.Max(_camera.Zoom.X, 0.001f), true);
             }
         }
 
@@ -2060,12 +2112,21 @@ public partial class WorldCanvas : Node2D
         item.DrawPolygon(points, colors);
     }
 
-    private void DrawBorderLinks(CanvasItem item, BlockTemplate template, float size)
+    private void DrawOutsideConnections(CanvasItem item, BlockTemplate template)
     {
-        var radius = Mathf.Max(3f, size * 0.32f);
+        if (_camera == null)
+            return;
+        var zoom = Mathf.Max(_camera.Zoom.X, 0.0001f);
+        var radius = Mathf.Min(6f / zoom, ViewScale.CellPixels * 3f);
         var color = ToColor(CellPalette.BorderLink);
+        var seen = new HashSet<(int X, int Y)>();
+        foreach (var (x, y) in RoadGeometry.ExternalConnections(template.Width, template.Height))
+            seen.Add((x, y));
         foreach (var (x, y) in RoadGeometry.BorderConnections(template.Roads, template.Width, template.Height))
-            item.DrawCircle(new Vector2(x, y) * size, radius, color);
+            seen.Add(((int)MathF.Round(x), (int)MathF.Round(y)));
+        var pixels = ViewScale.CellPixels;
+        foreach (var (x, y) in seen)
+            item.DrawCircle(new Vector2(x, y) * pixels, radius, color);
     }
 
     private void DrawCityGrid(CanvasItem item, int cellsWide, int cellsHigh)
@@ -2133,6 +2194,21 @@ public partial class WorldCanvas : Node2D
             item.DrawLine(new Vector2(x * pixels, 0), new Vector2(x * pixels, cellsHigh * pixels), line, width);
         for (var y = 0; y <= cellsHigh; y += step)
             item.DrawLine(new Vector2(0, y * pixels), new Vector2(cellsWide * pixels, y * pixels), line, width);
+
+        if (step != 1 || color != null || _camera == null)
+            return;
+        var majorStep = RoadGeometry.ExternalConnectionCells;
+        if (majorStep <= step)
+            return;
+        var zoom = Mathf.Max(_camera.Zoom.X, 0.0001f);
+        var majorWidth = Mathf.Min(2.5f / zoom, pixels);
+        var major = new Color(line.R, line.G, line.B, Mathf.Clamp(line.A * 2.1f, line.A, 0.82f));
+        var across = cellsHigh * pixels;
+        var along = cellsWide * pixels;
+        for (var x = 0; x <= cellsWide; x += majorStep)
+            DrawVisibleLine(item, new Vector2(x * pixels, 0), new Vector2(x * pixels, across), major, majorWidth);
+        for (var y = 0; y <= cellsHigh; y += majorStep)
+            DrawVisibleLine(item, new Vector2(0, y * pixels), new Vector2(along, y * pixels), major, majorWidth);
     }
 
     private float ScreenLineWidth(float screenPixels) =>
@@ -3054,6 +3130,20 @@ public partial class WorldCanvas : Node2D
 
         if (Session.Mode == EditorMode.City)
         {
+            if (_showTraffic && _planning)
+            {
+                if (_access != null)
+                {
+                    var world = ScreenToWorld(local, _camera.Zoom.X) / ViewScale.CellPixels;
+                    int i = HitAccess(_access, world);
+                    if (i != _hoverAccess)
+                    {
+                        _hoverAccess = i;
+                        AccessHover?.Invoke(_access.Roads ? _access.DescribeRoad(i) : _access.Describe(i));
+                    }
+                }
+                return;
+            }
             if (_showTraffic && _traffic != null && _camera != null)
             {
                 var world = ScreenToWorld(local, _camera.Zoom.X) / ViewScale.CellPixels;
@@ -3078,6 +3168,16 @@ public partial class WorldCanvas : Node2D
         }
 
         var template = Session.Editing;
+        if (Session.IsRoadTool && !Session.HasRoadOrigin && template != null && _camera != null)
+        {
+            var world = ScreenToWorld(_localMouse, _camera.Zoom.X) / ViewScale.CellPixels;
+            if (RoadGeometry.TrySnapExternalConnection(world.X, world.Y, template.Width, template.Height, out _, out _))
+            {
+                SetHover("Outside connection");
+                return;
+            }
+        }
+
         if (template?.InMargin(x, y) == true)
         {
             SetHover(template.HasEntry(x, y) ? "Entry point" : "Block margin");
@@ -3204,6 +3304,8 @@ public partial class WorldCanvas : Node2D
             return false;
 
         var world = ScreenToWorld(local, _camera.Zoom.X) / ViewScale.CellPixels;
+        if (RoadGeometry.TrySnapExternalConnection(world.X, world.Y, Session.Editing.Width, Session.Editing.Height, out x, out y))
+            return true;
         if (RoadGeometry.TrySnapToCenterline(Session.Editing.Roads, world.X, world.Y, out x, out y))
             return true;
         if (RoadGeometry.TryNearestBorder(world.X, world.Y, Session.Editing.Width, Session.Editing.Height, out x, out y))
@@ -3234,7 +3336,7 @@ public partial class WorldCanvas : Node2D
 
     private void DrawSymmetryLines(CanvasItem item, BlockTemplate template)
     {
-        if (!TrySymmetryRing(template, Session.Mirror, out var center, out var ring))
+        if (!TrySymmetryRing(template, out var center, out var ring))
             return;
         var line = new Color(0.78f, 0.84f, 0.8f, 0.85f);
         var width = ScreenLineWidth(1.5f);
@@ -3320,7 +3422,7 @@ public partial class WorldCanvas : Node2D
         return true;
     }
 
-    private static bool TrySymmetryRing(BlockTemplate template, MirrorMode mirror, out Vector2 center, out Vector2[] ring)
+    private static bool TrySymmetryRing(BlockTemplate template, out Vector2 center, out Vector2[] ring)
     {
         center = Vector2.Zero;
         ring = Array.Empty<Vector2>();
@@ -3328,25 +3430,13 @@ public partial class WorldCanvas : Node2D
             return false;
         var size = template.Width * ViewScale.CellPixels;
         center = new Vector2(size, size) * 0.5f;
-        ring = mirror == MirrorMode.Four
-            ? new[]
-            {
-                new Vector2(0, center.Y),
-                new Vector2(center.X, 0),
-                new Vector2(size, center.Y),
-                new Vector2(center.X, size),
-            }
-            : new[]
-            {
-                new Vector2(0, center.Y),
-                new Vector2(0, 0),
-                new Vector2(center.X, 0),
-                new Vector2(size, 0),
-                new Vector2(size, center.Y),
-                new Vector2(size, size),
-                new Vector2(center.X, size),
-                new Vector2(0, size),
-            };
+        ring = new[]
+        {
+            new Vector2(0, center.Y),
+            new Vector2(center.X, 0),
+            new Vector2(size, center.Y),
+            new Vector2(center.X, size),
+        };
         return true;
     }
 
@@ -3577,8 +3667,66 @@ public partial class WorldCanvas : Node2D
 
     private static Color ToColor(Rgba color) => new(color.R / 255f, color.G / 255f, color.B / 255f, color.A / 255f);
 
+    private void DrawAccess(CanvasItem item, AccessMap map)
+    {
+        var plan = map.Plan;
+        var total = map.Employers ? plan.Workforce.Sum() : plan.Jobs.Sum();
+        float unit = 1 / _camera.Zoom.X;
+        for (int i = 0; i < plan.Parcels.Length; i++)
+        {
+            var p = plan.Parcels[i];
+            var rect = new Rect2(p.X, p.Y, p.Width, p.Height);
+            rect = new Rect2(rect.Position * ViewScale.CellPixels, rect.Size * ViewScale.CellPixels);
+            var side = Math.Min(rect.Size.X, rect.Size.Y);
+            rect = rect.Grow(-Math.Min(side * .04f, unit));
+            if (map.Roads)
+            {
+                item.DrawRect(rect, new Color(UiKit.Window, .85f));
+                continue;
+            }
+            item.DrawRect(rect, new Color(map.Fill(i, total), .94f));
+            if (map.Marker(i))
+            {
+                var radius = Math.Min(side * .12f, unit * 4);
+                item.DrawCircle(rect.GetCenter(), radius * 1.4f, UiKit.Window);
+                item.DrawCircle(rect.GetCenter(), radius, Colors.White);
+            }
+            if (i == map.Selected)
+            {
+                var border = Math.Min(side * .12f, unit * 3);
+                item.DrawRect(rect.Grow(-border), UiKit.Window, false, border * 1.75f);
+                item.DrawRect(rect.Grow(-border), UiKit.Accent, false, border);
+            }
+        }
+        if (!map.Roads || plan.Congestion is not { } c) return;
+        float width = Math.Min(3.2f * unit, SimConstants.BlockCells * ViewScale.CellPixels * .085f);
+        float offset = .72f * width;
+        for (int l = 0; l < c.Critical.Length; l++)
+        {
+            double ratio = c.Resources[c.Critical[l]].PeakRatio;
+            DrawTrafficLink(item, c.Graph, l, AccessMap.LoadScale[AccessMap.Severity(ratio)],
+                width * (ratio > 1 ? 1 : .65f), offset, ViewScale.CellPixels, arrow: ratio >= .8 && width > unit * 2);
+        }
+        if (map.SelectedLink >= 0)
+        {
+            int l = map.SelectedLink;
+            DrawTrafficLink(item, c.Graph, l, Colors.White, width * 1.15f, offset, ViewScale.CellPixels, arrow: true);
+            var link = c.Graph.Links[l];
+            var a = c.Graph.Nodes[link.From];
+            var b = c.Graph.Nodes[link.To];
+            var center = new Vector2((float)(a.XCells + b.XCells), (float)(a.YCells + b.YCells)) * (.5f * ViewScale.CellPixels);
+            item.DrawArc(center, 14 * unit, 0, Mathf.Tau, 40, UiKit.Window, 5 * unit, true);
+            item.DrawArc(center, 14 * unit, 0, Mathf.Tau, 40, UiKit.Accent, 2 * unit, true);
+        }
+    }
+
     private void DrawTraffic(CanvasItem item)
     {
+        if (_planning)
+        {
+            if (_access != null) DrawAccess(item, _access);
+            return;
+        }
         var result = _traffic;
         if (result == null || _camera == null)
             return;
@@ -3594,14 +3742,14 @@ public partial class WorldCanvas : Node2D
             var capacity = result.Graph.Links[index].CapacityPerHour;
             var shown = ShownVehicles(index, demand);
             var color = TrafficColor(result.Graph.Links[index], index, demand, capacity);
-            DrawTrafficLink(item, result, index, color, lane * DemandScale(shown), shift, pixels, arrow: shown >= 0.5);
+            DrawTrafficLink(item, result.Graph, index, color, lane * DemandScale(shown), shift, pixels, arrow: shown >= 0.5);
         }
 
         foreach (var index in highlight)
         {
             if (index < 0 || index >= result.Graph.Links.Length)
                 continue;
-            DrawTrafficLink(item, result, index, UiKit.Accent, lane * 1.15f, shift, pixels, arrow: true);
+            DrawTrafficLink(item, result.Graph, index, UiKit.Accent, lane * 1.15f, shift, pixels, arrow: true);
         }
 
         if (_selectedParcel >= 0 && _selectedParcel < result.Parcels.Length)
@@ -3653,7 +3801,7 @@ public partial class WorldCanvas : Node2D
 
     private static void DrawTrafficLink(
         CanvasItem item,
-        TrafficDemandResult result,
+        BoulevardGraph graph,
         int index,
         Color color,
         float width,
@@ -3661,9 +3809,9 @@ public partial class WorldCanvas : Node2D
         float pixels,
         bool arrow)
     {
-        var link = result.Graph.Links[index];
-        var from = result.Graph.Nodes[link.From];
-        var to = result.Graph.Nodes[link.To];
+        var link = graph.Links[index];
+        var from = graph.Nodes[link.From];
+        var to = graph.Nodes[link.To];
         var start = new Vector2((float)from.XCells, (float)from.YCells) * pixels;
         var end = new Vector2((float)to.XCells, (float)to.YCells) * pixels;
         var delta = end - start;

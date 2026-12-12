@@ -18,6 +18,7 @@ public partial class Main : Control
     private int _trafficTab = -1;
     private TrafficPanel _trafficPanel = null!;
     private TrafficDemandResult? _trafficResult;
+    private TrafficStamp? _accessStamp;
     private TrafficReport? _dynamic;
     private Label _coords = null!;
     private PanelContainer _mapHover = null!;
@@ -25,6 +26,10 @@ public partial class Main : Control
     private Control _mapView = null!;
     private Label _year = null!;
     private Button _previousTurn = null!;
+    private Button _nextTurn = null!;
+    private CancellationTokenSource? _turnRequest;
+    private EmploymentFeedback? _turnCache;
+    private TurnSnapshot? _previewSnapshot;
     private Label _population = null!;
     private CityCensusPanel _census = null!;
     private MapSaveMenu _mapsMenu = null!;
@@ -34,11 +39,7 @@ public partial class Main : Control
     private VBoxContainer _trafficFrame = null!;
     private Control _trafficBody = null!;
     private HBoxContainer _cityHeader = null!;
-    private Control _mirrorBar = null!;
-    private Button _mirrorFour = null!;
-    private Button _mirrorEight = null!;
     private bool _capturing;
-    private bool _mirrorSync;
     private int _captureFrame;
     private string? _capturePath;
     private TabContainer _tabs = null!;
@@ -163,12 +164,20 @@ public partial class Main : Control
         var place = new Label
         {
             Text = "Los Angeles, California",
+            ClipText = true,
+            TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis,
             MouseFilter = MouseFilterEnum.Ignore,
             VerticalAlignment = VerticalAlignment.Center,
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
         };
         place.AddThemeFontSizeOverride("font_size", 22);
         place.AddThemeColorOverride("font_color", new Color(0.97f, 0.95f, 0.88f));
+        place.Resized += () => place.Text = place.Size.X switch
+        {
+            >= 248 => "Los Angeles, California",
+            >= 133 => "Los Angeles",
+            _ => ""
+        };
         mapHeader.AddChild(place);
 
         _population = new Label
@@ -203,17 +212,16 @@ public partial class Main : Control
         _previousTurn = UiKit.MakeButton("Previous turn");
         _previousTurn.ClipText = false;
         _previousTurn.CustomMinimumSize = new Vector2(148, 36);
-        _previousTurn.TooltipText = "Go back two years.";
-        _previousTurn.Pressed += () => StepYear(-2);
+        _previousTurn.TooltipText = "No earlier city snapshot is available.";
+        _previousTurn.Disabled = true;
         trailing.AddChild(_previousTurn);
 
-        var nextTurn = UiKit.MakeButton("Next turn");
-        nextTurn.ClipText = false;
-        nextTurn.CustomMinimumSize = new Vector2(132, 36);
-        nextTurn.TooltipText = "Advance the year by two.";
-        nextTurn.Pressed += () => StepYear(2);
-        trailing.AddChild(nextTurn);
-        SyncTurnButtons();
+        _nextTurn = UiKit.MakeButton("Next turn");
+        _nextTurn.ClipText = false;
+        _nextTurn.CustomMinimumSize = new Vector2(132, 36);
+        _nextTurn.TooltipText = "Advance two years and save employment using the hiring option in Job access. Workers too far from every compatible job leave. Ends editor undo history.";
+        _nextTurn.Pressed += () => RunTurn(true);
+        trailing.AddChild(_nextTurn);
 
         _mapView = new Control
         {
@@ -317,28 +325,6 @@ public partial class Main : Control
         blockColumn.SizeFlagsVertical = SizeFlags.ExpandFill;
         blockColumn.AddThemeConstantOverride("separation", 6);
         blockPage.AddChild(blockColumn);
-
-        _mirrorBar = new HBoxContainer();
-        _mirrorBar.AddThemeConstantOverride("separation", 8);
-        _mirrorBar.CustomMinimumSize = new Vector2(0, 40);
-        blockColumn.AddChild(_mirrorBar);
-        var mirrorLabel = new Label
-        {
-            Text = "Mirror",
-            MouseFilter = MouseFilterEnum.Ignore,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        mirrorLabel.AddThemeFontSizeOverride("font_size", 18);
-        _mirrorBar.AddChild(mirrorLabel);
-        var mirrorGroup = new ButtonGroup();
-        _mirrorFour = MirrorChoice("4-way", MirrorMode.Four, mirrorGroup);
-        _mirrorEight = MirrorChoice("8-way", MirrorMode.Eight, mirrorGroup);
-        _mirrorFour.TooltipText = "New edits mirror across the vertical and horizontal axes. Switching does not change what is already drawn.";
-        _mirrorEight.TooltipText = "New edits also mirror across the diagonals. Switching does not change what is already drawn.";
-        _mirrorBar.AddChild(_mirrorFour);
-        _mirrorBar.AddChild(_mirrorEight);
-        var mirrorSpacer = new Control { SizeFlagsHorizontal = SizeFlags.ExpandFill, MouseFilter = MouseFilterEnum.Ignore };
-        _mirrorBar.AddChild(mirrorSpacer);
 
         var blockFrame = new Control();
         blockFrame.SizeFlagsHorizontal = SizeFlags.ExpandFill;
@@ -500,7 +486,6 @@ public partial class Main : Control
                 _roads.ReloadZones();
             if (_tab == 0)
                 _blocks.Reload();
-            SyncMirrorButton();
         };
         void Forward(InputEvent @event)
         {
@@ -524,13 +509,34 @@ public partial class Main : Control
             PlaceMapHover();
         };
         _trafficPanel.CalculateRequested += CalculateTraffic;
+        _trafficPanel.Access.CalculateRequested += CalculateAccess;
+        _trafficPanel.Access.FeedbackRequested += () => RunTurn(false);
+        _trafficPanel.Access.AveragingRequested += () => RunTurn(false, adaptive:true);
+        _trafficPanel.Access.HiringChanged += ClearAccess;
+        _trafficPanel.Access.RestoreHiring(_session.City.LastTurn);
+        _trafficPanel.Access.StockAt = i => _session.City.Placements[i].Stock;
+        _trafficPanel.Access.EditStock += (id,h,o,w,a,skills) =>
+        {
+            _session.SetStock(id,h,o,w,a,skills);
+            ClearAccess();
+            CalculateAccess();
+        };
+        _trafficPanel.Access.FitRequested += _canvas.FitAccess;
+        _trafficPanel.Access.Changed += UpdateAccessMap;
+        _trafficPanel.AccessChanged += UpdateAccessMap;
+        _canvas.AccessHover += _trafficPanel.Access.Hover;
+        _canvas.AccessLinkChosen += _trafficPanel.Access.SelectLink;
         _trafficPanel.DynamicRequested += RunWeekday;
         _trafficPanel.OverlayChanged += () =>
         {
             _canvas.SetTrafficView(_trafficPanel.Step, _trafficPanel.Overlay);
             RefreshTrafficStatus();
         };
-        _canvas.ParcelChosen += ShowTrafficBlock;
+        _canvas.ParcelChosen += index =>
+        {
+            if (_trafficPanel.Planning) _trafficPanel.Access.SelectBlock(index);
+            else ShowTrafficBlock(index);
+        };
         _canvas.HoverChanged += text =>
         {
             if (_tab == _trafficTab)
@@ -541,7 +547,6 @@ public partial class Main : Control
         _roads.Bind(_session);
         _roads.PicturesReady = () => _canvas.RedrawBlock();
         blockPage.AddChild(_roads);
-        SyncMirrorButton();
 
         _session.Changed += OnSessionChanged;
         _panel.Apply(new SessionNotice(true, false, false, true));
@@ -741,32 +746,6 @@ public partial class Main : Control
         }
     }
 
-    private Button MirrorChoice(string text, MirrorMode mode, ButtonGroup group)
-    {
-        var button = UiKit.MakeButton(text, toggle: true, group: group);
-        button.ClipText = false;
-        button.CustomMinimumSize = new Vector2(96, 36);
-        button.Toggled += pressed =>
-        {
-            if (_mirrorSync || !pressed)
-                return;
-            _session.SetMirror(mode);
-        };
-        return button;
-    }
-
-    private void SyncMirrorButton()
-    {
-        if (_mirrorBar == null || _mirrorFour == null || _mirrorEight == null)
-            return;
-        var square = _session.Editing != null && _session.Editing.Width == _session.Editing.Height;
-        _mirrorBar.Visible = square;
-        _mirrorSync = true;
-        _mirrorFour.SetPressedNoSignal(_session.Mirror == MirrorMode.Four);
-        _mirrorEight.SetPressedNoSignal(_session.Mirror == MirrorMode.Eight);
-        _mirrorSync = false;
-    }
-
     private void ShowCanvas(bool city)
     {
         var traffic = city && _tab == _trafficTab;
@@ -786,6 +765,24 @@ public partial class Main : Control
 
     private int _dynamicGate;
     private TrafficReport? _pendingDynamic;
+
+    private void UpdateAccessMap() =>
+        _canvas.SetAccess(_trafficPanel.Planning, _trafficPanel.Access.Map);
+
+    private void CalculateAccess()
+    {
+        var city = _session.City;
+        _accessStamp = TrafficStamp.Capture(city, _session.Library, city.Traffic);
+        _trafficPanel.Access.Calculate(TrafficDemand.CaptureParcels(city, _session.Library), city.Traffic.Snapshot());
+    }
+
+    private void ClearAccess()
+    {
+        _turnRequest?.Cancel();
+        _previewSnapshot = null;
+        _accessStamp = null;
+        _trafficPanel.Access.InvalidatePlan();
+    }
 
     private void CalculateTraffic()
     {
@@ -823,6 +820,8 @@ public partial class Main : Control
     {
         if (_trafficPanel == null)
             return;
+        if (_accessStamp is { } access && access != TrafficStamp.Capture(_session.City, _session.Library, _session.City.Traffic))
+            ClearAccess();
         if (_trafficResult == null)
         {
             _trafficPanel.SetStatus("Calculate traffic to assign weekday demand for this city.");
@@ -932,7 +931,7 @@ public partial class Main : Control
 
     private void OnSessionChanged(SessionNotice notice)
     {
-        SyncMirrorButton();
+        if (notice.Persist) _session.City.Reconcile(_session.Library);
         RefreshPopulation();
         _panel.Apply(notice);
         _canvas.Apply(notice);
@@ -966,21 +965,68 @@ public partial class Main : Control
         _census?.Refresh();
     }
 
-    private void StepYear(int delta)
-    {
-        var year = _session.City.Year + delta;
-        if (year < CityDocument.StartYear)
-            year = CityDocument.StartYear;
-        if (year == _session.City.Year)
-            return;
-        _session.City.Year = year;
-        _year.Text = year.ToString();
-        SyncTurnButtons();
-        _census.Refresh();
-        Persist();
-    }
+    public override void _ExitTree() => _turnRequest?.Cancel();
 
-    private void SyncTurnButtons() => _previousTurn.Disabled = _session.City.Year <= CityDocument.StartYear;
+    private async void RunTurn(bool advance, bool adaptive = false)
+    {
+        if (_turnRequest != null)
+        {
+            _turnRequest.Cancel();
+            return;
+        }
+        var panel = _trafficPanel.Access;
+        var city = _session.City;
+        bool fractional = !adaptive && panel.Fractional;
+        bool shadowPricing = !adaptive && panel.ShadowPricing;
+        using var request = new CancellationTokenSource();
+        _turnRequest = request;
+        _nextTurn.Text = "Cancel";
+        string? failure = null;
+        try
+        {
+            panel.BeginFeedback(advance,adaptive);
+            var input = advance && _previewSnapshot?.Current(city, _session.Library) == true
+                ? _previewSnapshot : new TurnSnapshot(city, _session.Library);
+            _accessStamp = TrafficStamp.Capture(city, _session.Library, city.Traffic);
+            var cache = _turnCache;
+            var feedback = input == _previewSnapshot && cache != null &&
+                cache.Fractional == fractional && cache.ShadowPricing == shadowPricing ? cache :
+                await Task.Run(() => adaptive ? input.TestAveraging(cache,request.Token) :
+                    input.Calculate(cache, request.Token, fractional, shadowPricing), request.Token);
+            request.Token.ThrowIfCancellationRequested();
+            if (!IsInsideTree()) return;
+            if (!input.Current(_session.City, _session.Library))
+            {
+                failure = "The city changed. Discarded the calculation.";
+                return;
+            }
+            if (advance)
+            {
+                if (!input.Commit(_session, feedback)) return;
+                _accessStamp = TrafficStamp.Capture(city, _session.Library, city.Traffic);
+                RefreshTrafficStatus();
+                _year.Text = city.Year.ToString();
+                RefreshPopulation();
+                Persist();
+            }
+            _turnCache = feedback;
+            _previewSnapshot = advance || adaptive ? null : input;
+            panel.ShowFeedback(feedback, advance ? city.Year : null);
+            if (_trafficPanel.Planning && _tab == _trafficTab) _canvas.FitAccess();
+        }
+        catch (OperationCanceledException) { failure = "Cancelled. The turn has not advanced."; }
+        catch (Exception ex) { failure = ex.Message; GD.PushError(ex.ToString()); }
+        finally
+        {
+            _turnRequest = null;
+            if (IsInsideTree())
+            {
+                _nextTurn.Text = "Next turn";
+                panel.EndFeedback(failure);
+                if (failure != null && city == _session.City) _census.ShowMessage(failure);
+            }
+        }
+    }
 
     private void PlaceCityHeader()
     {
@@ -1002,7 +1048,7 @@ public partial class Main : Control
 
     private void Persist()
     {
-        if (_dataDirectory.Length == 0)
+        if (_capturing || _dataDirectory.Length == 0)
             return;
         ProjectStore.Save(_session, _dataDirectory);
         if (_rememberView)
@@ -1052,13 +1098,15 @@ public partial class Main : Control
     private void OpenCurrentMap()
     {
         var (city, view, warnings) = ProjectStore.ReadOpenCity(_dataDirectory, _session.Library);
+        ClearAccess();
         _trafficResult = null;
         _dynamic = null;
         _canvas.SetTraffic(null);
         _session.AdoptCity(city);
+        _turnCache = null;
+        _trafficPanel.Access.RestoreHiring(city.LastTurn);
         _view = view;
         _year.Text = city.Year.ToString();
-        SyncTurnButtons();
         RefreshPopulation();
         _trafficPanel.Bind(city.Traffic, Persist);
         _trafficPanel.ShowBlock("Click a block to see where its workers and shoppers go.");

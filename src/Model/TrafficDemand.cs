@@ -68,17 +68,7 @@ public sealed class TrafficDemandResult
         return Graph.PathTo(Graph.Route(origin, towardOrigin: false), destination, towardOrigin: false);
     }
 
-    public int ParcelAt(double cellX, double cellY)
-    {
-        for (var index = Parcels.Length - 1; index >= 0; index--)
-        {
-            var parcel = Parcels[index];
-            if (cellX >= parcel.X && cellY >= parcel.Y && cellX < parcel.X + parcel.Width && cellY < parcel.Y + parcel.Height)
-                return index;
-        }
-
-        return -1;
-    }
+    public int ParcelAt(double cellX, double cellY) => TrafficParcel.Find(Parcels, cellX, cellY);
 }
 
 public readonly record struct TrafficStamp(int Geometry, int Demand)
@@ -125,6 +115,20 @@ public readonly record struct TrafficStamp(int Geometry, int Demand)
             hash = Mix(hash, template.Stats.PopulationCapacity);
             hash = Mix(hash, template.Stats.Jobs);
             hash = Mix(hash, template.Stats.CommercialFloorM2);
+            if (placement.Stock is { } stock)
+            {
+                hash = Mix(hash, stock.Residents);
+                hash = Mix(hash, stock.ActiveJobs.Total);
+                hash = Mix(hash, stock.ActiveJobs.Office);
+                hash = Mix(hash, stock.ActiveJobs.Commercial);
+                hash = Mix(hash, stock.Skills.QualifiedShare);
+                hash = Mix(hash, stock.Skills.RequiredShare);
+                if (stock.Labour is { } labour)
+                {
+                    hash = Mix(hash, labour.Share);
+                    hash = Mix(hash, labour.CityPercent);
+                }
+            }
         }
 
         return hash;
@@ -140,7 +144,7 @@ public static class TrafficDemand
     private const double Tolerance = 1e-4;
     private const int IterationLimit = 48;
 
-    public static TrafficDemandResult Compile(CityDocument city, TemplateLibrary library)
+    public static TrafficParcel[] CaptureParcels(CityDocument city, TemplateLibrary library)
     {
         var parcels = new List<TrafficParcel>(city.Placements.Count);
         foreach (var placement in city.Placements)
@@ -155,11 +159,23 @@ public static class TrafficDemand
                 placement.Y,
                 width,
                 height,
-                stats.PopulationCapacity,
-                stats.Jobs,
-                stats.CommercialFloorM2));
+                placement.Stock?.Residents ?? stats.PopulationCapacity,
+                placement.Stock?.ActiveJobs.Total ?? stats.Jobs,
+                stats.CommercialFloorM2 * (placement.Stock != null && stats.CommercialJobs > 0
+                    ? placement.Stock.ActiveJobs.Commercial / stats.CommercialJobs : 1))
+                {
+                    Skills = placement.Stock?.Skills ?? default,
+                    ResidentWorkerShare = placement.Stock?.Labour is { } local &&
+                        local.CityPercent == city.Traffic.EmployedResidentPercent ? local.Share : null
+                });
         }
 
+        return parcels.ToArray();
+    }
+
+    public static TrafficDemandResult Compile(CityDocument city, TemplateLibrary library)
+    {
+        var parcels = CaptureParcels(city, library);
         return Solve(
             BoulevardGraph.FromParcels(parcels, city.Traffic),
             parcels,
@@ -201,7 +217,7 @@ public static class TrafficDemand
         for (var index = 0; index < count; index++)
         {
             var people = Math.Max(0d, parcels[index].Population);
-            workforce[index] = people * employed;
+            workforce[index] = parcels[index].Workers(employed);
             jobs[index] = Math.Max(0d, parcels[index].Jobs);
             shopping[index] = people * shopRate;
         }
@@ -209,7 +225,7 @@ public static class TrafficDemand
         var work = AllocateWorkers(workforce, jobs, outward, homeward, settings);
         var shops = AllocateShopping(shopping, parcels, outward, homeward, settings);
         var junctions = IntersectionModel.Build(graph);
-        var volumes = Assign(graph, work.Trips, shops.Trips, settings, forwardSearch, backSearch, junctions);
+        var volumes = Assign(graph, work.PhysicalTrips!, shops.Trips, settings, forwardSearch, backSearch, junctions);
         var reports = new BlockTrafficReport[count];
         for (var index = 0; index < count; index++)
         {
@@ -241,32 +257,48 @@ public static class TrafficDemand
         };
     }
 
-    private static Allocation AllocateWorkers(
+    internal static Allocation AllocateWorkers(
         double[] workforce,
         double[] jobs,
         double[][] outward,
         double[][] homeward,
-        TrafficSettings settings)
+        TrafficSettings settings,
+        Func<int, int, bool>? eligible = null,
+        CancellationToken cancellation = default, bool repair = false)
+    {
+        // Planning keeps even tiny matches in its ledgers. Preserve the frozen
+        // traffic report's historical display threshold for existing callers.
+        var tau = settings.TauWorkSeconds > 0 ? settings.TauWorkSeconds : 1200d;
+        return AllocateCapacity(workforce, jobs,
+            (h,j) => eligible?.Invoke(h,j) ?? RoundTrip(outward,homeward,h,j),
+            (h,j) => outward[h][j], tau, cancellation, repair, eligible == null);
+    }
+
+    // Same frozen proposal / acceptance rule for rectangular markets. The unit
+    // of both margins must agree (workers for employment, visits for retail).
+    internal static Allocation AllocateCapacity(double[] workforce, double[] jobs,
+        Func<int,int,bool> allowed, Func<int,int,double> cost, double tau,
+        CancellationToken cancellation, bool repair, bool legacy = false)
     {
         var count = workforce.Length;
         var remainingWorkers = (double[])workforce.Clone();
         var remainingJobs = (double[])jobs.Clone();
         var trips = new Dictionary<(int Origin, int Destination), double>();
-        var tau = settings.TauWorkSeconds > 0 ? settings.TauWorkSeconds : 1200d;
         for (var iteration = 0; iteration < IterationLimit; iteration++)
         {
             var proposals = new List<(int Origin, int Destination, double Amount)>();
             for (var origin = 0; origin < count; origin++)
             {
+                cancellation.ThrowIfCancellationRequested();
                 if (remainingWorkers[origin] <= Tolerance)
                     continue;
                 var weights = new List<(int Destination, double Weight)>();
                 var sum = 0d;
-                for (var destination = 0; destination < count; destination++)
+                for (var destination = 0; destination < jobs.Length; destination++)
                 {
-                    if (remainingJobs[destination] <= Tolerance || !RoundTrip(outward, homeward, origin, destination))
+                    if (remainingJobs[destination] <= Tolerance || !allowed(origin, destination))
                         continue;
-                    var weight = Gravity(remainingJobs[destination], outward[origin][destination], tau);
+                    var weight = Gravity(remainingJobs[destination], cost(origin,destination), tau);
                     if (weight <= 0d)
                         continue;
                     weights.Add((destination, weight));
@@ -281,7 +313,7 @@ public static class TrafficDemand
 
             if (proposals.Count == 0)
                 break;
-            var demand = new double[count];
+            var demand = new double[jobs.Length];
             foreach (var proposal in proposals)
                 demand[proposal.Destination] += proposal.Amount;
             var jobSnapshot = (double[])remainingJobs.Clone();
@@ -304,6 +336,9 @@ public static class TrafficDemand
                 break;
         }
 
+        var recovered = repair
+            ? WorkAccess.Exchange(trips, remainingWorkers, remainingJobs, allowed, cost, cancellation)
+            : 0;
         var assigned = new double[count];
         var unmatched = new double[count];
         var residual = new double[count];
@@ -313,7 +348,7 @@ public static class TrafficDemand
             lists[index] = new List<(int, double)>();
         foreach (var (key, amount) in trips)
         {
-            if (amount <= Tolerance)
+            if (amount <= 0 || (amount <= Tolerance && legacy))
                 continue;
             assigned[key.Origin] += amount;
             lists[key.Origin].Add((key.Destination, amount));
@@ -325,11 +360,15 @@ public static class TrafficDemand
             byOrigin[origin] = lists[origin].ToArray();
             var left = remainingWorkers[origin];
             if (left <= Tolerance)
-                continue;
-            var reachable = false;
-            for (var destination = 0; destination < count; destination++)
             {
-                if (remainingJobs[destination] > Tolerance && RoundTrip(outward, homeward, origin, destination))
+                if (!legacy)
+                    residual[origin] = left;
+                continue;
+            }
+            var reachable = false;
+            for (var destination = 0; destination < jobs.Length; destination++)
+            {
+                if (remainingJobs[destination] > Tolerance && allowed(origin, destination))
                 {
                     reachable = true;
                     break;
@@ -342,10 +381,10 @@ public static class TrafficDemand
                 unmatched[origin] = left;
         }
 
-        return new Allocation(trips, assigned, unmatched, residual, remainingJobs, byOrigin);
+        return new Allocation(legacy ? trips : null, assigned, unmatched, residual, remainingJobs, byOrigin, recovered);
     }
 
-    private static ShoppingPlan AllocateShopping(
+    internal static ShoppingPlan AllocateShopping(
         double[] demand,
         IReadOnlyList<TrafficParcel> parcels,
         double[][] outward,
@@ -1046,7 +1085,7 @@ public static class TrafficDemand
         return result;
     }
 
-    private static double Vehicles(double people, double firstPercent, double carPercent, double occupancy)
+    internal static double Vehicles(double people, double firstPercent, double carPercent, double occupancy)
     {
         if (people <= 0d || occupancy <= 0d)
             return 0d;
@@ -1067,15 +1106,16 @@ public static class TrafficDemand
         return double.IsFinite(decay) ? attraction * decay : 0d;
     }
 
-    private readonly record struct Allocation(
-        Dictionary<(int Origin, int Destination), double> Trips,
+    internal readonly record struct Allocation(
+        Dictionary<(int Origin, int Destination), double>? PhysicalTrips,
         double[] Assigned,
         double[] Unmatched,
         double[] Residual,
         double[] Vacant,
-        (int Destination, double Workers)[][] ByOrigin);
+        (int Destination, double Workers)[][] ByOrigin,
+        double Recovered);
 
-    private readonly record struct ShoppingPlan(
+    internal readonly record struct ShoppingPlan(
         Dictionary<(int Origin, int Destination), double> Trips,
         double[] Unmet,
         (int Destination, double Visits)[][] ByOrigin);

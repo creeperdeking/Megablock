@@ -634,5 +634,390 @@
     ],
     "tolerances": "LinkTolerance and analytical fixture bounds, see validation README",
     "limitations": "Requires comparable observation dataset, corresponding model geography/period/demand or a documented benchmark with credible independent reference."
+  },
+  {
+    "id": "GP-028",
+    "title": "Daily commute eligibility",
+    "status": "ACTIVE",
+    "requires": [
+      "Free-flow employment planning"
+    ],
+    "tier": "fast",
+    "mode": "end_to_end",
+    "test": "WorkAccessTests.AsymmetricBudget",
+    "companions": ["WorkAccessTests.PlanningDoesNotAlterTraffic"],
+    "baseline": "One worker pool and a large employer 1800 s away.",
+    "intervention": "Vary the return from 3300 through 3600 to 4200 seconds, then remove it.",
+    "metrics": "Expected seconds, eligible positions, workers matched",
+    "assertions": [
+      "Accept the first two tours. Reject the last and the missing return, including a tempting large employer. Preserve unknown costs."
+    ],
+    "tolerances": "Eligibility inclusive at 5400 s. Balance within max(1e-7, 1e-10 × relevant population or capacity).",
+    "limitations": "Single worker group, static boulevard access. Allocation follows the existing gravity preference and may fall short of maximum matching."
+  },
+  {
+    "id": "GP-029",
+    "title": "Disconnected neighbourhood and unchosen opportunities",
+    "status": "ACTIVE",
+    "requires": [
+      "Free-flow employment planning"
+    ],
+    "tier": "fast",
+    "mode": "end_to_end",
+    "test": "WorkAccessTests.LegalAccess",
+    "baseline": "Zero resident block, separated employer, closed return.",
+    "intervention": "Open a legal return and compare same-block access and a detour.",
+    "metrics": "Reachable jobs and workforce, connector seconds, assignment",
+    "assertions": [
+      "No round trip through a closed road. A legal connection adds the full job capacity even for a site generating zero flow. Count access once at each end."
+    ],
+    "tolerances": "Eligibility inclusive at 5400 s. Balance within max(1e-7, 1e-10 × relevant population or capacity).",
+    "limitations": "Single worker group, static boulevard access. Allocation follows the existing gravity preference and may fall short of maximum matching."
+  },
+  {
+    "id": "GP-030",
+    "title": "Competition for limited work",
+    "status": "CHARACTERIZATION",
+    "requires": [
+      "Free-flow employment planning"
+    ],
+    "tier": "fast",
+    "mode": "end_to_end",
+    "test": "WorkAccessTests.Competition",
+    "companions": ["WorkAccessTests.LongerChainRemainsExplicit"],
+    "baseline": "Two homes competing for one workplace.",
+    "intervention": "Increase vacancies and offer a second workplace reachable from only one home.",
+    "metrics": "Worker and job balances, shortfall from exact matching",
+    "assertions": [
+      "No over-allocation. A single exchange should recover the original 2/3-worker gap to the exhaustive tiny matching oracle. In the three-home chain the known remaining shortfall is 1/3 worker and must stay visible."
+    ],
+    "tolerances": "Eligibility inclusive at 5400 s. Balance within max(1e-7, 1e-10 × relevant population or capacity).",
+    "limitations": "Single worker group, static boulevard access. Allocation follows the existing gravity preference and may fall short of maximum matching."
+  },
+  {
+    "id": "GP-031",
+    "title": "Relocating workplaces",
+    "status": "ACTIVE",
+    "requires": [
+      "Free-flow employment planning"
+    ],
+    "tier": "fast",
+    "mode": "end_to_end",
+    "test": "WorkAccessTests.MoveJobs",
+    "baseline": "Fixed disconnected residential and employment clusters.",
+    "intervention": "Move a fixed number of positions across the divide without editing the graph.",
+    "metrics": "Jobs in range, assignment, total vacancies and commute costs",
+    "assertions": [
+      "Keep total jobs and baseline intact. Gains and losses follow the transferred capacity. A closer reachable position reduces travel time in the single-job case."
+    ],
+    "tolerances": "Eligibility inclusive at 5400 s. Balance within max(1e-7, 1e-10 × relevant population or capacity).",
+    "limitations": "Single worker group, static boulevard access. Allocation follows the existing gravity preference and may fall short of maximum matching."
+  },
+  {
+    "id": "GP-032",
+    "title": "Congestion shrinking a catchment",
+    "status": "ACTIVE",
+    "requires": [
+      "Fixed-demand planning estimate and analytical single-road reference"
+    ],
+    "tier": "fast",
+    "mode": "end_to_end",
+    "test": "CongestionTests.BudgetAndRelief",
+    "companions": ["CongestionTests.Metering", "CongestionTests.SharedSignal", "CongestionTests.SplitAndClosure", "CongestionTests.WeekdayProfiles"],
+    "baseline": "Feasible uncongested route.",
+    "intervention": "Introduce peak demand at a shared bottleneck.",
+    "metrics": "Cost changes and lost access by home",
+    "assertions": [
+      "A one-hour pulse at twice road service adds 1800 s mean waiting. Lose access above 5400 s and recover it on relief. No loss at zero demand.",
+      "On an isolated chain, upstream relief beats widening a starved road. With two conflicting approaches, the shared signal must delay trips even if the roads alone would not. Respect a closed branch and split ties. A narrower peak and concurrent shopping increase cost."
+    ],
+    "tolerances": "Eligibility inclusive at 5400 s. Balance within max(1e-7, 1e-10 × relevant population or capacity).",
+    "limitations": "Static route policy, statistical delay without spillback. No empirical calibration or settled reassignment."
+  },
+  {
+    "id": "GP-033",
+    "title": "Housing and service outcomes",
+    "status": "NOT_IMPLEMENTED",
+    "requires": [
+      "Residential attractiveness, optional suppression and score rules beyond GP-045 retail access"
+    ],
+    "tier": "fast",
+    "mode": "end_to_end",
+    "test": null,
+    "baseline": "Two equal housing sites with different access.",
+    "intervention": "Add nearby services, then disconnect one site and suppress optional visits.",
+    "metrics": "Service coverage, unmet needs, residential attractiveness and city score",
+    "assertions": [
+      "Closer available services improve access. Unmet visits remain visible. Suppressed traffic alone cannot improve the score."
+    ],
+    "tolerances": "No unrecorded unmet needs. Predeclare service-specific cost and score thresholds when the design exists.",
+    "limitations": "GP-045 covers retail allocation and capacity. No household preferences, suppression or welfare score yet."
+  },
+  {
+    "id": "GP-034",
+    "title": "Non-car access to employment",
+    "status": "NOT_IMPLEMENTED",
+    "requires": [
+      "Legal non-car networks and mode rules"
+    ],
+    "tier": "fast",
+    "mode": "end_to_end",
+    "test": null,
+    "baseline": "A home lacking a usable road round trip.",
+    "intervention": "Provide a feasible walking or transit connection.",
+    "metrics": "Compatible jobs reachable and time in each direction",
+    "assertions": [
+      "Include access, waiting and transfers. A feasible alternative restores opportunity without inventing car demand."
+    ],
+    "tolerances": "Eligibility inclusive at 5400 s. Balance within max(1e-7, 1e-10 × relevant population or capacity).",
+    "limitations": "Legal non-car networks and mode rules"
+  },
+  {
+    "id": "GP-035",
+    "title": "Metropolitan free-flow job planning",
+    "status": "ACTIVE",
+    "requires": [
+      "Free-flow employment planning"
+    ],
+    "tier": "benchmark",
+    "mode": "end_to_end",
+    "test": "WorkAccessTests.Metropolis",
+    "baseline": "50 by 40 alternating residential and employment grid, ten million residents.",
+    "intervention": "Concentrate jobs in the eastern half while holding housing and roads fixed.",
+    "metrics": "Wall time, allocations, accessible positions by region, job and worker balances",
+    "assertions": [
+      "Western mean declines and eastern mean rises. No over-budget matches. Review each full access and assignment calculation at 60 seconds."
+    ],
+    "tolerances": "Eligibility inclusive at 5400 s. Balance within max(1e-7, 1e-10 × relevant population or capacity).",
+    "limitations": "Single worker group, static boulevard access. Allocation follows the existing gravity preference and may fall short of maximum matching."
+  },
+  {
+    "id": "GP-036",
+    "title": "Congested planning at metropolitan scale",
+    "status": "ACTIVE",
+    "requires": ["Free-flow planning, route aggregation and estimated costs"],
+    "tier": "benchmark",
+    "mode": "end_to_end",
+    "test": "CongestionTests.Metropolis",
+    "baseline": "GP-035 distributed 2000-block city at full demand.",
+    "intervention": "Concentrate jobs in the eastern half. Measure a separate capacity change with fixed routes and demand.",
+    "metrics": "Compilation, demand, queue screening, OD averaging, allocation, memory, worker-weighted delays and eligibility changes",
+    "assertions": ["All estimated directional costs respect legal minima. No over-budget matches. Report unresolved metering, residual backlog and sharp losses of access. Review cold planning above 60 s or a cached estimate above 12 s."],
+    "tolerances": "No negative delays. At most 1e-7 excess vehicles per local service interval.",
+    "limitations": "Synthetic capacity stress, fixed demand only. No timing of a whole turn."
+  },
+  {
+    "id": "GP-037",
+    "title": "Bounded congestion and employment response",
+    "status": "ACTIVE", "tier": "fast", "mode": "end_to_end",
+    "requires": ["Directional pricing and capacity-constrained employment"],
+    "test": "TurnTests.Feedback",
+    "baseline": "Isolated home and employer with a short overloaded peak.",
+    "intervention": "Reprice from changed assignments, then test relief and a closure independently.",
+    "metrics": "Match turnover, expected time change, threshold crossings and unresolved raw costs",
+    "assertions": ["At most three rounds. Rejections remove work demand. No migration. Flag oscillation and reject stale expectations after closures."],
+    "tolerances": "5400 s inclusive. Worker and job balances within max(1e-7, 1e-10 times stock). Review above 1% turnover or 30 s mean absolute change.",
+    "limitations": "Fixed routes. No endogenous shopping or physical arrivals."
+  },
+  {
+    "id": "GP-038",
+    "title": "Independent city blocks",
+    "status": "ACTIVE", "tier": "fast", "mode": "end_to_end",
+    "requires": ["Placement stocks and stable identifiers"],
+    "test": "TurnTests.History",
+    "baseline": "Load two copies of one legacy block at capacity.",
+    "intervention": "Vary occupancy, advance, reload, edit the design and remove one copy.",
+    "metrics": "Residents, dwelling and job stocks, displacement, saved employment and identity",
+    "assertions": ["Preserve totals on migration, report displacement, and retain separate histories for both copies."],
+    "tolerances": "Exact identity and stocks within 1e-7.",
+    "limitations": "Statistical households and one labour market. No automatic development."
+  },
+  {
+    "id": "GP-039",
+    "title": "Bounded metropolitan planning turn",
+    "status": "ACTIVE", "tier": "benchmark", "mode": "end_to_end",
+    "requires": ["Persisted expectations and frozen populations"],
+    "test": "TurnTests.Metropolis",
+    "baseline": "GP-036 layouts with cold networks.",
+    "intervention": "Repeat after a population change with compatible expectations and routes.",
+    "metrics": "Elapsed time, allocation, per-round convergence, metering and eligibility",
+    "assertions": ["Respect the round cap and job and worker stocks. Report unresolved demand and timings even if above target."],
+    "tolerances": "Review above 60 s total, 12 s per round or 10 s preparation. No match above 5400 s.",
+    "limitations": "Fixed shopping and time-only benchmark control. See GP-046 for economic turns. No rendering, physical weekday or development."
+  },
+  {
+    "id": "GP-040",
+    "title": "Qualification requirements and vacancies",
+    "status": "ACTIVE", "tier": "fast", "mode": "end_to_end",
+    "requires": ["Block-specific qualifications and job requirements"],
+    "test": "TurnTests.Qualifications",
+    "baseline": "100 workers with 20 qualified and 100 positions with 60 restricted.",
+    "intervention": "Raise the qualified share to 80 percent with unchanged jobs and travel times.",
+    "metrics": "Compatible catchments, qualified employment, vacancies and total employment",
+    "assertions": ["Employment rises from 60 to 100. No worker fills two jobs. Restricted jobs draw only qualified workers."],
+    "tolerances": "Stock balance within 1e-7.",
+    "limitations": "Experimental priority for restricted posts. No wages or retraining."
+  },
+  {
+    "id": "GP-041",
+    "title": "Adaptive damping of employment reversals",
+    "status": "CHARACTERIZATION", "tier": "benchmark", "mode": "end_to_end",
+    "requires": ["GP-039 fixed population and job supply, single labour market"],
+    "test": "AdaptiveStudy.Compare",
+    "companions": ["AdaptiveStudy.Reversal"],
+    "baseline": "GP-039 cold layouts. Continue the existing update for ten rounds and reprice once for diagnosis.",
+    "intervention": "Apply stronger retention on repeated reversals of still-eligible employment, then refill vacancies. Same cost update and pass budget.",
+    "metrics": "Unaveraged next response, actual change, final demand repriced against itself, workers and jobs below 90 minutes, average round trip, unplaced workers, unsettled pressure and elapsed time",
+    "assertions": ["No assignment over 5400 expected seconds, worker or job excess, or missing mass. Seek smaller independent response in both layouts without reducing employment. Compare after 3 and 10 updates."],
+    "tolerances": "Review at least 90% of filled jobs strictly below 5400 raw seconds and mean 55 to 65 minutes. Report all-position coverage too. Seek at most 1% response and 30 s absolute directional change, within 180 seconds including check. Stocks within max(1e-7, 1e-10 times stock).",
+    "limitations": "Estimated work costs, no physical deliveries. Shorter commutes are not artificially lengthened. No departure from mere non-convergence."
+  },
+  {
+    "id": "GP-042",
+    "title": "Departures when no compatible commute is possible",
+    "status": "ACTIVE", "tier": "fast", "mode": "end_to_end",
+    "requires": ["Committed turn, block stocks, compatible employment and free-flow round trips"],
+    "test": "DepartureTests.Distance",
+    "companions": ["DepartureTests.NoMigrationOnVolatilePricesOrMissingData", "DepartureTests.PartialExitLeavesOtherWorkersAndNonWorkers", "DepartureTests.PreviewCommitReloadAndNewOccupants"],
+    "baseline": "A compatible workplace at exactly 5400 seconds, with fewer jobs than workers.",
+    "intervention": "Increase the minimum round trip by one second or cut off the return. Check skill restrictions, no employers, and recovery after save and reload.",
+    "metrics": "Departures, resident workers, remaining population, unmatched, vacancies and occupied dwellings",
+    "assertions": ["Only workers lacking any potentially feasible commute to existing compatible positions leave. Competition and transient congestion alone never cause migration. No repeated loss on the next turn."],
+    "tolerances": "5400 seconds inclusive. Population balance within 1e-7.",
+    "limitations": "Worker-only departure. No household moves, replacement residents or housing search."
+  },
+  {
+    "id": "GP-043",
+    "title": "Adaptive worker retention with slower delay updates",
+    "status": "CHARACTERIZATION", "tier": "benchmark", "mode": "end_to_end",
+    "requires": ["GP-041 adaptive assignment on the same cold layouts"],
+    "test": "AdaptiveStudy.SlowerPrices",
+    "baseline": "GP-041 unchanged half steps for expected costs. The eastern layout oscillates.",
+    "intervention": "After three updates reduce new cost weight to 1/8 then 1/16 after eight. Check the final response with the original half step after fourteen rounds.",
+    "metrics": "Own-demand raw mean and threshold shares, missing employment, next response and time shifts",
+    "assertions": ["Look for smaller swings without suppressing employment. Preserve GP-041 accounting and eligibility tests."],
+    "tolerances": "Same GP-041 thresholds including 90%, 55 to 65 min, 1%, 30 s and 180 s. A smaller price step alone is not evidence of convergence.",
+    "limitations": "Follow-up selected after GP-041. Additional passes and changed cost weights. No independent calibration."
+  },
+  {
+    "id": "GP-044",
+    "title": "Office connections, wages and bounded hiring",
+    "status": "ACTIVE", "tier": "fast", "mode": "end_to_end",
+    "requires": ["Staffed office positions and two-way meeting access"],
+    "test": "MarketTests.Offices",
+    "companions": ["MarketTests.Sectors", "MarketTests.History"],
+    "baseline": "Two equal office offers, one separated from a staffed business district.",
+    "intervention": "Restore a short return connection. Compare equal commutes then exclude the higher-paying offer above 5400 seconds. Mix ordinary and restricted positions.",
+    "metrics": "Effective employment, output and pay indexes, assigned workers, payroll, vacancies and saved expectations",
+    "assertions": ["Connecting staffed firms raises wages and attracts more workers at equal times. No benefit from vacant supply alone. Only offices receive the premium. Capacity and qualification restrictions survive aggregation."],
+    "tolerances": "5400 s inclusive. Stock balance within max(1e-7, 1e-10 times stock). Reference wage elasticity 0.04.",
+    "limitations": "Statistical estimates. Sector pay differences other than office premiums and household budgets are outside scope."
+  },
+  {
+    "id": "GP-045",
+    "title": "Retail districts, prices and limited service",
+    "status": "ACTIVE", "tier": "fast", "mode": "end_to_end",
+    "requires": ["Commercial staffing, active floor and prior visits"],
+    "test": "MarketTests.Retail",
+    "companions": ["MarketTests.ShoppingTraffic"],
+    "baseline": "Identical shop capacities and travel costs.",
+    "intervention": "Raise turnover or connect neighbouring customers. Cut capacity, lose a return path and change shopping delays.",
+    "metrics": "Price and assortment, customer allocation, round trips, travel time, unmet visits, road demand",
+    "assertions": ["Lower price or more choice draws customers. Shopping uses its own costs without a work cutoff. No service without staffed capacity or a legal return. Both legs reflect served visits only."],
+    "tolerances": "Demand and stock balance within max(1e-7, 1e-10 times stock). Price index between 0.97 and 1.03.",
+    "limitations": "Single representative basket. Optional suppression and a household score remain separate prerequisites of GP-033."
+  },
+  {
+    "id": "GP-046",
+    "title": "Metropolitan agglomeration and household access",
+    "status": "CHARACTERIZATION", "tier": "benchmark", "mode": "end_to_end",
+    "requires": ["Economic turn with three feedback rounds and final check"],
+    "test": "MarketTests.Metropolis",
+    "baseline": "Distributed offices in 2000 blocks with ten million residents.",
+    "intervention": "Concentrate the same jobs in one or four centres with identical residents, retail and roads.",
+    "metrics": "Staffed office wage, placements, daily commute distribution, pressure, retail outcomes, convergence, time and allocation",
+    "assertions": ["Expect a higher office premium from clustering and more commute pressure in a single centre. Report vacancies, unmet shopping and unsettled estimates even if the hypothesis fails."],
+    "tolerances": "Seek 90% below 5400 s and 55-65 minute mean in 180 s. Same stock and queue checks as GP-039 and GP-044.",
+    "limitations": "Review targets only. Synthetic planning estimates, no physical admissions or household welfare score."
+  },
+  {
+    "id": "GP-047",
+    "title": "Employment feedback and bottleneck sensitivity",
+    "status": "ACTIVE", "tier": "fast", "mode": "end_to_end",
+    "requires": ["GP-037 directed corridor and GP-044 office offers"],
+    "test": "FractionalTests.Corridor",
+    "baseline": "3600 potential workers and jobs. Morning service 1800 per hour. Vary assigned demand independently of matching before testing feedback.",
+    "intervention": "Replace the ordinary response with fractional updates. Raise service by half, then close the return.",
+    "metrics": "Own-demand cost slope, rejected and returning flows, employment, vacancies and exits",
+    "assertions": ["Show the 0 to 3600 reversal in ordinary feedback. Carry at least 3231 and fewer than 3232 at baseline, all 3600 with relief and none when cut off. Never emigrate because of temporary congestion."],
+    "tolerances": "5400 seconds inclusive including final repricing on the isolated corridor. Marginal cost near 1 s per additional worker within 0.01 s. Balance within 1e-7.",
+    "limitations": "Analytic single bottleneck. Multi-site responses need not be monotone."
+  },
+  {
+    "id": "GP-048",
+    "title": "Simultaneous fractional choices and economic ledgers",
+    "status": "ACTIVE", "tier": "fast", "mode": "end_to_end",
+    "requires": ["Frozen economic offers and tier-specific slot limits"],
+    "test": "FractionalTests.Shared",
+    "companions": ["FractionalTests.Alternative","FractionalTests.Tiers","FractionalTests.Preview"],
+    "baseline": "Two equal homes share one bottleneck. Separately test a small market with restricted jobs and shops.",
+    "intervention": "Change access to an alternative, split posts between sectors and qualifications, then repeat and cancel.",
+    "metrics": "Origin fairness, reused vacancies, qualifications, pay, retail staffing, demand, cancellation",
+    "assertions": ["Preserve symmetric access and all margins. An available local alternative should improve total employment. Illegal assignments must be zero. No preview side effects."],
+    "tolerances": "Stock balance within max(1e-7, 1e-10 times stock). No expected time above 5400 s.",
+    "limitations": "A fractional reduction is a trial estimate. No permanent removal of workers or job capacity."
+  },
+  {
+    "id": "GP-049",
+    "title": "Fractional employment across three metropolitan layouts",
+    "status": "CHARACTERIZATION", "tier": "benchmark", "mode": "end_to_end",
+    "requires": ["GP-046 frozen economic inputs and GP-048 fractional updates"],
+    "test": "MarketTests.FractionalMetropolis",
+    "baseline": "Archived GP-046 results with identical input hashes and economics.",
+    "intervention": "Up to fourteen fractional rounds then an independent own-demand check.",
+    "metrics": "Reversals, expected and final costs, threshold shares, positions and workers, wages and shopping, residual queues and elapsed time",
+    "assertions": ["Seek smaller last-round changes and more positions filled below 90 minutes, without losing jobs or hiding unmet visits. Report all three layouts even if outcomes worsen."],
+    "tolerances": "Hard GP-048 checks. Retain strict stability checks. Review below 2% changed workers, 0.25% workforce change in placements, 60 s change in mean and GP-046 commute and 180 s targets.",
+    "limitations": "Single-threaded estimates on fixed routes. Local queue sensitivity does not establish a system optimum."
+  },
+  {
+    "id": "GP-050",
+    "title": "Shared congestion prices on fixed routes",
+    "status": "ACTIVE", "tier": "fast", "mode": "end_to_end",
+    "requires": ["GP-047 fractional hiring and fixed-route metered gate offers"],
+    "test": "ShadowTests.Shared",
+    "companions": ["ShadowTests.Paths","ShadowTests.Corridor","ShadowTests.Relief","ShadowTests.Metering","ShadowTests.Signals","FractionalTests.Tiers","MarketTests.History"],
+    "baseline": "Symmetric homes can take jobs across a shared constrained link or use a spare alternative.",
+    "intervention": "Enable directional shadow prices. Repeat after increasing service and on a corridor without alternatives.",
+    "metrics": "Route penalties, relative hires, delay, daily eligibility, vacancies, exits, symmetry and dissipation",
+    "assertions": ["Shift hiring away from the shared bottleneck when alternatives exist. Only actual expected times affect eligibility. No price on unconstrained routes. No loss of the feasible single-corridor solution."],
+    "tolerances": "Positive diversion with the same employment. Symmetry and price propagation within 1e-6. GP-047 corridor within one worker. Retain all GP-048 stock checks.",
+    "limitations": "Shadow prices are choice weights, not time, money, admissions or routing changes."
+  },
+  {
+    "id": "GP-051",
+    "title": "Metropolitan employment with shared congestion prices",
+    "status": "CHARACTERIZATION", "tier": "benchmark", "mode": "end_to_end",
+    "requires": ["GP-049 matched layouts and GP-050 shared pricing"],
+    "test": "MarketTests.ShadowMetropolis",
+    "baseline": "Archived GP-049 fractional runs with matching input hashes.",
+    "intervention": "Add directional gate prices to hiring choices for the same fourteen-round budget and final independent check.",
+    "metrics": "Change in matches, jobs and pay, price drift, own-demand error, above-budget hires, coverage of all positions, unmatched demand, resource residuals and runtime",
+    "assertions": ["Seek fewer reversals and more positions filled below budget without reducing employment. Report every layout and keep the strict settlement test."],
+    "tolerances": "GP-049 targets plus at most 30 equivalent seconds of last update per directional price. Review 90% below 5400 s, 55-65 minute mean and 180 s per layout.",
+    "limitations": "Fixed routes. Sustained congestion may remain. Test shared costs separately from any future route changes."
+  },
+  {
+    "id": "GP-052",
+    "title": "Price sensitivity in a single employment centre",
+    "status": "CHARACTERIZATION", "tier": "benchmark", "mode": "end_to_end",
+    "requires": ["GP-051 one-centre result"],
+    "test": "MarketTests.StrongPrices",
+    "baseline": "GP-051 with a 1200 s gain and an 1800 s cap.",
+    "intervention": "Multiply the gain by four on the same single-centre input, keeping the cap and every other setting fixed.",
+    "metrics": "Employment, matches below budget, changed and restored assignments, commute error, price change and runtime",
+    "assertions": ["If weak prices explain the remaining instability, stronger pricing should reduce assignment changes and own-demand error without reducing employment or coverage."],
+    "tolerances": "Same checks and review targets as GP-051.",
+    "limitations": "Follow-up sensitivity check prompted by the single-centre result. No parameter selection from this case alone."
   }
 ]
