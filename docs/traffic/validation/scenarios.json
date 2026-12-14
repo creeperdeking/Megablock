@@ -2115,5 +2115,16 @@
     "assertions":["Zero to positive hiring with round-trip access. Capacity rises from 1800 to 5400 each way. A freeway crossing needs a ramp. No duplicated frontage capacity."],
     "tolerances":"Service excess at most 1e-7. Free-flow time and lengths within 1e-6. Exact graph replay after undo.",
     "limitations":"Synthetic gap and crossing. No measured regional traffic volumes or travel time calibration."
+  },
+  {
+    "id":"GP-157","title":"Adaptive preview with original road connectivity","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["GP-154","GP-155","GP-156"],"test":"AdaptiveGridTests.MixedResolutionTurnConservesStocksAndCannotAdvanceThePlayerCity",
+    "companions":["AdaptiveGridTests.SparseParentIsTestedFirstAndKeepsTheOriginalStreets","AdaptiveGridTests.ThresholdsAreStrictAndChildrenCanStillMerge","AdaptiveGridTests.TenMinuteLimitIncludesBothConnectors","AdaptiveGridTests.ARepresentativeCannotProveForcedDeparturesForItsNeighbours"],
+    "baseline":"Developing fractional spillback preview with shopping feedback, three adjacent small sites and a separate dense site.",
+    "intervention":"Pool the small sites, divide the dense site equally into quarters, retain the original roads and add the two local streets. Separately vary local concentration, connectivity and access time.",
+    "metrics":"Site counts, stocks by skill, parking, built homes, job and worker margins, departures, original placement identity and street graph.",
+    "assertions":["Expect one sparse area and four quarters. Preserve all opening stocks and forbid publication of the pooled preview.","A 600 second connection permits a merge. A longer or missing trip prevents it. A distant representative alone cannot prove a departure."],
+    "tolerances":"Exact membership, street preservation for unsplit inputs and unchanged year. Capacity excess at most 1e-7 and inventory comparisons at seven decimal places.",
+    "limitations":"Area gates approximate individual access. Within-area trips have an estimated time and no explicit link pressure. No empirical calibration or settlement claim."
   }
 ]

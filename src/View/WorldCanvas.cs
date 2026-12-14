@@ -4078,14 +4078,20 @@ public partial class WorldCanvas : Node2D
         float unit = 1 / _camera.Zoom.X;
         for (int i = 0; i < plan.Parcels.Length; i++)
         {
-            var p = plan.Parcels[i];
+            var site=plan.Parcels[i];
+            if (site.Footprint==null) DrawSite(i,site);
+            else foreach (var p in site.Pieces()) DrawSite(i,p);
+        }
+
+        void DrawSite(int i,TrafficParcel p)
+        {
             var rect = new Rect2(p.X, p.Y, p.Width, p.Height);
             rect = new Rect2(rect.Position * ViewScale.CellPixels, rect.Size * ViewScale.CellPixels);
             var side = Math.Min(rect.Size.X, rect.Size.Y);
             if (map.Roads)
             {
                 item.DrawRect(rect, new Color(UiKit.Window, .85f));
-                continue;
+                return;
             }
             // A neutral seam keeps zoning colours from showing through adjacent bands.
             item.DrawRect(rect, UiKit.Window);
@@ -4139,6 +4145,7 @@ public partial class WorldCanvas : Node2D
         Vector2 Center(int index)
         {
             var p = map.Plan.Parcels[index];
+            if (p.Footprint!=null) p=p.Pieces().First();
             return new Vector2(p.X + p.Width * .5f, p.Y + p.Height * .5f) * ViewScale.CellPixels;
         }
 

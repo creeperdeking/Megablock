@@ -39,6 +39,11 @@ public readonly record struct PerimeterRoad(bool Vertical, int At, int Start, in
         foreach (var line in sides.GroupBy(r => (r.Vertical, r.At)))
         {
             var (vertical, at) = line.Key;
+            // A whole frontage line can share the same interior candidates.
+            // Most grid lines contain none. Keep strict midpoint tests for
+            // overlapping or differently sized parcels.
+            var interiors=checkInteriors ? parcels.Where(p=>vertical
+                ? at>p.X && at<p.X+p.Width : at>p.Y && at<p.Y+p.Height).ToArray() : [];
             // Sweep coverage counts so a long street with many small lots
             // does not rescan all its frontages for every section.
             var cuts = new SortedDictionary<int, (int Frontages, int WidthChange)>();
@@ -73,7 +78,9 @@ public readonly record struct PerimeterRoad(bool Vertical, int At, int Start, in
             {
                 double mid = (from + to) * .5;
                 double x = vertical ? at : mid, y = vertical ? mid : at;
-                return parcels.Any(p => x > p.X && x < p.X+p.Width && y > p.Y && y < p.Y+p.Height);
+                foreach (var p in interiors)
+                    if (x>p.X && x<p.X+p.Width && y>p.Y && y<p.Y+p.Height) return true;
+                return false;
             }
         }
         return result;

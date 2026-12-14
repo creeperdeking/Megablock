@@ -38,8 +38,8 @@ public readonly record struct WorkerDeparture(double TooFar, double NoReturnPath
     // Prove exclusion using the legal minimum in BOTH directions. An empty
     // market, a skill mismatch, transient queues or competition are not proof.
     internal static (TrafficParcel[] Remaining, WorkerDeparture[] Exits) Screen(
-        TrafficParcel[] sites, double[][] outward, double[][] homeward, TrafficSettings settings,
-        CancellationToken token)
+        TrafficParcel[] sites, TravelTable outward, TravelTable homeward, TrafficSettings settings,
+        CancellationToken token,AdaptiveGrid? grid=null)
     {
         int n = sites.Length;
         var exits = new WorkerDeparture[n];
@@ -65,6 +65,12 @@ public readonly record struct WorkerDeparture(double TooFar, double NoReturnPath
                     path = Math.Min(path,minimum[j]);
                     if (state != WorkEligibility.OverBudget) possible = Math.Min(possible,minimum[j]);
                     if (possible == lowest) break;
+                }
+                if (grid!=null && possible!=lowest)
+                {
+                    var detail=grid.CheckExit(h,lowest,token);
+                    possible=Math.Min(possible,detail.Possible);
+                    path=Math.Min(path,detail.Path);
                 }
                 if (possible == lowest) continue;
                 var kept = new double[Levels.Count];

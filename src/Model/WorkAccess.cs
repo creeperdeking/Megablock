@@ -23,6 +23,12 @@ public readonly partial record struct Commute(double Out, double Back, bool Unce
     }
     public WorkEligibility Eligibility => Classify(Budget);
     internal WorkEligibility HiringEligibility => Classify(HiringLimit);
+    internal bool CanHire(bool limit) => HiringEligibility switch
+    {
+        WorkEligibility.Feasible => true,
+        WorkEligibility.OverBudget => !limit,
+        _ => false
+    };
     private WorkEligibility Classify(double limit) =>
         double.IsPositiveInfinity(Out) || double.IsPositiveInfinity(Back) ? WorkEligibility.Unreachable :
         double.IsNaN(Out) || double.IsNaN(Back) ? WorkEligibility.NotMeasured :
@@ -99,10 +105,10 @@ public sealed partial class WorkAccess
     // Test-only observers. Calls are omitted from game builds.
     static partial void TierBalance(int level,double[,] pending,double[,] hired,ReservationWages.Pool pool);
 
-    private readonly double[][] _out, _back;
+    private readonly TravelTable _out, _back;
     private readonly TrafficSettings _settings;
-    internal double[][] Outward => _out;
-    internal double[][] Homeward => _back;
+    internal TravelTable Outward => _out;
+    internal TravelTable Homeward => _back;
     internal TrafficSettings Settings => _settings;
     private readonly BoulevardGraph? _graph;
     internal BoulevardGraph Network => _graph ?? throw new InvalidOperationException("Missing planning network.");
@@ -125,9 +131,14 @@ public sealed partial class WorkAccess
     private readonly Market? _market;
     internal ChoiceLedger? Choices { get; }
     internal BehaviourSample? Sample => _market?.Sample;
-    internal void ReleaseSample() { if (_market!=null) _market.Sample=null; }
+    internal void ReleaseSample()
+    {
+        if (_market==null) return;
+        _market.Sample?.Dispose();
+        _market.Sample=null;
+    }
     private readonly RetailReach?[]? _savedReach;
-    private readonly double[][]? _savedShopTimes;
+    private readonly TravelTable? _savedShopTimes;
     internal double ShopTime(int h,int j) => _market?.ShopTime(h,j) ?? _savedShopTimes?[h][j] ?? double.NaN;
     public RetailReach? ShoppingAccess(int home) =>
         _market != null && Shops != null ? _market.Reach(home,Shops) : _savedReach?[home];
@@ -135,9 +146,9 @@ public sealed partial class WorkAccess
     // Historical views use the original matches, including unassigned opportunities.
     // No rerouting, matching or stock changes while reading a report.
     internal WorkAccess(SavedAssignment saved, TrafficParcel[] sites, TrafficSettings settings,
-        BoulevardGraph graph, double[][] outward, double[][] homeward, CongestionEstimate? congestion = null,
+        BoulevardGraph graph, TravelTable outward, TravelTable homeward, CongestionEstimate? congestion = null,
         BlockEconomy[]? economy = null, RetailPlan? shops = null, RetailReach?[]? reach = null,
-        double[][]? shopping = null)
+        TravelTable? shopping = null)
     {
         int n = sites.Length;
         if (saved.Limited.Assigned.Length != n || saved.JobsFrom.Length != n || saved.WorkersFor.Length != n ||
@@ -172,6 +183,27 @@ public sealed partial class WorkAccess
         : UsesQualifications ? 1 - (1-Parcels[h].Skills.QualifiedShare)*Parcels[j].Skills.RequiredShare : 1;
 
     public Commute Cost(int home, int job) => new(_out[home][job], _back[home][job]);
+
+    // Frozen during a single hire or wage sweep. Read both directions once
+    // per home even when multiple slots, net pay and bids use the same site.
+    internal Func<int,int,Commute> CostReader() => CostReader(_out,_back);
+
+    internal static Func<int,int,Commute> CostReader(TravelTable amTable,TravelTable pmTable)
+    {
+        var outward=amTable.RowReader();
+        var homeward=pmTable.RowReader();
+        int home=-1;
+        double[] am=[],pm=[];
+        return (h,j)=>{
+            if (home!=h)
+            {
+                am=outward(h);
+                pm=homeward(h);
+                home=h;
+            }
+            return new(am[j],pm[j]);
+        };
+    }
 
     // Hold the match fixed so changing workplaces doesn't count as queue delay.
     // Employment already combines qualifications and sectors into one row per pair.
@@ -213,27 +245,21 @@ public sealed partial class WorkAccess
         TrafficSettings settings, CancellationToken cancellation = default)
     {
         int count = parcels.Length;
-        var outward = new double[count][];
-        var homeward = new double[count][];
-        for (int h = 0; h < count; h++)
+        var outward=TravelTable.Create(count);
+        var homeward=outward.Transpose();
+        var distance=new double[graph.Nodes.Length];
+        var queue=new PriorityQueue<int,double>();
+        for (int h=0;h<count;h++)
         {
             cancellation.ThrowIfCancellationRequested();
-            var from = graph.Route(h, towardOrigin: false);
-            outward[h] = new double[count];
-            homeward[h] = new double[count];
-            for (int j = 0; j < count; j++)
-                outward[h][j] = graph.TimeTo(from, j);
+            var from=graph.Route(h,false,distance,queue);
+            for (int j=0;j<count;j++) outward[h][j]=graph.TimeTo(from,j);
         }
-        // The return j -> h already exists in the directed free-flow table.
-        // Congested costs still use distinct departure profiles in each direction.
-        for (int h = 0; h < count; h++)
-            for (int j = 0; j < count; j++)
-                homeward[h][j] = outward[j][h];
         return new WorkAccess(parcels, settings, outward, homeward, cancellation, graph);
     }
 
-    internal WorkAccess(TrafficParcel[] parcels, TrafficSettings settings, double[][] outward,
-        double[][] homeward, CancellationToken cancellation = default, BoulevardGraph? graph = null,
+    internal WorkAccess(TrafficParcel[] parcels, TrafficSettings settings, TravelTable outward,
+        TravelTable homeward, CancellationToken cancellation = default, BoulevardGraph? graph = null,
         CongestionEstimate? congestion = null, bool feedback = false, Market? market = null,
         FractionalHiring? hiring = null, WorkNetwork? network = null)
     {
@@ -278,13 +304,17 @@ public sealed partial class WorkAccess
         }
         JobsFrom = parcels.Select(_ => new Catchment()).ToArray();
         WorkersFor = parcels.Select(_ => new Catchment()).ToArray();
+        var readOut=_out.RowReader();
+        var readBack=_back.RowReader();
         bool binds = false;
         for (int h = 0; h < n; h++)
         {
             cancellation.ThrowIfCancellationRequested();
+            var am=readOut(h);
+            var pm=readBack(h);
             for (int j = 0; j < n; j++)
             {
-                var cost = Cost(h, j);
+                var cost = new Commute(am[j],pm[j]);
                 // Mean compatible openings per resident worker and compatible
                 // workers per position, before competition for those positions.
                 double compatible = Compatibility(h,j);
@@ -300,20 +330,36 @@ public sealed partial class WorkAccess
         Limited = binds || exchangePossible ? Match(true, cancellation) : Unrestricted;
     }
 
+    // A cold market reads only workplace totals by qualification from the
+    // neutral opening. On subsequent turns, last turn's economy supplies them.
+    // The full free-flow comparison remains available to maps and archives.
+    internal sealed record MarketOpening(TravelTable Out,TravelTable Back,SkillEmployment[]? Skills);
+    internal MarketOpening? OpenMarket(TravelTable outward,TravelTable homeward,BlockStock[] stocks,
+        CancellationToken token)
+    {
+        if (!_five) return null;
+        if (!Market.Cold(stocks)) return new(outward,homeward,null);
+        using var offers=new NeutralOffers(outward,homeward,Jobs,true,TrafficDemand.WorkTau(_settings));
+        bool Eligible(int h,int j) => new Commute(outward[h][j],homeward[h][j]).CanHire(true);
+        TrafficDemand.Allocation Allocate(int level,double[] workers,double[] jobs) =>
+            TrafficDemand.AllocateWorkers(workers,jobs,outward,_settings,Eligible,token,true,offers,
+                deferSort:true);
+        MatchLevels(Allocate,null,token,out var skills,null,null,totalsOnly:true);
+        return new(outward,homeward,skills);
+    }
+
     private Employment Match(bool limit, CancellationToken cancellation, Payroll? pay = null,
         FractionalHiring? hiring = null, WorkNetwork? network = null)
     {
-        bool Eligible(int h, int j) => Cost(h, j).HiringEligibility switch
-        {
-            WorkEligibility.Feasible => true,
-            WorkEligibility.OverBudget => !limit,
-            _ => false
-        };
+        bool Eligible(int h, int j) => Cost(h,j).CanHire(limit);
+        using var offers=_market==null && _five
+            ? new NeutralOffers(_out,_back,Jobs,limit,TrafficDemand.WorkTau(_settings))
+            : null;
         if (_market!=null) pay ??= new Payroll(Jobs.Length);
         TrafficDemand.Allocation Allocate(int level, double[] workers, double[] jobs) =>
             _market == null
-                ? TrafficDemand.AllocateWorkers(workers,jobs,_out,_settings,Eligible,cancellation,limit)
-                : _market.Hire(this,workers,jobs,Eligible,limit,pay!,cancellation,hiring,network,level);
+                ? TrafficDemand.AllocateWorkers(workers,jobs,_out,_settings,Eligible,cancellation,limit,offers,deferSort:_five)
+                : _market.Hire(this,workers,jobs,limit,pay!,cancellation,hiring,network,level);
         BandEmployment? bands = null;
         SkillEmployment[]? skills = null;
         var allocation = _five ? MatchLevels(Allocate,pay,cancellation,out skills,limit ? Sample : null,hiring!=null ? _market?.Reservations : null) :
@@ -324,11 +370,17 @@ public sealed partial class WorkAccess
         var outward = new double[Parcels.Length];
         var homeward = new double[Parcels.Length];
         var above = new double[Parcels.Length];
+        var readOut=_out.RowReader();
+        var readBack=_back.RowReader();
         for (int h = 0; h < Parcels.Length; h++)
         {
+            cancellation.ThrowIfCancellationRequested();
+            if (allocation.ByOrigin[h].Length==0) continue;
+            var am=readOut(h);
+            var pm=readBack(h);
             foreach (var (j, workers) in allocation.ByOrigin[h])
             {
-                var cost = Cost(h, j);
+                var cost = new Commute(am[j],pm[j]);
                 outward[h] += workers * cost.Out;
                 homeward[h] += workers * cost.Back;
                 if (cost.Eligibility == WorkEligibility.OverBudget)
@@ -344,7 +396,8 @@ public sealed partial class WorkAccess
     // Highest minimum first. Split hires pro rata within each willing
     // applicant pool, retaining the original split for uniform preferences.
     private TrafficDemand.Allocation MatchLevels(Func<int,double[],double[],TrafficDemand.Allocation> allocate,
-        Payroll? pay, CancellationToken token, out SkillEmployment[] skills, BehaviourSample? sample,ReservationWages? reference)
+        Payroll? pay, CancellationToken token, out SkillEmployment[] skills, BehaviourSample? sample,ReservationWages? reference,
+        bool totalsOnly=false)
     {
         int n = Parcels.Length;
         var hired = new double[n,Levels.Count];
@@ -404,7 +457,8 @@ public sealed partial class WorkAccess
                         Math.Min(open,a.Residual[i]*open/Math.Max(1e-12,a.Residual[i]+a.Unmatched[i]));
                     pending[i,t] = Math.Min(Math.Max(0,left-taken),Math.Max(pending[i,t],residual));
                 }
-                if (a.ByOrigin[i].Length == 0) continue;
+                if (totalsOnly || a.ByOrigin[i].Length == 0) continue;
+                if (_market==null && flows[i]==null) AssignmentRows.Sort(a.ByOrigin[i]);
                 if (pool==null) pay?.Choices?.Record(i,q,shares);
                 sample?.Record(i,q,a.ByOrigin[i],Levels.From(shares));
                 if (flows[i] == null) { flows[i] = a.ByOrigin[i]; continue; }
@@ -417,8 +471,17 @@ public sealed partial class WorkAccess
                     }
                 }
                 Add(flows[i]);
+                // A neutral row contains each site once. Only newly appearing
+                // sites affect insertion order. Sort the entire original row
+                // if any appear to preserve ties and later sum order.
+                if (_market==null)
+                    foreach (var (j,_) in a.ByOrigin[i])
+                        if (sums[j]==0) { AssignmentRows.Sort(a.ByOrigin[i]); break; }
                 Add(a.ByOrigin[i]);
-                var merged = new (int,double)[active.Count];
+                // Behaviour sampling retains individual tier rows. Only
+                // reuse a previous total when no sample can still reference it.
+                var merged = sample==null && flows[i].Length==active.Count
+                    ? flows[i] : new (int,double)[active.Count];
                 for (int k=0; k<active.Count; k++)
                 {
                     int j = active[k];
@@ -497,33 +560,56 @@ public sealed partial class WorkAccess
 
     // A worker who can take an open job may free their current position for an
     // unmatched neighbour. Only original matches are exchangeable. No chain search.
-    internal static double Exchange(Dictionary<(int Origin, int Destination), double> trips,
+    internal static double Exchange(AssignmentRows trips,
         double[] waiting, double[] vacancies, Func<int,int,bool> allowed, Func<int,int,double> cost,
-        CancellationToken cancellation,PayBids? bids=null)
+        CancellationToken cancellation,PayBids? bids=null,NeutralOffers? offers=null)
     {
         const double tiny = 1e-8;
-        if (!waiting.Any(w => w > tiny) || !vacancies.Any(v => v > tiny)) return 0;
+        if (!waiting.Any(w => w > 1e-4) || !vacancies.Any(v => v > tiny)) return 0;
         int n = waiting.Length;
-        var donors = new List<int>?[vacancies.Length];
-        foreach (var (pair, amount) in trips)
-            if (amount > tiny && vacancies[pair.Destination] <= tiny)
-                (donors[pair.Destination] ??= new()).Add(pair.Origin);
+        var possible=bids==null ? offers?.CanReachVacancies(vacancies,tiny) : null;
+        if (possible!=null)
+        {
+            // A home able to take an original opening is excluded from
+            // repair even if another transfer later consumes that vacancy.
+            bool needsSwap=false;
+            for (int h=0;h<n;h++)
+                if (waiting[h]>1e-4 && !possible[h]) { needsSwap=true; break; }
+            if (!needsSwap) return 0;
+            allowed=offers!.Eligible;
+        }
+        // Delay indexing the accepted offers until at least one waiting
+        // home has no direct alternative. A pay-limited home must still
+        // test its current bookings, which can change during an exchange.
+        List<int>?[]? donors=null;
 
         // A vacancy only shrinks. Each donor's ordered list and each job's list
         // of donors is traversed at most once across all unmatched homes.
         var nextDonor = new int[vacancies.Length];
         var alternatives = new Queue<int>?[n];
         var open = Enumerable.Range(0, vacancies.Length).Where(j => vacancies[j] > tiny).ToArray();
+        var targets=new List<(double Cost,int Slot)>();
+        int vacanciesLeft=open.Length;
         double recovered = 0;
         for (int h = 0; h < n; h++)
         {
             cancellation.ThrowIfCancellationRequested();
             // Leave any direct matches stopped by the iteration cap in the residual.
             bool CanTake(int k) => allowed(h,k) && (bids==null || bids.Room(h,k)>tiny);
-            if (waiting[h] <= 1e-4 || open.Any(CanTake)) continue;
-            var targets = Enumerable.Range(0, vacancies.Length).Where(j => donors[j] != null && CanTake(j))
-                .OrderBy(j => cost(h,j));
-            foreach (int j in targets)
+            if (waiting[h] <= 1e-4 || (possible?[h] ?? open.Any(CanTake))) continue;
+            if (donors==null)
+            {
+                donors=new List<int>?[vacancies.Length];
+                trips.CollectDonors(donors,vacancies,tiny,possible,bids);
+            }
+            // Rank once from the same frozen choices. A slot ID resolves
+            // equal costs in the order of the original stable enumeration.
+            targets.Clear();
+            for (int j=0;j<vacancies.Length;j++)
+                if (donors[j] is {} list && nextDonor[j]<list.Count && CanTake(j))
+                    targets.Add((cost(h,j),j));
+            targets.Sort();
+            foreach (var (_,j) in targets)
             {
                 var candidates = donors[j]!;
                 while (nextDonor[j] < candidates.Count && waiting[h] > tiny)
@@ -532,13 +618,14 @@ public sealed partial class WorkAccess
                     var options = alternatives[d] ??= new Queue<int>(
                         open.Where(k => allowed(d, k)).OrderBy(k => cost(d,k)));
                     while (options.Count > 0 && vacancies[options.Peek()] <= tiny) options.Dequeue();
-                    if (options.Count == 0 || trips[(d,j)] <= tiny)
+                    double available=options.Count==0 ? 0 : trips.Get(d,j);
+                    if (available<=tiny)
                     {
                         nextDonor[j]++;
                         continue;
                     }
                     int k = options.Peek();
-                    double moved = Math.Min(waiting[h], Math.Min(vacancies[k], trips[(d,j)]));
+                    double moved = Math.Min(waiting[h], Math.Min(vacancies[k], available));
                     if (bids!=null)
                     {
                         double room=bids.Room(h,j);
@@ -554,12 +641,13 @@ public sealed partial class WorkAccess
                         bids.Book(d,k,moved);
                         bids.Book(h,j,moved);
                     }
-                    trips[(d,j)] -= moved;
-                    trips[(d,k)] = trips.GetValueOrDefault((d,k)) + moved;
-                    trips[(h,j)] = trips.GetValueOrDefault((h,j)) + moved;
+                    trips.Adjust(d,j,-moved);
+                    trips.Adjust(d,k,moved);
+                    trips.Adjust(h,j,moved);
                     waiting[h] -= moved;
                     vacancies[k] -= moved;
                     recovered += moved;
+                    if (vacancies[k]<=tiny && --vacanciesLeft==0) return recovered;
                 }
                 if (waiting[h] <= tiny) break;
             }

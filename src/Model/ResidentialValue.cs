@@ -19,7 +19,7 @@ public sealed record LandRent(double LandM2, double Before, double After, double
     {
         if (before is not { } a || after is not { } b || parcel.Width<=0 || parcel.Height<=0) return null;
         double Rent(HomeMix mix) => mix.Compact*asks.Compact + mix.Standard*asks.Standard + mix.Family*asks.Family;
-        double area = (double)parcel.Width*parcel.Height*SimConstants.CellSizeMeters*SimConstants.CellSizeMeters;
+        double area = (parcel.Footprint==null ? (double)parcel.Width*parcel.Height : parcel.Footprint.Length*SimConstants.BlockCells*SimConstants.BlockCells)*SimConstants.CellSizeMeters*SimConstants.CellSizeMeters;
         return new(area,Rent(a),Rent(b),b.Total);
     }
 }

@@ -2,9 +2,11 @@
 
 ## Resume here
 
+Open the [quadtree preview](out/quadtree.html) to compare original 1×1 placements with adaptive areas from 0.5×0.5 to 4×4. The [build notes](quadtree/README.md) cover the aggregation rules, equal subdivision of dense blocks, proposed local streets, travel estimates and verification. This preview is independent of the census placement scenarios. The [adaptive simulation experiment](benchmark/adaptive.md) applies these rules in City simulation and measures the developing turn.
+
 See the [2019 opening household audit](households/README.md) for the comparison with regional household composition, rents and incomes, and the explanation of the initial dwelling shortfall.
 
-**Los Angeles 2019 is populated in the local game.** The active city and named slot `3ef44815b16b40299bda90a7f9e649d5` received 12,726 blocks across all 17 designs. The original 819 highway sections and 84 interchanges remain. The [local access stage](#add-local-highway-exits) added 813 sites. The [surface road stage](#connect-the-mainland-groups) joined every mainland group. Perimeter roads keep their default widths. The five island blocks remain separate. The saved city remains at the opening. See the [turn benchmark](benchmark/README.md) for the full-map memory limit and timings from a separate district. The user wants an approximate 2010s city. Special facilities and simulation tuning are outside this study.
+**Los Angeles 2019 is populated in the local game.** The active city and named slot `3ef44815b16b40299bda90a7f9e649d5` received 12,726 blocks across all 17 designs. The initial layout had 819 highway sections and 84 interchanges. The [local access stage](#add-local-highway-exits) added 813 sites. The [surface road stage](#connect-the-mainland-groups) joined every mainland group. The [terminal stage](#connect-every-freeway-end) brought the total to 838 exits, 827 highway sections, 84 interchanges and 358 surface links. Perimeter roads keep their default widths. The five island blocks remain separate. The saved city remains at the opening. See the [turn benchmark](benchmark/README.md) for the full-map memory work and comparison with a separate district. The user wants an approximate 2010s city. Special facilities and simulation tuning are outside this study.
 
 The local, Git-ignored highway-only backup is `data/maps/3ef44815b16b40299bda90a7f9e649d5/highways-only-2019.bak`. The game and importer share the same [block templates](../../data/templates/) and [zone definitions](../../data/zones/). Any game session opened before the import needs to reopen the project to see them.
 
@@ -79,6 +81,19 @@ The algorithm joins touching block perimeters and seeds the main component with 
 Each connection uses the lower median of local lane estimates along its path. A step without a closely aligned road defaults to one lane each way. 91 connections have one lane per direction and 18 have two. No highway exit, block, population, employment, density cap or street width override was changed.
 
 The 342 strokes form 344 sections totalling 455.904 km. The round-trip component grew from 12,214 to 12,721 of 12,726 blocks, adding 109 groups and 507 blocks with about 182,886 residents and 37,337 positions. Only five Catalina Island blocks remain separate. No mainland road was invented over the ocean. This tests connectivity, leaving travel times, congestion and employment outcomes for a live developing turn.
+
+## Connect every freeway end
+
+The [terminal script](terminals/Program.cs) expects the output from the surface road stage. From the repository root use the original local backup or substitute `tools/la-preview/out/streets/city.json` after rebuilding that stage.
+
+```powershell
+$opening = 'data/maps/3ef44815b16b40299bda90a7f9e649d5/before-terminal-exits-2019.bak'
+dotnet run -c Release --project tools/la-preview/terminals/Terminals.csproj -- $opening
+```
+
+All 31 highway ends need explicit entry and exit ramps. Six already had them. Preserve the 813 previous sites and add 25 shared pairs. Extend 12 stubs by one half-grid step to make a transverse meeting or respect the 800 m spacing rule. Add 14 surface strokes over open land, including a common northern feeder. These are schematic links to the populated grid, including at the map edge. They do not model traffic outside the map. Use the supported two-lane rate of 3,600 vehicles per hour per direction at 16 new boulevard sites and 1,800 at nine street connections. These are design assumptions with no measured counts.
+
+The tool stages `out/terminals/city.json` only. It reloads the file, checks ramp capacities and interchange counts, and requires a two-way street-only path between each ramp and a block gate, plus mainland connectivity. The five island blocks stay separate. The published opening SHA256 is `76468F5C48C7E3CFEF785D38566723A6A6219E5BEDE5FC321B1EB357F933A664`. The [adaptive benchmark](benchmark/adaptive.md) predates the new ramps. Use the backup above to reproduce it. Regenerate the [quadtree map](quadtree/README.md) after changing the named save.
 
 ## Results
 

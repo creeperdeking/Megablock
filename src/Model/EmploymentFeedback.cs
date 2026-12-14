@@ -64,6 +64,7 @@ public sealed partial record EmploymentFeedback(WorkAccess Plan, TravelExpectati
             return mode == NetworkMode.Spillback ? FractionalHiring.SpillbackLimit : FractionalHiring.Limit;
         return mode == NetworkMode.None ? Limit : WorkNetwork.Limit;
     }
+    public SimulationArea[]? Areas { get; init; }
     internal TrafficParcel[]? OriginalSites { get; init; }
     internal Guid[]? ArchivedBlocks { get; init; }
     public WorkerDeparture[] Departures { get; init; } = [];
@@ -117,7 +118,7 @@ public sealed partial record EmploymentFeedback(WorkAccess Plan, TravelExpectati
         Stopwatch? clock = null, bool cityTurn = false, BlockStock[]? stocks = null,
         bool fractional = false, bool shadowPricing = false, double priceGain = CongestionPrices.DefaultGain,
         NetworkMode networkMode = NetworkMode.None, bool proportionalRetry = false, PopulationProfile?[]? ages = null,
-        EconomicMonitor? monitor = null,bool shoppingFeedback=false)
+        EconomicMonitor? monitor = null,bool shoppingFeedback=false,AdaptiveGrid? grid=null)
     {
         clock ??= Stopwatch.StartNew();
         fractional |= shadowPricing;
@@ -150,7 +151,7 @@ public sealed partial record EmploymentFeedback(WorkAccess Plan, TravelExpectati
         if (coordinated) key+="-labour-v1-corridors-v1-pay-bids-v1";
         int n = parcels.Length;
         AccessRoutes routes;
-        double[][] outward, homeward;
+        TravelTable outward, homeward;
         bool reuse = cache?.Expectations.Network == key;
         if (reuse)
         {
@@ -161,14 +162,9 @@ public sealed partial record EmploymentFeedback(WorkAccess Plan, TravelExpectati
         }
         else
         {
-            outward = new double[n][];
-            homeward = new double[n][];
-            for (int h = 0; h < n; h++)
-            {
-                outward[h] = new double[n];
-                homeward[h] = new double[n];
-            }
-            routes = new AccessRoutes(graph, token, outward, homeward);
+            homeward = TravelTable.Create(n);
+            outward = homeward.Transpose();
+            routes = new AccessRoutes(graph, token, outward, homeward, coordinated ? parcels : null);
         }
         Checkpoint("graph and shortest paths");
         // Only a city turn can change population. Controlled comparisons keep the input fixed.
@@ -176,7 +172,7 @@ public sealed partial record EmploymentFeedback(WorkAccess Plan, TravelExpectati
         WorkerDeparture[] exits = [];
         if (cityTurn)
         {
-            (parcels, exits) = WorkerDeparture.Screen(original,outward,homeward,settings,token);
+            (parcels, exits) = WorkerDeparture.Screen(original,outward,homeward,settings,token,grid);
             if (ages!=null) WorkerDeparture.IncludeChildren(original,parcels,exits,ages);
             if (parking) parcels=ParkingPlan.Assign(parcels,stocks!,settings,outward,homeward,token,serviceRate);
         }
@@ -185,17 +181,20 @@ public sealed partial record EmploymentFeedback(WorkAccess Plan, TravelExpectati
         Checkpoint("free assignment");
         var network=networkMode==NetworkMode.None ? null : new WorkNetwork(free,routes,networkMode,token,proportionalRetry) { Coordinate=coordinated };
         var prices = shadowPricing ? new CongestionPrices(free,routes.Gates,priceGain) : null;
-        var hiring = fractional ? new FractionalHiring { Prices = prices, Corridors = coordinated ? network!.CreateCorridors() : null } : null;
+        using var hiring = fractional ? new FractionalHiring { Prices = prices, Corridors = coordinated ? network!.CreateCorridors() : null } : null;
         bool warm = previous?.Network == key && previous.Delays?.Length == routes.Gates &&
             previous.Delays.All(d => double.IsFinite(d.Out + d.Back) && d.Out >= 0 && d.Back >= 0);
         GateDelay[]? expected = warm ? previous!.Delays : null;
         Checkpoint("network setup");
         var current = free;
+        WorkAccess.MarketOpening? opening=null;
         if (expected != null || parking)
         {
             var start = expected==null ? AccessRoutes.InitialCosts(free,false,token) :
                 network?.Times(expected,token) ?? routes.Costs(free, expected, token);
-            current = new WorkAccess(parcels, settings, start.Out, start.Back, token, routes.Graph, feedback: true);
+            if (stocks!=null) opening=free.OpenMarket(start.Out,start.Back,stocks,token);
+            if (opening==null)
+                current = new WorkAccess(parcels, settings, start.Out, start.Back, token, routes.Graph, feedback: true);
         }
 
         Checkpoint("opening assignment");
@@ -212,11 +211,11 @@ public sealed partial record EmploymentFeedback(WorkAccess Plan, TravelExpectati
             var shopTimes = shopExpected!=null
                 ? routes.Costs(free,shopExpected,token,shopping:true) : parking
                     ? AccessRoutes.InitialCosts(free,true,token) : (Out:outward, Back:homeward);
-            market = new Market(current,stocks,shopTimes.Out,shopTimes.Back,token,developing:ages!=null,businessDynamics:ages!=null,reservations:coordinated)
+            market = new Market(current,stocks,shopTimes.Out,shopTimes.Back,token,developing:ages!=null,businessDynamics:ages!=null,reservations:coordinated,opening:opening)
                 { Roads=shoppingFeedback ? new ShoppingRoads(free,routes,network) : null };
             if (ages!=null) market.Sample = new BehaviourSample(n);
             Checkpoint("market setup");
-            current = new WorkAccess(parcels,settings,current.Outward,current.Homeward,token,routes.Graph,
+            current = new WorkAccess(parcels,settings,opening?.Out ?? current.Outward,opening?.Back ?? current.Homeward,token,routes.Graph,
                 feedback:true,market:market,hiring:hiring);
         }
         Checkpoint("opening market");

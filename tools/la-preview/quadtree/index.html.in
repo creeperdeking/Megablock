@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Los Angeles 2019 · Quadtree preview</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:#132e39;background:#faf9f4;font:14px/1.45 "Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
+main{display:grid;grid-template-columns:1fr 398px;height:100dvh}
+section{display:flex;flex-direction:column;min-width:0;min-height:0}
+header,footer,.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+header,footer{padding:10px 15px}
+footer,.row{justify-content:space-between}
+footer,small,.muted,th{font-size:12px;color:#49616b}
+button,select{font:inherit;background:white;border:1px solid #ccd5d4;border-radius:6px;color:inherit;padding:5px 9px;cursor:pointer}
+button:hover,select:hover{border-color:#087568}
+input{accent-color:#087568;vertical-align:middle}
+#frame{position:relative;min-height:0;flex:1;background:#e1e9e9}
+canvas{position:absolute;width:100%;height:100%;cursor:crosshair;touch-action:none}
+aside{padding:22px;border-left:1px solid #ccd5d4;overflow:auto}
+h1{font-size:29px;line-height:1.15;margin:7px 0 16px}
+h2{font-size:15px;margin:17px 0 5px}
+.kicker{font-size:11px;font-weight:700;letter-spacing:2px;color:#087568}
+p{margin:6px 0}
+strong{font-size:22px}
+b{color:#087568}
+table{width:100%;border-collapse:collapse;text-align:right;font-size:13px;margin:8px 0}
+td,th{padding:4px 0}
+td:first-child,th:first-child{text-align:left}
+td{border-top:1px solid #dee5e1}
+i{display:inline-block;width:13px;height:13px;border-radius:3px;vertical-align:middle;margin-right:5px}
+#tip{position:absolute;pointer-events:none;background:#132e39f5;color:white;padding:8px 11px;border-radius:7px;font-size:13px}
+#detail{background:white;border:1px solid #dfe4df;padding:12px 14px;border-radius:10px;margin:14px 0}
+#detail tr.active{background:#e2f2eb}
+#detail button{font-size:12px;padding:2px 6px}
+#key{display:flex;flex-wrap:wrap;gap:12px}
+#compare{width:100%;margin:4px 0 12px}
+hr{border:none;border-top:1px solid #cdd7d3;margin:14px 0}
+@media(max-width:850px){main{grid-template-columns:1fr;height:auto}section{height:74dvh}header,footer{padding:6px;gap:5px;font-size:12px}aside{border-left:none}}
+</style>
+<main><section><header>
+<select id="layer" aria-label="Map layer"><option>Group size</option><option>Internal travel time</option><option>Partial groups</option><option>Local cap</option><option>Longest internal trip</option></select>
+<label><input id="roads" type="checkbox" checked>Roads</label>
+<label><input id="labels" type="checkbox" checked>Places</label>
+<label><input id="bounds" type="checkbox" checked>Boundaries</label>
+<div style="flex:1"></div>
+<button id="minus" aria-label="Zoom out">−</button><button id="plus" aria-label="Zoom in">+</button><button id="reset">Reset</button>
+</header><div id="frame"><canvas aria-label="Map of Los Angeles block groups"></canvas><div hidden id="tip"></div></div>
+<footer><span id="key"></span><span>Scroll to zoom · Drag to move · Click to inspect · North ↗</span></footer>
+</section>
+<aside>
+<div class="kicker">MEGABLOCK &nbsp; / &nbsp; QUADTREE STUDY</div>
+<h1>Los Angeles 2019</h1>
+<label class="muted" for="compare">Resolution</label>
+<select id="compare"><option value="4">0.5 to 4 × 4 · Adaptive grid</option><option value="2">0.5 to 2 × 2 · Adaptive grid</option><option value="1">1 × 1 · Original 768 m blocks</option></select>
+<div id="stats">Loading the saved block grid…</div>
+<p><button id="dense">Inspect a subdivided block</button></p><div id="detail"></div>
+<h2>How the map splits</h2><p id="rules"></p>
+<p>Only placed blocks are coloured. An outline includes any empty land within the square. Zoom in to see border roads, highway exits and the two proposed local streets through each subdivided block.</p>
+<h2>Internal travel</h2>
+<p>Free-flow road times between the original blocks include both access connections. Within one original block the saved time is <span id="base"></span>. Two adjacent blocks can share an access point and take less time. For 384 m cells we halve access and within-cell times. The group mean weights each end by residents plus jobs.</p>
+<p class="muted">Work estimates weight home residents and destination jobs. No parking, congestion or assignment feedback. These are potential trips. The save and game rules are unchanged.</p>
+<hr><small id="network"></small><br><small>Motorway guides © OpenStreetMap contributors</small>
+</aside></main>
+<script>
+'use strict';
+const data=/*DATA*/;
+const el=id=>document.getElementById(id), map=document.querySelector('canvas'), ctx=map.getContext('2d');
+const terrain=new Image(), layer=document.createElement('canvas'), tip=el('tip');
+layer.width=layer.height=512;
+const childKey=(parent,q)=>65536+4*parent+q;
+const quadrants=['Top left','Top right','Bottom left','Bottom right'];
+const fmt=n=>Math.round(n).toLocaleString('en-US'), pct=n=>(100*n).toFixed(1)+'%';
+const time=t=>t==null?'—':Math.floor(Math.round(t)/60)+'m '+String(Math.round(t)%60).padStart(2,'0')+'s';
+const tag=(c,t)=>'<span><i style="background:'+c+'"></i>'+t+'</span>';
+const escapeName=s=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+const label=n=>n+' × '+n;
+const legends=[
+ [.5,1,2,4].map(n=>[data.colors[n],label(n)]),
+ [[data.colors[.5],'≤1 min'],['#4e5594','≤2 min'],['#139589','≤3 min'],['#e3ac45','≤4 min'],['#bd4843','>4 min'],['#5d3448','No estimate']],
+ [['#858ba4','Single'],['#108577','Full group'],['#d76d23','Partial group'],[data.colors[.5],'Quarter']],
+ [['#8d9caa','Within cap'],['#ad355f','Over local cap']],
+ [['#8d9caa','≤2 min'],['#168375','≤3 min'],['#ef9736','≤5 min'],['#b3284d','≤10 min'],['#593550','No route']]
+];
+let groups, owners, selected=-1, zoom=1, cx=128, cy=128, scale, left, offsetY, width, height, drag;
+function colour(g,k) {
+ const m=el('layer').selectedIndex, b=data.tiles[data.tiles[k].parent??k];
+ if(m===0)return data.colors[g.size];
+ if(m===1)return legends[1][g.seconds==null?5:Math.round(g.seconds)<=60?0:g.seconds<=120?1:g.seconds<=180?2:g.seconds<=240?3:4][0];
+ if(m===2)return legends[2][g.size===.5?3:g.size===1?0:g.cells.length===g.size*g.size?1:2][0];
+ if(m===4)return legends[4][g.longest==null?4:g.longest<=120?0:g.longest<=180?1:g.longest<=300?2:3][0];
+ return legends[3][Math.max(b.r,b.j)>data.cap?1:0][0];
+}
+function update(){
+ const s=data.scenarios[el('compare').value], n=data.scenarios[1].groups.length;
+ groups=s.groups; owners={};
+ if(selected>=0){
+   const parent=data.tiles[selected].parent??selected;
+   if(el('compare').value==='1')selected=parent;
+   else if(selected===parent&&data.tiles[childKey(parent,0)])selected=childKey(parent,0);
+ }
+ const dense=groups.filter(g=>g.size===.5);
+ el('network').textContent=fmt(data.lines.Highway.length)+' highway sections · '+fmt(data.lines.SurfaceRoad.length)+' surface links · '+fmt(data.lines.exits.length)+' exits · '+fmt(data.lines.borders.length)+' border segments'+(dense.length?' · '+fmt(data.lines.streets.length)+' proposed local streets':'');
+ el('dense').hidden=!dense.length;
+ el('dense').onclick=()=>{
+   const g=dense.reduce((a,b)=>a.r+a.j>=b.r+b.j?a:b);
+   selected=g.cells[0];cx=g.x+.5;cy=g.y+.5;zoom=35;
+   el('layer').selectedIndex=0;el('roads').checked=el('bounds').checked=true;update();
+ };
+ const c=layer.getContext('2d');
+ c.clearRect(0,0,512,512);
+ for(const g of groups)for(const k of g.cells){
+   owners[k]=g;c.fillStyle=colour(g,k);
+   if(g.size===.5)c.fillRect(g.x*2,g.y*2,1,1);
+   else c.fillRect((k%256)*2,(k>>8)*2,2,2);
+ }
+ const ratio=groups.length/n;
+ el('stats').innerHTML='<div class="row"><strong>'+fmt(groups.length)+' areas</strong><b>'+pct(1-ratio)+' fewer</b></div>'+
+ '<p>'+fmt(n)+' original blocks · '+pct(1-ratio*ratio)+' fewer possible area pairs</p>'+
+ '<table><tr><th>Size</th><th>Areas</th><th>Blocks</th><th>Partial</th><th>Avg.<br>people</th><th>Avg.<br>time</th></tr>'+
+ s.counts.map(r=>'<tr><td>'+tag(data.colors[r.side],label(r.side))+'</td><td>'+fmt(r.count)+'</td><td>'+fmt(r.blocks)+'</td><td>'+fmt(r.partial)+'</td><td>'+(r.count?fmt(r.meanResidents):'—')+'</td><td>'+time(r.mean)+'</td></tr>').join('')+
+ '</table>'+
+ (s.mergedCount?'<p><b>'+fmt(s.mergedMean)+' residents per merged area</b><br>Across '+fmt(s.mergedCount)+' groups of two or more blocks.</p>':'')+
+ (dense.length?'<p>'+fmt(dense.length/4)+' dense blocks → <b>'+fmt(dense.length)+' quarters</b> of 384 m each</p>':'')+
+ '<p>'+fmt(s.meanResidents)+' residents per area overall.</p>'+
+ '<small>Each area counts once, including areas with no residents. Pair counts do not measure runtime.</small>';
+ el('key').innerHTML=legends[el('layer').selectedIndex].map(row=>tag(...row)).join('');
+ detail();draw();
+}
+function detail(){
+ const g=owners[selected], box=el('detail');
+ const shortcut=data.scenarios[el('compare').value].mergedCount?'<hr><button data-worst="true">Inspect longest internal trip</button>':'';
+ if(!g){
+  box.innerHTML='<b>Inspect an area</b><p>Click a coloured block to see its original design, neighbours and travel times.</p><button id="example">Find a partial group</button>'+shortcut;
+  const example=el('example');
+  const target=groups.find(a=>a.size===+el('compare').value&&a.cells.length<a.size*a.size&&a.cells.length>=3&&a.j>0&&a.r>0);
+  example.hidden=!target;
+  example.onclick=()=>{selected=target.cells[0];cx=target.x+target.size/2;cy=target.y+target.size/2;zoom=16;detail();draw()};
+  return;
+ }
+ const source=data.tiles[selected];
+ if(g.size===.5){
+   const k=source.parent, parent=data.tiles[k];
+   box.innerHTML='<div class="row"><b>'+tag(data.colors[.5],quadrants[source.slot])+' · 384 m</b><small>'+g.x+', '+g.y+'</small></div>'+
+     '<p>'+escapeName(parent.name)+' · Parent '+k%256+', '+(k>>8)+'</p>'+
+     '<table><tr><th>Stock</th><th>This quarter</th><th>Parent</th></tr>'+
+     [['r','Residents'],['homes','Zoned homes'],['j','Jobs'],...data.sectors.map(s=>[s,s])].map(([field,name])=>
+       '<tr><td>'+name+'</td><td>'+fmt(g[field])+'</td><td>'+fmt(parent[field])+'</td></tr>').join('')+
+     '</table><small>Each quarter gets exactly 25%. Displayed counts are rounded. The parent stays one editable block.</small>'+
+     '<h2>Free flow from '+quadrants[source.slot].toLowerCase()+'</h2><table>'+
+     quadrants.map((name,q)=>'<tr class="'+(q===source.slot?'active':'')+'"><td><button data-cell="'+childKey(k,q)+'">'+name+'</button></td><td>'+time(source.times[q])+'</td></tr>').join('')+
+     '</table><small>Choose a quarter to change the origin. Two local streets cross at the centre.</small>'+shortcut;
+   return;
+ }
+ box.innerHTML='<div class="row"><b>'+tag(data.colors[g.size],label(g.size))+' at '+g.x+', '+g.y+'</b><small>'+g.cells.length+' of '+g.size*g.size+' placed</small></div>'+
+ '<p>'+fmt(g.r)+' residents · '+fmt(g.j)+' jobs<br>'+fmt(g.r+g.j)+' combined · '+fmt(g.homes)+' zoned homes</p>'+
+ '<small>'+data.sectors.map(k=>k+' '+fmt(g[k])).join(' · ')+'</small>'+
+ '<p>Internal mean <b>'+time(g.seconds)+'</b> · Longest '+time(g.longest)+'</p>'+
+ (g.missing?'<p>Missing road connections. No group time.</p>':g.outward==null?'<small>No internal home and job mix.</small>':'<small>Work trip · '+time(g.outward)+' out / '+time(g.returnTime)+' back</small>')+
+ '<table><tr><th>From '+selected%256+', '+(selected>>8)+'</th><th>People</th><th>Jobs</th><th>To</th></tr>'+
+ g.cells.map(k=>{
+  const b=data.tiles[k];
+  return '<tr class="'+(k===selected?'active':'')+'"><td><button data-cell="'+k+'">'+k%256+', '+(k>>8)+'</button> '+escapeName(b.name.replace(/^LA [0-9]+ /,''))+'</td><td>'+fmt(b.r)+'</td><td>'+fmt(b.j)+'</td><td>'+time(source.times[b.slot])+'</td></tr>'
+ }).join('')+'</table><small>Pick an origin by coordinate. Times follow the preview road network.</small>'+
+ (g.reasons.length?'<hr><small>'+g.reasons.join('<br>')+'</small>':'')+shortcut;
+}
+el('detail').onclick=e=>{
+ if(e.target.dataset.worst){
+  const g=groups.reduce((a,b)=>a.longest>b.longest?a:b);
+  selected=g.cells.find(k=>g.cells.some(j=>data.tiles[k].times[data.tiles[j].slot]===g.longest));
+  cx=g.x+g.size/2;cy=g.y+g.size/2;zoom=16;el('layer').selectedIndex=4;update();
+ }else if(e.target.dataset.cell!==undefined){selected=+e.target.dataset.cell;detail();draw()}
+};
+function draw(){
+ if(!terrain.naturalWidth)return;
+ const q=window.devicePixelRatio||1;
+ width=map.clientWidth;height=map.clientHeight;
+ map.width=width*q;map.height=height*q;ctx.scale(q,q);
+ scale=Math.min(width,height)*zoom/256;left=width/2-cx*scale;offsetY=height/2-cy*scale;
+ ctx.translate(left,offsetY);ctx.beginPath();ctx.rect(0,0,scale*256,scale*256);ctx.clip();
+ ctx.drawImage(terrain,0,0,scale*256,scale*256);ctx.imageSmoothingEnabled=false;
+ ctx.drawImage(layer,0,0,scale*256,scale*256);
+ const visible=(x,y,n=4)=>x*scale+left>=-n*scale&&x*scale+left<=width&&y*scale+offsetY>=-n*scale&&y*scale+offsetY<=height;
+ if(el('roads').checked){
+   function roads(type,ink,w,halo=0){
+     ctx.beginPath();
+     for(const [x,y,u,v,lanes] of data.lines[type]){
+       if(type==='borders'&&!visible(x,y))continue;
+       ctx.moveTo(x*scale,y*scale);ctx.lineTo(u*scale,v*scale);
+     }
+     if(halo){ctx.lineWidth=w+halo;ctx.strokeStyle='#ffffff99';ctx.stroke()}
+     ctx.strokeStyle=ink;ctx.lineWidth=w;ctx.stroke();
+   }
+   if(scale>10){
+     roads('borders','#18354496',1);
+     if(el('compare').value!=='1')roads('streets','#132e39',1.5,1.5);
+   }
+   roads('SurfaceRoad','#243a48b0',.7+zoom*.06);
+   roads('Highway','#102b3ac7',.85+zoom*.1,1+zoom*.07);
+   if(scale>13)for(const [x,y] of data.lines.exits)if(visible(x,y)){
+     ctx.fillStyle='white';ctx.beginPath();ctx.arc(x*scale,y*scale,2.4,0,7);ctx.fill();
+     ctx.strokeStyle='#102b3a';ctx.lineWidth=1;ctx.stroke();
+   }
+ }
+ const outline=g=>ctx.strokeRect(g.x*scale,g.y*scale,g.size*scale,g.size*scale);
+ if(scale>6 && el('bounds').checked){
+   ctx.strokeStyle='#ffffffae';ctx.lineWidth=scale>16?1.6:.8;
+   for(const g of groups)if(g.size>1&&visible(g.x,g.y))outline(g);
+   if(scale>10){
+     ctx.strokeStyle='#ffffffaa';ctx.lineWidth=.6;
+     for(const g of groups)if(g.size===.5&&visible(g.x,g.y))outline(g);
+   }
+ }
+ if(el('labels').checked){
+   ctx.lineJoin='round';ctx.textBaseline='middle';
+   for(const [s,x,y,side] of data.places){
+     if(scale<4&&['Burbank','San Fernando','Malibu','Pasadena','Oxnard','Ontario'].includes(s))continue;
+     ctx.font='bold '+(s==='Los Angeles'?15:12)+'px Segoe UI,sans-serif';
+     ctx.textAlign=side===1?'left':'right';
+     ctx.strokeStyle='#faf9f4';ctx.lineWidth=3;ctx.fillStyle='#132e39';
+     ctx.beginPath();ctx.arc(x*scale,y*scale,2.4,0,7);ctx.stroke();ctx.fill();
+     ctx.strokeText(s,x*scale+side*6,y*scale);ctx.fillText(s,x*scale+side*6,y*scale);
+   }
+ }
+ if(owners[selected]){
+   ctx.fillStyle='#ffffff5e';
+   const g=owners[selected];
+   if(g.size===.5)ctx.fillRect(g.x*scale,g.y*scale,scale/2,scale/2);
+   else ctx.fillRect(selected%256*scale,(selected>>8)*scale,scale,scale);
+   for(const [w,c] of [[5,'white'],[2,'#152636']]){
+     ctx.strokeStyle=c;ctx.lineWidth=w;outline(owners[selected])
+   }
+ }
+}
+function clamp(){cx=Math.max(0,Math.min(256,cx));cy=Math.max(0,Math.min(256,cy))}
+function adjust(f,x=width/2,y=height/2){
+ const z=Math.max(1,Math.min(40,zoom*f));
+ cx+=(x-width/2)/scale*(1-zoom/z);cy+=(y-height/2)/scale*(1-zoom/z);
+ zoom=z;if(zoom===1)cx=cy=128;clamp();draw()
+}
+function index(e){
+ const x=(e.offsetX-left)/scale,y=(e.offsetY-offsetY)/scale;
+ if(x<0||x>=256||y<0||y>=256)return -1;
+ const k=Math.floor(y)*256+Math.floor(x);
+ if(owners[k])return k;
+ const child=childKey(k,Math.floor(x*2)%2+2*(Math.floor(y*2)%2));
+ return owners[child]?child:-1;
+}
+map.onwheel=e=>{e.preventDefault();tip.hidden=true;adjust(Math.exp(-e.deltaY*.0015),e.offsetX,e.offsetY)};
+map.onpointerdown=e=>{tip.hidden=true;drag=[e.offsetX,e.offsetY,cx,cy];map.setPointerCapture(e.pointerId)};
+map.onpointermove=e=>{
+ const x=e.offsetX,y=e.offsetY;
+ if(drag){cx=drag[2]+(drag[0]-x)/scale;cy=drag[3]+(drag[1]-y)/scale;clamp();draw();return}
+ const k=index(e),g=owners[k];tip.hidden=!g;if(!g)return;
+ tip.innerHTML=label(g.size)+' · '+(g.size===.5?quadrants[data.tiles[k].slot]:g.cells.length+' placed')+' · '+time(g.seconds)+'<br>'+fmt(g.r)+' residents · '+fmt(g.j)+' jobs';
+ tip.style.left=Math.max(0,Math.min(width-tip.offsetWidth-5,x+15))+'px';tip.style.top=Math.max(0,Math.min(height-tip.offsetHeight-5,y+16))+'px'
+};
+map.onpointerup=e=>{
+ if(drag&&Math.hypot(e.offsetX-drag[0],e.offsetY-drag[1])<4){selected=index(e);detail();draw()}
+ drag=null
+};
+map.onpointercancel=()=>drag=null;map.onpointerleave=()=>tip.hidden=true;
+el('plus').onclick=()=>adjust(1.7);el('minus').onclick=()=>adjust(1/1.7);
+el('reset').onclick=()=>{zoom=1;cx=cy=128;selected=-1;tip.hidden=true;update()};
+el('roads').onchange=el('labels').onchange=el('bounds').onchange=draw;
+el('compare').onchange=el('layer').onchange=update;
+el('rules').textContent='Test the largest square first. Merge two or more placed blocks if residents plus jobs total less than '+fmt(data.high)+' and every pair is within '+(data.maxSeconds/60)+' minutes at free flow in each direction. Merging also requires at most '+fmt(data.cap)+' residents and '+fmt(data.cap)+' jobs in each original block. In adaptive views a single block above '+fmt(data.high)+' residents plus jobs splits into four equal quarters.';
+el('base').textContent=time(data.baseline);
+update();
+terrain.onload=draw;
+terrain.src='data:image/png;base64,'+data.base;
+new ResizeObserver(draw).observe(el('frame'));
+</script></html>

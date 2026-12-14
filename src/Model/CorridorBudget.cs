@@ -78,13 +78,9 @@ internal sealed class CorridorBudget
         if (_vehicles<=0 || _proposed==0) return false;
         Array.Clear(_usedOut);
         Array.Clear(_usedBack);
-        _out.ClearOffers();
-        _back.ClearOffers();
-        for (int h=0;h<bids.Workplaces.Length;h++)
-            foreach (var (j,w) in bids.Workplaces[h])
-                _out.Get(h,j).Offered=_back.Get(h,j).Offered=w;
-        _out.Push(_vehicles,null,token);
-        _back.Push(_vehicles,null,token);
+        var offers=_back.Offers(bids,token);
+        _out.Push(_vehicles,null,token,offers);
+        _back.Push(_vehicles,null,token,offers);
         Array.Fill(_out.Grant,1);
         Array.Fill(_back.Grant,1);
         for (int l=0;l<_service.Length;l++)
@@ -97,15 +93,15 @@ internal sealed class CorridorBudget
         if (_binding==0) return false;
         _out.CorridorGrants(false,token);
         _back.CorridorGrants(false,token);
-        for (int h=0;h<bids.Workplaces.Length;h++)
-        foreach (var (j,w) in bids.Workplaces[h])
+        double Accept(int h,int j,double w)
         {
             double accepted=w*Share(h,j);
             _withheld+=w-accepted;
-            _out.Get(h,j).Offered=_back.Get(h,j).Offered=accepted;
+            return accepted;
         }
-        _out.Push(_vehicles,null,token);
-        _back.Push(_vehicles,null,token);
+        offers=_back.Offers(bids,token,Accept);
+        _out.Push(_vehicles,null,token,offers);
+        _back.Push(_vehicles,null,token,offers);
         Array.Copy(_out.Load,_usedOut,_service.Length);
         Array.Copy(_back.Load,_usedBack,_service.Length);
         Refresh(token,initial:true);
@@ -141,8 +137,9 @@ internal sealed class CorridorBudget
             token.ThrowIfCancellationRequested();
             foreach (var (k,w) in a.ByOrigin[h])
             {
-                _out.Bid(h,site(k),w*_vehicles);
-                _back.Bid(h,site(k),w*_vehicles);
+                int j=site(k);
+                _out.Request(h,j,w*_vehicles);
+                _back.Request(h,j,w*_vehicles);
             }
         }
         bool constrained=false;
@@ -167,7 +164,9 @@ internal sealed class CorridorBudget
             foreach (var (k,w) in row)
             {
                 int j=site(k);
-                double accepted=w*Math.Min(_out.Bid(h,j,0),_back.Bid(h,j,0));
+                var am=_out.Bid(h,j);
+                var pm=_back.Bid(h,j);
+                double accepted=w*Math.Min(am.Ratio,pm.Ratio);
                 double cut=w-accepted;
                 bids?.Book(h,k,-cut);
                 _denied+=cut;
@@ -176,8 +175,8 @@ internal sealed class CorridorBudget
                 a.Vacant[k]+=cut;
                 if (accepted<=0) continue;
                 row[count++]=(k,accepted);
-                _out.Bid(h,j,accepted*_vehicles);
-                _back.Bid(h,j,accepted*_vehicles);
+                am.Add(_out.Load,accepted*_vehicles);
+                pm.Add(_back.Load,accepted*_vehicles);
             }
             if (count<row.Length) a.ByOrigin[h]=row[..count];
         }

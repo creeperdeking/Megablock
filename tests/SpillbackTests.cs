@@ -197,7 +197,7 @@ public class SpillbackTests
             var control = routes.Costs(free, unlimited.Delays, default);
             var treatment = routes.Costs(free, finite.Delays, default);
 
-            object Compare((double[][] Out, double[][] Back) a, (double[][] Out, double[][] Back) b)
+            object Compare((TravelTable Out, TravelTable Back) a, (TravelTable Out, TravelTable Back) b)
             {
                 double workers = 0, outward = 0, back = 0, absOut = 0, absBack = 0, near = 0,
                     lost = 0, gained = 0, over = 0, lostJobs = 0, gainedJobs = 0;

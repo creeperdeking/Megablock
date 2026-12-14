@@ -4,6 +4,8 @@
 
 [Handbook](../README.md) · [Test contracts](../../traffic/validation/scenarios.json) · [Benchmark instructions](../../traffic/validation/README.md)
 
+[GP-157 on the adaptive preview](../../../tools/la-preview/benchmark/adaptive.md) checks stock conservation and connectivity when dense sites split and nearby sites pool. It is an opt-in preview. Committed turns still use the original placements.
+
 [GP-149](stopping.md) compares alternative stopping points with the actual close, including local changes and the availability of business rent estimates. It uses [pay-aware hiring](pay-bids.md) and [shared corridor capacity](corridors.md).
 
 [GP-142 on unresolved workers and metropolitan runtime](turn-profile.md) separates deferred hires, pay trims and ordinary allocation residuals. It also measures where the first two metropolitan updates spend time.

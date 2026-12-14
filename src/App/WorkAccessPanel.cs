@@ -192,7 +192,23 @@ public sealed record AccessMap(WorkAccess Base, WorkAccess Plan, AccessLayer Lay
         };
     }
 
-    public string Describe(int i)
+    internal SimulationArea[]? Areas { get; init; }
+
+    internal string WithArea(int i,string text)
+    {
+        if (Areas==null || i<0 || Roads) return text;
+        var a=Areas[i];
+        string label=a.Quarter>=0 ? $"Block {a.Members[0]}  ·  Quarter {a.Quarter+1}/4"
+            : a.Members.Length==1 ? $"Block {a.Members[0]}"
+            : $"{a.Side/SimConstants.BlockCells}×{a.Side/SimConstants.BlockCells}  ·  Blocks {string.Join(", ",a.Members)}";
+        string prefix=$"Block {i}";
+        return text.StartsWith(prefix,StringComparison.Ordinal)
+            ? $"{label}\nArea {i}"+text[prefix.Length..] : $"{label}\n{text}";
+    }
+
+    public string Describe(int i) => WithArea(i,DescribeSite(i));
+
+    private string DescribeSite(int i)
     {
         if (i < 0) return "";
         if (Parking && Plan.Parcels[i].Parking is { } p)
@@ -293,7 +309,11 @@ public partial class WorkAccessPanel : VBoxContainer
         _ => "Standard hiring"
     };
     // The last report describes history. It never selects the next forecast.
-    public void ResetHiring() => _hiring.Select(Array.IndexOf(HiringOptions, TurnSnapshot.DefaultHiring));
+    public void ResetHiring()
+    {
+        _hiring.Select(Array.IndexOf(HiringOptions, TurnSnapshot.DefaultHiring));
+        _adaptive.Visible = true;
+    }
     private EmploymentFeedback? _turn;
     private int? _turnYear;
     private readonly VBoxContainer _stock = new();
@@ -304,6 +324,8 @@ public partial class WorkAccessPanel : VBoxContainer
     private readonly OptionButton _skillMode = new();
     private Guid? _editing;
     public event Action? FeedbackRequested;
+    public event Action? AdaptiveRequested;
+    private readonly Button _adaptive = UiKit.MakeButton("Adaptive preview  ·  Experimental");
     public Func<int, BlockStock?>? StockAt;
     public event Action<Guid,double,double,double,double,QualificationMix>? EditStock;
     private readonly Label _status = UiKit.Body("", true);
@@ -354,7 +376,15 @@ public partial class WorkAccessPanel : VBoxContainer
             $"Queued capacity also limits hiring by road and signal capacity, allowing up to {TrafficSettings.Minutes} minutes of planned waiting per road or turn. " +
             "Spillback lets full roads block upstream turns. " +
             "Fractional hiring keeps a share of eligible matches while workers adjust their routes. The default uses up to 30 rounds.";
-        _hiring.ItemSelected += _ => HiringChanged?.Invoke();
+        AddChild(_adaptive);
+        _adaptive.TooltipText = "Pool neighbouring blocks and split dense blocks into quarters. " +
+            "Area estimates use fresh market histories for changed areas. Next turn recalculates on the original blocks.";
+        _adaptive.Pressed += () => AdaptiveRequested?.Invoke();
+        _hiring.ItemSelected += _ =>
+        {
+            _adaptive.Visible = HiringChoice == TurnSnapshot.DefaultHiring;
+            HiringChanged?.Invoke();
+        };
         _feedback.TooltipText = "Preview pay, shopping, departures and congestion. Next turn uses this preview if the city stays unchanged.";
         _feedback.Pressed += () => FeedbackRequested?.Invoke();
         AddChild(_basis);
@@ -555,19 +585,21 @@ public partial class WorkAccessPanel : VBoxContainer
         Changed?.Invoke();
     }
 
-    public void BeginFeedback(bool advance)
+    public void BeginFeedback(bool advance,bool adaptive=false)
     {
         InvalidatePlan();
         _saved.Disabled = true;
+        _adaptive.Disabled = true;
         _hiring.Disabled = true;
         _feedback.Text = "Cancel";
-        _status.Text = (advance ? "Advancing two years" : "Previewing employment") +
+        _status.Text = (advance ? "Advancing two years" : adaptive ? "Previewing adaptive grid" : "Previewing employment") +
             $" · {Method(HiringChoice.Mode, HiringChoice.Fractional)}…";
     }
 
     public void EndFeedback(string? failure)
     {
         _saved.Disabled = false;
+        _adaptive.Disabled = false;
         _hiring.Disabled = false;
         _feedback.Text = "Preview turn";
         if (failure != null) _status.Text = failure;
@@ -715,7 +747,7 @@ public partial class WorkAccessPanel : VBoxContainer
         _rentSize.Visible = layer==AccessLayer.AskingRent;
         HomeSize? size = _rentSize.Visible && _rentSize.Selected>0 ? (HomeSize)(_rentSize.Selected-1) : null;
         Map = new AccessMap(c!.Free, a, layer, _selected,_turn?.Census,size,_turn?.Growth)
-            { SelectedGate = _gate, Reserved = _turn?.ReservedShare, ReservedWait = _turn?.ReservedWait,
+            { Areas = _turn?.Areas, SelectedGate = _gate, Reserved = _turn?.ReservedShare, ReservedWait = _turn?.ReservedWait,
                 Delays=ShowDelays(a, c.Free, layer) };
         _hotSpots.Visible = Map.Roads;
         _worst.TooltipText = layer != AccessLayer.Pressure ? "" : c.Spillback != null
@@ -731,11 +763,15 @@ public partial class WorkAccessPanel : VBoxContainer
         if (_turn != null)
         {
             string mode = _turnYear is int year ? $"Turn {year}" : "Turn preview";
+            if (_turn.Areas is { } areas)
+                mode = $"Adaptive preview  ·  {areas.Length:N0} areas";
             if (_turn.NetworkMode!=NetworkMode.None) mode = Method(_turn.NetworkMode, _turn.Fractional) + "\n" + mode;
             else if (_turn.Fractional) mode += _turn.ShadowPricing ? " · Priced hiring" : " · Fractional";
             string passes = _turn.Rounds.Length == 1 ? "1 round" : $"{_turn.Rounds.Length} rounds";
             _status.Text = $"{mode}   ·   {passes}   ·   {StabilityStatus(_turn.Rounds[^1],_turn.Settled)}" +
                 $"\n{(_turn.Warm ? "Prior expectations" : "Free-flow start")}   ·   Jobs updated after hiring";
+            if (_turn.Areas!=null)
+                _status.Text += "\nNext turn recalculates on original blocks.";
             double far = _turn.Departures.Sum(d => d.TooFar);
             double cut = _turn.Departures.Sum(d => d.NoReturnPath);
             if (far+cut>0)
@@ -764,14 +800,16 @@ public partial class WorkAccessPanel : VBoxContainer
                 $"\nAt least {gap.Vacancies:N1} jobs would remain vacant even with instant travel.";
         }
         _site.Text = Map.Roads ? PressureDetails(c!) :
-            _selected < 0 ? "Select a block to inspect its estimates or edit occupancy." :
+            _selected < 0 ? (Map.Areas==null ? "Select a block to inspect its estimates or edit occupancy."
+                : "Select an area to see its estimates and original blocks. Use Preview turn to edit occupancy.") :
             Map.Markets ? BusinessText.Block(_selected,a,Map.Growth!.Changes[_selected],layer) :
             Map.Parking ? Map.ParkingDetails(_selected) :
             Map.Development ? GrowthText.Block(_selected,_turn!.Growth!.Changes[_selected]) :
             layer==AccessLayer.LandValue ? LandText.Block(_selected,_turn!) :
             Map.Renting ? RentText.Block(_selected,_turn!.Census![_selected]) :
             housing ? HousingText.Block(_selected,_turn!.Census![_selected]) : Details(a, _selected);
-        _stock.Visible = !Map.Roads && _selected >= 0;
+        _site.Text = Map.WithArea(_selected,_site.Text);
+        _stock.Visible = _turn?.Areas==null && !Map.Roads && _selected >= 0;
         if (_stock.Visible) ShowStock();
         _note.Text = "Worker departures require an infeasible commute to every compatible job. The road map shows the last matching round. The final check uses the resulting trips. " +
             (c?.Spillback == null ? "Spillback is omitted." :
@@ -887,7 +925,7 @@ public partial class WorkAccessPanel : VBoxContainer
                 $"Full means another hire could exceed the {TrafficSettings.Minutes} min wait limit. Select a road to inspect peak planned waits.",
             AccessLayer.Reservations => "Peak work reservations on a road or its busiest turn. Full means no spare work capacity in at least one period.",
             AccessLayer.FromHome or AccessLayer.ToWork =>
-                $"Daily round trip {(map.Employers ? "to" : "from")} block {_selected}. White dots mark {(map.Employers ? "homes" : "jobs")}.",
+                $"Daily round trip {(map.Employers ? "to" : "from")} {(map.Areas==null ? "block" : "area")} {_selected}. White dots mark {(map.Employers ? "homes" : "jobs")}.",
             AccessLayer.TimeChange => "Colors show the change in residents’ mean daily commute. Arrows rank total extra time vs. free flow for the same trips.",
             AccessLayer.Change => "Change in jobs within 90 minutes compared with free flow. Green means gains.",
             AccessLayer.Workers => "Workers who can commute here. The scale ends at the largest worker pool. White dots mark homes.",

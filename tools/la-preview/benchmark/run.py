@@ -19,16 +19,46 @@ def instrument(name, replacements):
     (out / name).write_text(code, encoding="utf-8")
 
 instrument("TrafficDemand.cs", [
-    ("proposals.Clear();", 'var probeStart=System.Diagnostics.Stopwatch.GetTimestamp();\n            proposals.Clear();'),
-    ("Proposals(iteration,proposals.Count);", """Probe.OfferTime+=System.Diagnostics.Stopwatch.GetElapsedTime(probeStart).TotalSeconds;
-            Proposals(iteration,proposals.Count);
+    ("                if (sum <= 0d)\n                    continue;\n                if (direct)",
+     """                if (iteration==0 && offers!=null && Probe.AuditTier)
+                    Probe.AuditRow(origin,remainingJobs,allowed,cost,tau,weights);
+                if (sum <= 0d)
+                    continue;
+                if (direct)"""),
+    ("proposals.Start();", 'var probeStart=System.Diagnostics.Stopwatch.GetTimestamp();\n            proposals.Start();'),
+    ("Proposals(iteration,proposalCount);", """Probe.OfferTime+=System.Diagnostics.Stopwatch.GetElapsedTime(probeStart).TotalSeconds;
+            Proposals(iteration,proposalCount);
             probeStart=System.Diagnostics.Stopwatch.GetTimestamp();"""),
+    ("        var recovered = repair", """        var exchangeStart=System.Diagnostics.Stopwatch.GetTimestamp();
+        var recovered = repair"""),
+    ("        if (granted!=null)", """        Probe.ExchangeTime+=System.Diagnostics.Stopwatch.GetElapsedTime(exchangeStart).TotalSeconds;
+        var finishStart=System.Diagnostics.Stopwatch.GetTimestamp();
+        if (granted!=null)"""),
+    ("        return new Allocation(assigned, unmatched, residual, remainingJobs, byOrigin, recovered);",
+     """        Probe.FinishTime+=System.Diagnostics.Stopwatch.GetElapsedTime(finishStart).TotalSeconds;
+        return new Allocation(assigned, unmatched, residual, remainingJobs, byOrigin, recovered);"""),
     ("if (accepted <= Tolerance)", """Probe.AcceptTime+=System.Diagnostics.Stopwatch.GetElapsedTime(probeStart).TotalSeconds;
             if (accepted <= Tolerance)""")
 ])
 instrument("FractionalHiring.cs", [
     ("bool retryRoads=Clearing", 'Probe.Mark("first job allocation");\n        bool retryRoads=Clearing'),
-    ("if (Clearing && Corridors!.Refill(retry", 'Probe.Mark("retry job allocation");\n            if (Clearing && Corridors!.Refill(retry')
+    ("if (retryRoads) Review(fill);", 'if (Clearing) Probe.Mark("first road check");\n        if (retryRoads) Review(fill);'),
+    ("if (Clearing && Corridors!.Refill(retry,site,token,bids)) Review(retry);", """Probe.Mark("retry job allocation");
+            bool retryCut=Clearing && Corridors!.Refill(retry,site,token,bids);
+            if (Clearing) Probe.Mark("retry road check");
+            if (retryCut) Review(retry);""")
+])
+instrument("CorridorBudget.cs", [
+    ("var offers=_back.Offers(bids,token);", 'Probe.Mark("merge and work costs");\n        var offers=_back.Offers(bids,token);\n        Probe.Mark("corridor offers");'),
+    ("Array.Fill(_out.Grant,1);", 'Probe.Mark("corridor proposed loads");\n        Array.Fill(_out.Grant,1);'),
+    ("double Accept(int h,int j,double w)", 'Probe.Mark("corridor limits");\n        double Accept(int h,int j,double w)'),
+    ("offers=_back.Offers(bids,token,Accept);", 'offers=_back.Offers(bids,token,Accept);\n        Probe.Mark("corridor accepted offers");'),
+    ("Array.Copy(_out.Load,_usedOut,_service.Length);", 'Probe.Mark("corridor accepted loads");\n        Array.Copy(_out.Load,_usedOut,_service.Length);'),
+    ("bool constrained=false;", 'Probe.Mark("refill requests");\n        bool constrained=false;'),
+    ("if (!constrained)", 'Probe.Mark("refill limits");\n        if (!constrained)'),
+    ("private void Commit(CancellationToken token)\n    {",
+     'private void Commit(CancellationToken token)\n    {\n        Probe.Mark("refill grants and reload");'),
+    ("Refresh(token);", 'Probe.Mark("refill bids and loads");\n        Refresh(token);')
 ])
 instrument("TrafficGraph.cs", [
     ("var accesses = new List<(int Parcel, double X, double Y)>();",
@@ -44,40 +74,31 @@ instrument("TrafficGraph.cs", [
 ])
 instrument("EmploymentFeedback.cs", [
     ("return Solve(graph, parcels,", 'Probe.Mark("build graph");\n        return Solve(graph, parcels,'),
-    ("outward = new double[n][];", """Probe.BeforeMatrices(graph,parcels,settings,token);
-            outward = new double[n][];"""),
+    ("homeward = TravelTable.Create(n);", 'Probe.BeforeMatrices(graph,parcels,settings,token);\n            homeward = TravelTable.Create(n);'),
     ("routes = new AccessRoutes(graph,", 'Probe.Mark("travel matrices");\n            routes = new AccessRoutes(graph,'),
+    ('Checkpoint("departures and parking");', 'Checkpoint("departures and parking");\n        Probe.AuditFreeTable(homeward,"screening",token);'),
+    ('Checkpoint("free assignment");', 'Checkpoint("free assignment");\n        Probe.AuditFreeTable(homeward,"free assignment",token);'),
+    ('Checkpoint("network setup");', 'Checkpoint("network setup");\n        Probe.AuditFreeTable(homeward,"network setup",token);'),
+    ("if (stocks!=null) opening=free.OpenMarket(start.Out,start.Back,stocks,token);",
+     """Probe.CheckOpening(free,start.Out,start.Back,warm,token);
+            if (stocks!=null) opening=free.OpenMarket(start.Out,start.Back,stocks,token);"""),
     ("var outcomes=monitor.Observe(current,network!,pressure,ages!,exits,token);",
      'var outcomes=monitor.Observe(current,network!,pressure,ages!,exits,token);\n                Probe.Mark("economic monitor");')
 ])
 instrument("AccessRoutes.cs", [
-    ("for (int d = 0; d < _policies.Length; d++)", """Probe.Mark("junctions");
-        if (Probe.Sampling)
-        {
-            // Independent memory diagnostic only. Never return incomplete routes to Solve.
-            int count=Math.Min(_policies.Length,256);
-            long bytes=0;
-            for (int i=0;i<count;i++)
-            {
-                int destination=(int)((i+0.5)*_policies.Length/count);
-                var p=Compile(destination,null,null);
-                bytes+=4L*(p.Order.Length+p.Offset.Length+p.Edge.Length)+8L*p.Share.Length;
-            }
-            Probe.SampleDone(count,bytes,_policies.Length);
-            throw new Probe.InsufficientMemory();
-        }
-        for (int d = 0; d < _policies.Length; d++)"""),
-    ("var search = g.Route(destination, towardOrigin: true);", """var search = g.Route(destination, towardOrigin: true);
-        if (Probe.Sampling)
-        {
-            Probe.Mark("sample route search");
-            double sum=0;
-            for (int h=0;h<g.Gates.Length;h++) sum+=g.TimeTo(search,h);
-            GC.KeepAlive(sum);
-            Probe.Mark("sample times without matrix writes");
-        }"""),
-    ("return new Policy(order, offset, edge, share);", """if (Probe.Sampling) Probe.Mark("sample policy compilation");
-        return new Policy(order, offset, edge, share);""")
+    ("var distance=workspace.Search.To(g.Gates[destination]);",
+     "long routeTick=System.Diagnostics.Stopwatch.GetTimestamp(); var distance=workspace.Search.To(g.Gates[destination]); Probe.RouteTime(ref routeTick,0);"),
+    ("Array.Sort(workspace.Keys,order);",
+     "Array.Sort(workspace.Keys,order); Probe.RouteTime(ref routeTick,1);"),
+    ("var best=workspace.Best;",
+     "Probe.RouteTime(ref routeTick,2); var best=workspace.Best;"),
+    ("_packed.Save(destination,order,reachable);",
+     "Probe.RouteTime(ref routeTick,3); _packed.Save(destination,order,reachable); Probe.RouteTime(ref routeTick,4);"),
+    ("_direct![destination]=direct.Finish(order.AsSpan(0,reachable));",
+     "_direct![destination]=direct.Finish(order.AsSpan(0,reachable)); Probe.RouteTime(ref routeTick,5);"),
+    ("Compile(d,outward,homeward,workspace);", """if (d%512==0) Probe.Progress(d,PackedBytes);
+                Compile(d,outward,homeward,workspace);
+                if (d+1==_policies.Length) Probe.Progress(d+1,PackedBytes);""")
 ])
 files = [p for folder in (model,root/"src"/"Io") for p in folder.rglob("*.cs")]
 digest = hashlib.sha256()

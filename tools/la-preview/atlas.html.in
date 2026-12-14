@@ -13,6 +13,7 @@
 <footer><span id="key"></span><span>Scroll to zoom · Drag to move · Click to inspect</span></footer></section>
 <aside><div class="kicker">MEGABLOCK &nbsp; / &nbsp; PLACEMENT STUDY</div>
 <h1>Los Angeles 2019</h1>
+<p><a href="quadtree.html">Explore quadtree groups and travel times</a></p>
 <label for="pass" class="muted">Compare placement rules</label>
 <select id="pass" style="width:100%;margin:5px 0 10px"><option>Revised · 17 designs</option><option>Revised · original 14 designs</option><option>First pass · original 14 designs</option></select>
 <label for="cut" class="muted">Keep a tile if either minimum is met</label>

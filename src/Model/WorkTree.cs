@@ -1,40 +1,170 @@
+using System.IO.MemoryMappedFiles;
 namespace Megablock;
 
 /// <summary>A destination tree in directed link space. Shared suffixes make
 /// loading, pricing and finding the tightest grant linear in tree size.</summary>
 internal sealed class WorkTree
 {
-    internal readonly int[] Entry;
-    private readonly record struct Step(int Road,int Next,int Turn,int Suffix);
-    private readonly Step[] _steps;
-    private readonly int[] _start;
-
-    internal WorkTree(AccessRoutes routes, int[] entry, int[] next, int[] order)
+    // Large graphs retain only road and suffix index per step. The next
+    // road and turn are determined by those two fields. Pack many immutable
+    // trees in each mapping to avoid one file handle per destination.
+    internal sealed class Storage
     {
-        Entry = entry;
-        _steps = new Step[order.Length];
-        for (int i=0;i<order.Length;i++)
+        private MemoryMappedViewAccessor? _page;
+        private long _end;
+        private long[] _words=[];
+        internal long[] Buffer(int count)
         {
-            int l=order[i], exit=next[l];
-            // The temporary next array becomes a link-to-step index as
-            // each suffix is finalized in destination-first order.
-            _steps[i] = new(l,exit,routes.Movement(l,exit),exit<0 ? -1 : next[exit]);
-            next[l]=i;
+            if (_words.Length<count) _words=new long[Math.Max(count,2*_words.Length)];
+            return _words;
         }
-        _start=new int[entry.Length];
-        for(int i=0;i<entry.Length;i++) _start[i]=entry[i]<0 ? -1 : next[entry[i]];
+        internal (MemoryMappedViewAccessor Page,long Offset) Allocate(long bytes)
+        {
+            if (_page==null || bytes>_page.Capacity-_end)
+            {
+                _page=TravelTable.Map(Math.Max(64L<<20,bytes));
+                _end=0;
+            }
+            long start=_end;
+            _end+=bytes;
+            return (_page,start);
+        }
     }
 
-    // Sparse refill visits only paths with a bid. Read the tightest
-    // grant or add the branch's weighted volume, without a path copy.
-    internal double Bid(int origin,double vehicles,double[] load,double[] grant)
+    private readonly record struct Step(int Road,int Next,int Turn,int Suffix);
+    private readonly Step[]? _steps;
+    private readonly int[]? _start;
+    private readonly AccessRoutes _routes;
+    private readonly MemoryMappedViewAccessor? _page;
+    private readonly long _first,_origins;
+    private readonly int _count;
+
+    internal WorkTree(AccessRoutes routes, int[] entry, int[] next, ReadOnlySpan<int> order, Storage? storage=null)
+    {
+        _routes=routes;
+        _count=order.Length;
+        if (storage==null)
+        {
+            _steps=new Step[_count];
+            _start=new int[entry.Length];
+        }
+        else
+        {
+            (_page,_first)=storage.Allocate(8L*_count+4L*entry.Length);
+            _origins=_first+8L*_count;
+        }
+        var words=storage?.Buffer(_count);
+        for (int i=0;i<order.Length;i++)
+        {
+            int l=order[i], exit=next[l], suffix=exit<0 ? -1 : next[exit];
+            if (_page==null) _steps![i]=new(l,exit,routes.Movement(l,exit),suffix);
+            else words![i]=((long)suffix<<32)|(uint)l;
+            next[l]=i;
+        }
+        for(int i=0;i<entry.Length;i++)
+        {
+            int start=entry[i]<0 ? -1 : next[entry[i]];
+            if (_page==null) _start![i]=start;
+            else entry[i]=start;
+        }
+        if (_page!=null)
+        {
+            if (_count>0) _page.WriteArray(_first,words!,0,_count);
+            if (entry.Length>0) _page.WriteArray(_origins,entry,0,entry.Length);
+        }
+    }
+
+    private int Start(int h) => _page==null ? _start![h] : _page.ReadInt32(_origins+4L*h);
+    private int Road(int i) => _page==null ? _steps![i].Road : (int)_page.ReadInt64(_first+8L*i);
+    internal int Entry(int h)
+    {
+        int i=Start(h);
+        return i>=0 ? Road(i) : -1;
+    }
+    private Step At(int i)
+    {
+        if (_page==null) return _steps![i];
+        long word=_page.ReadInt64(_first+8L*i);
+        int l=(int)word,suffix=(int)(word>>32);
+        int exit=suffix<0 ? -1 : Road(suffix);
+        return new(l,exit,_routes.Movement(l,exit),suffix);
+    }
+
+    // A small tree serves the same bids across both refill sweeps, all
+    // tiers and all rounds. Flatten its road IDs once if they fit the
+    // direction's budget. Movements are not part of this road-only test.
+    internal sealed class Paths(int[] offset,int[] roads)
+    {
+        internal ReadOnlySpan<int> From(int h) => roads.AsSpan(offset[h],offset[h+1]-offset[h]);
+    }
+
+    internal Paths? CachePaths(ref int remaining)
+    {
+        if (_start==null || remaining<_start.Length+1) return null;
+        var offset=new int[_start.Length+1];
+        int length=0;
+        for (int h=0;h<_start.Length;h++)
+        {
+            for (int i=_start[h];i>=0;i=_steps![i].Suffix)
+                if (++length>remaining-offset.Length) return null;
+            offset[h+1]=length;
+        }
+        remaining-=length+offset.Length;
+        var roads=new int[length];
+        int p=0;
+        foreach (int start in _start)
+            for (int i=start;i>=0;i=_steps![i].Suffix) roads[p++]=_steps![i].Road;
+        return new(offset,roads);
+    }
+
+    // Refill visits all jobs at a home consecutively. In the return
+    // direction they share the same destination tree. Bulk-read its steps
+    // once after repeated use, retaining just one tree per route branch.
+    internal sealed class Cursor
+    {
+        private WorkTree? _tree;
+        private int _hits;
+        private long[] _words=[];
+        internal long[]? Read(WorkTree tree)
+        {
+            if (_tree!=tree)
+            {
+                _tree=tree;
+                _hits=0;
+            }
+            if (++_hits<16) return null;
+            if (_hits==16)
+            {
+                if (_words.Length<tree._count) _words=new long[Math.Max(tree._count,2*_words.Length)];
+                tree._page!.ReadArray(tree._first,_words,0,tree._count);
+            }
+            return _words;
+        }
+    }
+
+    internal double Bid(int origin,double vehicles,double[] load,double[] grant,List<int>? trace=null,
+        Cursor? cursor=null)
     {
         double ratio=1;
-        for (int i=_start[origin];i>=0;i=_steps[i].Suffix)
+        int i=Start(origin);
+        if (i<0) return ratio;
+        var words=_page!=null ? cursor?.Read(this) : null;
+        while (i>=0)
         {
-            int l=_steps[i].Road;
-            if (vehicles>0) load[l]+=vehicles;
-            else ratio=Math.Min(ratio,grant[l]);
+            int l;
+            if (_page==null) { var step=_steps![i]; l=step.Road; i=step.Suffix; }
+            else
+            {
+                long word=words!=null ? words[i] : _page.ReadInt64(_first+8L*i);
+                l=(int)word;
+                i=(int)(word>>32);
+            }
+            if (trace==null) load[l]+=vehicles;
+            else
+            {
+                trace.Add(l);
+                ratio=Math.Min(ratio,grant[l]);
+            }
         }
         return ratio;
     }
@@ -42,9 +172,10 @@ internal sealed class WorkTree
     internal bool Path(int origin,double[] spare,List<int> path)
     {
         path.Clear();
-        for(int i=_start[origin];i>=0;i=_steps[i].Suffix)
+        for(int i=Start(origin);i>=0;)
         {
-            var s=_steps[i];
+            var s=At(i);
+            i=s.Suffix;
             if(spare[s.Road]<=0 || (s.Turn>=0 && spare[s.Turn]<=0)) return false;
             path.Add(s.Road);
             if(s.Turn>=0) path.Add(s.Turn);
@@ -55,7 +186,7 @@ internal sealed class WorkTree
     // One bounded detour search per active destination and peak. The cost
     // of a turn depends on both links, so a node-only reverse search can
     // incorrectly discard the best legal continuation.
-    internal static WorkTree Detour(AccessRoutes routes, int d, double[] costs, CancellationToken token)
+    internal static WorkTree Detour(AccessRoutes routes, int d, double[] costs, CancellationToken token,Storage? storage=null)
     {
         var g = routes.Graph;
         var distance = new double[routes.Links];
@@ -108,14 +239,14 @@ internal sealed class WorkTree
         }
         int keep=0;
         for (int i=0;i<count;i++) if (used[order[i]]) order[keep++]=order[i];
-        Array.Resize(ref order,keep);
-        return new(routes,entry,next,order);
+        return new(routes,entry,next,order.AsSpan(0,keep),storage);
     }
 
     internal void Fold(double[] values,double[] scratch,bool minimum)
     {
-        foreach (var s in _steps)
+        for (int i=0;i<_count;i++)
         {
+            var s=At(i);
             double v = values[s.Road];
             if (s.Turn>=0) v = minimum ? Math.Min(v,values[s.Turn]) : v+values[s.Turn];
             if (s.Next>=0) v = minimum ? Math.Min(v,scratch[s.Next]) : v+scratch[s.Next];
@@ -125,9 +256,9 @@ internal sealed class WorkTree
 
     internal void Push(double[] scratch, double[] loads, Action<int,int,double>? turns)
     {
-        for (int i=_steps.Length-1;i>=0;i--)
+        for (int i=_count-1;i>=0;i--)
         {
-            var s=_steps[i];
+            var s=At(i);
             double v=scratch[s.Road];
             if (v<=0) continue;
             scratch[s.Road]=0;

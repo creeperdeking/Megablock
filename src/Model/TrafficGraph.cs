@@ -31,13 +31,26 @@ public readonly record struct TrafficParcel(
         return Math.Max(0, Population) * share;
     }
 
+    // Sparse merged areas have holes. Only member squares count as land.
+    internal (int X,int Y)[]? Footprint { get; init; }
+    internal IEnumerable<TrafficParcel> Pieces()
+    {
+        if (Footprint==null) { yield return this; yield break; }
+        foreach (var tile in Footprint)
+            yield return this with { X=tile.X,Y=tile.Y,Width=SimConstants.BlockCells,
+                Height=SimConstants.BlockCells,Footprint=null };
+    }
+
     public static int Find(TrafficParcel[] parcels, double x, double y)
     {
         for (var i = parcels.Length - 1; i >= 0; i--)
         {
             var p = parcels[i];
             if (x >= p.X && y >= p.Y && x < p.X + p.Width && y < p.Y + p.Height)
-                return i;
+            {
+                if (p.Footprint==null || p.Pieces().Any(b=>x>=b.X && y>=b.Y && x<b.X+b.Width && y<b.Y+b.Height))
+                    return i;
+            }
         }
         return -1;
     }
@@ -104,12 +117,17 @@ public sealed class BoulevardGraph
     public int[][] Incoming { get; }
     public ParcelGate[] Gates { get; }
 
-    public RouteSearch Route(int parcel, bool towardOrigin)
+    internal BoulevardGraph WithGates(ParcelGate[] gates) => new(Nodes,Links,Outgoing,Incoming,gates);
+
+    public RouteSearch Route(int parcel,bool towardOrigin) =>
+        Route(parcel,towardOrigin,new double[Nodes.Length],new PriorityQueue<int,double>());
+
+    internal RouteSearch Route(int parcel,bool towardOrigin,double[] distance,PriorityQueue<int,double> queue,
+        double limit = double.PositiveInfinity)
     {
-        var count = Nodes.Length;
-        var distance = new double[count];
-        Array.Fill(distance, double.PositiveInfinity);
-        var queue = new PriorityQueue<int, double>();
+        var count=Nodes.Length;
+        Array.Fill(distance,double.PositiveInfinity);
+        queue.Clear();
         if (parcel >= 0 && parcel < Gates.Length)
         {
             var seed = Gates[parcel].ConnectorSeconds;
@@ -135,7 +153,7 @@ public sealed class BoulevardGraph
                     continue;
                 var next = towardOrigin ? edge.From : edge.To;
                 var time = soFar + edge.TimeSeconds;
-                if (time >= distance[next])
+                if (time > limit || time >= distance[next])
                     continue;
                 distance[next] = time;
                 queue.Enqueue(next, time + next * 1e-9);
@@ -278,14 +296,16 @@ public sealed class BoulevardGraph
 
         highways?.Append(nodes,links,At);
 
+        // Accesses were appended in parcel order, including gaps for
+        // invalid parcels. Consume each once.
+        int cursor=0;
         var gates = new ParcelGate[parcels.Count];
         for (var index = 0; index < parcels.Count; index++)
         {
             var nodesHere = new List<int>();
-            foreach (var access in accesses)
+            while (cursor<accesses.Count && accesses[cursor].Parcel==index)
             {
-                if (access.Parcel != index)
-                    continue;
+                var access=accesses[cursor++];
                 var key = ((long)Math.Round(access.X * 1000d), (long)Math.Round(access.Y * 1000d));
                 if (indexOf.TryGetValue(key, out var node) && !nodesHere.Contains(node))
                     nodesHere.Add(node);

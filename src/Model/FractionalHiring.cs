@@ -3,7 +3,7 @@ namespace Megablock;
 
 /// <summary>State local to one economic solve. Each tier uses Market.Hire's
 /// fixed office / ordinary slot order, before merging sites for road demand.</summary>
-internal sealed partial class FractionalHiring
+internal sealed partial class FractionalHiring : IDisposable
 {
     // Test-only observers. Calls are omitted from game builds.
     static partial void Checkpoint(string stage);
@@ -50,6 +50,64 @@ internal sealed partial class FractionalHiring
     private sealed class Tier
     {
         internal Flow[][]? Rows;
+        internal (int Destination,double Workers)[][]? Initial;
+        internal WorkRowFile? File;
+        private readonly List<(int Home,int Index,Bracket Range)> _ranges=new();
+
+        internal void Save(int n,CancellationToken token)
+        {
+            File??=new WorkRowFile(n);
+            File.Reset();
+            _ranges.Clear();
+            (int,double)[] buffer=[];
+            for (int h=0;h<n;h++)
+            {
+                token.ThrowIfCancellationRequested();
+                if (Initial!=null)
+                {
+                    File.Append(h,Initial[h]);
+                    continue;
+                }
+                var row=Rows![h];
+                if (buffer.Length<row.Length) buffer=new (int,double)[Math.Max(row.Length,2*buffer.Length)];
+                for (int i=0;i<row.Length;i++)
+                {
+                    buffer[i]=(row[i].Slot,row[i].Amount);
+                    if (row[i].Range is {} range) _ranges.Add((h,i,range));
+                }
+                File.Append(h,buffer.AsSpan(0,row.Length));
+                Rows[h]=[];
+            }
+            Initial=null;
+            Rows=null;
+        }
+
+        internal void Restore(int n,CancellationToken token)
+        {
+            if (File==null) return;
+            Rows=new Flow[n][];
+            for (int h=0;h<n;h++)
+            {
+                token.ThrowIfCancellationRequested();
+                var input=File.Read(h);
+                var row=Rows[h]=new Flow[input.Length];
+                for (int i=0;i<row.Length;i++) row[i]=new(input[i].Destination,input[i].Workers);
+            }
+            foreach (var (h,i,range) in _ranges) Rows[h][i]=Rows[h][i] with { Range=range };
+            _ranges.Clear();
+        }
+    }
+
+    // Only the active tier needs editable history. The opening can write
+    // directly from the pay-adjusted offer rows before Market merges sites.
+    internal void FinishTier(int n,CancellationToken token)
+    {
+        if (Corridors!=null && TravelTable.Large(n)) _tiers[_tier-1].Save(n,token);
+    }
+
+    public void Dispose()
+    {
+        foreach (var tier in _tiers) tier.File?.Dispose();
     }
 
     private static Flow Trial(Flow prior, double raw, double step)
@@ -89,7 +147,14 @@ internal sealed partial class FractionalHiring
     // accepted quantities in next round's history. Dormant brackets follow.
     internal void Reconcile(int h,(int Destination,double Workers)[] accepted)
     {
-        var row=_tiers[_tier-1].Rows![h];
+        var tier=_tiers[_tier-1];
+        if (tier.Initial!=null)
+        {
+            // Accept updates the original array before filtering zero grants.
+            if (!ReferenceEquals(tier.Initial[h],accepted)) throw new InvalidOperationException("Hiring history mismatch.");
+            return;
+        }
+        var row=tier.Rows![h];
         for (int i=0;i<accepted.Length;i++)
         {
             if (row[i].Slot!=accepted[i].Destination) throw new InvalidOperationException("Hiring history mismatch.");
@@ -103,6 +168,7 @@ internal sealed partial class FractionalHiring
     {
         var tier = _tiers[_tier++];
         int n = workers.Length, m = capacities.Length;
+        tier.Restore(n,token);
         var rows = tier.Rows;
         if (rows == null)
         {
@@ -110,7 +176,9 @@ internal sealed partial class FractionalHiring
             // cut quantities whose own demand made the commute infeasible.
             var initial = TrafficDemand.AllocateCapacity(workers,capacities,eligible,cost,tau,token,repair:true,priority,bids);
             AllocationStep(initial.Residual,null);
-            tier.Rows = initial.ByOrigin.Select(row => row.Select(p => new Flow(p.Destination,p.Workers)).ToArray()).ToArray();
+            if (Corridors!=null && TravelTable.Large(n))
+                tier.Initial=((int,double)[][])initial.ByOrigin.Clone();
+            else tier.Rows = initial.ByOrigin.Select(row => row.Select(p => new Flow(p.Destination,p.Workers)).ToArray()).ToArray();
             return initial;
         }
 
@@ -176,6 +244,7 @@ internal sealed partial class FractionalHiring
         {
             double scale = Scale(workers[h],byHome[h]);
             var row = rows[h];
+            bids?.Reserve(h,row.Length);
             for (int i=0; i<row.Length; i++)
             {
                 var p = row[i];

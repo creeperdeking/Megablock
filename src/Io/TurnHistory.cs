@@ -198,25 +198,21 @@ public sealed class TurnHistory
         using var stream = Required(zip, "seconds.bin").Open();
         using var reader = new BinaryReader(stream);
         if (reader.ReadInt32() != n) throw new InvalidDataException("Invalid travel table.");
-        double[][] Matrix()
+        TravelTable Matrix()
         {
-            var rows = new double[n][];
-            for (int h = 0; h < n; h++)
+            var rows=TravelTable.Create(n);
+            var buffer=new double[n];
+            for (int h=0;h<n;h++)
             {
                 token.ThrowIfCancellationRequested();
-                rows[h] = new double[n];
-                if (BitConverter.IsLittleEndian) stream.ReadExactly(MemoryMarshal.AsBytes(rows[h].AsSpan()));
-                else for (int j = 0; j < n; j++) rows[h][j] = reader.ReadDouble();
+                if (BitConverter.IsLittleEndian) stream.ReadExactly(MemoryMarshal.AsBytes(buffer.AsSpan()));
+                else for (int j=0;j<n;j++) buffer[j]=reader.ReadDouble();
+                rows.SetRow(h,buffer);
             }
             return rows;
         }
-        var outward = Matrix();
-        var back = new double[n][];
-        for (int h = 0; h < n; h++)
-        {
-            back[h] = new double[n];
-            for (int j = 0; j < n; j++) back[h][j] = outward[j][h];
-        }
+        var outward=Matrix();
+        var back=outward.Transpose();
         var free = new WorkAccess(r.Free, r.Parcels, settings, graph, outward, back);
         var congestion = new CongestionEstimate(free, r.Congestion);
         var blocks = outcome.Placements.Select(p => p.Stock?.Last ??

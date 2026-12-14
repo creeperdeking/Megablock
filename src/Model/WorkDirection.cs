@@ -11,20 +11,36 @@ public enum NetworkMode
 /// only for destinations with jobs (AM) or resident workers (PM).</summary>
 internal sealed class WorkDirection
 {
-    internal struct Leg
+    // Five binary64 values per direction. Reservation methods alone need
+    // the last four fields. Large rows can be paged without rounding costs.
+    internal readonly struct Leg(TravelTable.Row values,System.Collections.BitArray flags,int slot,int stride)
     {
-        internal double Direct, Detour, Share, Offered, Reserved, ViaDetour, Ratio, GrantedShare;
-        internal bool CanSplit, HasRoom;
-        internal double Response;
-        internal readonly double Time => Direct+(Detour-Direct)*Share;
+        private readonly int _offset=slot*stride;
+        internal double Direct { get=>values[_offset+0]; set=>values[_offset+0]=value; }
+        internal double Detour { get=>values[_offset+1]; set=>values[_offset+1]=value; }
+        internal double Share { get=>values[_offset+2]; set=>values[_offset+2]=value; }
+        internal double Offered { get=>values[_offset+5]; set=>values[_offset+5]=value; }
+        internal double Ratio { get=>values[_offset+3]; set=>values[_offset+3]=value; }
+        internal double Response { get=>values[_offset+4]; set=>values[_offset+4]=value; }
+        internal double Reserved { get=>values[_offset+6]; set=>values[_offset+6]=value; }
+        internal double ViaDetour { get=>values[_offset+7]; set=>values[_offset+7]=value; }
+        internal double GrantedShare { get=>values[_offset+8]; set=>values[_offset+8]=value; }
+        internal bool CanSplit { get=>flags[slot*2]; set=>flags[slot*2]=value; }
+        internal bool HasRoom { get=>flags[slot*2+1]; set=>flags[slot*2+1]=value; }
+        internal double Time => Direct+(Detour-Direct)*Share;
     }
 
-    private sealed class Row(WorkTree direct,int count)
+    private sealed class Row(WorkTree direct,TravelTable.Row values,int count,int stride)
     {
         internal readonly WorkTree Direct=direct;
         internal WorkTree? Other;
-        internal readonly Leg[] Legs=new Leg[count];
+        internal WorkTree.Paths? Primary,Alternate;
+        internal bool TriedPrimary,TriedAlternate;
+        private readonly System.Collections.BitArray _flags=new(2*count);
+        internal Leg this[int slot] => new(values,_flags,slot,stride);
     }
+    private readonly bool _shared;
+    private readonly WorkTree.Storage? _storage;
     private readonly Row[] _rows;
     private readonly int[] _destinations, _origins;
     private readonly int[] _slot;
@@ -33,15 +49,107 @@ internal sealed class WorkDirection
     private readonly bool _back;
     private readonly TrafficParcel[] _sites;
     internal readonly double[] Load,Grant;
-    internal ref Leg Get(int h,int j) => ref _rows[_back?h:j].Legs[_slot[_back?j:h]];
+    internal Leg Get(int h,int j) => _rows[_back?h:j][_slot[_back?j:h]];
 
-    internal double Bid(int h,int j,double vehicles)
+    // Workplaces are already grouped by home. Write a single table in that
+    // order, then read it by column for the morning and by row for the return.
+    // Avoid dirtying both mapped leg tables for every assignment and reload.
+    private TravelTable? _offers;
+    internal TravelTable Offers(Employment matches,CancellationToken token,
+        Func<int,int,double,double>? grant=null)
+    {
+        if (!_back) throw new InvalidOperationException("Expected home destinations.");
+        _offers??=TravelTable.Rectangular(_destinations.Length,_origins.Length,_storage!=null);
+        var row=new double[_origins.Length];
+        for (int i=0;i<_destinations.Length;i++)
+        {
+            token.ThrowIfCancellationRequested();
+            int h=_destinations[i];
+            Array.Clear(row);
+            foreach (var (j,w) in matches.Workplaces[h])
+                row[_slot[j]]=grant==null ? w : grant(h,j,w);
+            _offers.SetRow(i,row);
+        }
+        return _offers;
+    }
+
+    // At most 16 MiB per direction for managed, repeatedly used paths.
+    // Large graphs retain shared suffixes and use bounded return readers.
+    private int _pathBudget=16*1024*1024/sizeof(int);
+    private readonly WorkTree.Cursor? _primaryReader,_alternateReader;
+
+    internal void Request(int h,int j,double vehicles)
     {
         var row=_rows[_back?h:j];
         int origin=_back?j:h;
-        double share=Get(h,j).Share;
-        double direct=share==1 ? 1 : row.Direct.Bid(origin,vehicles*(1-share),Load,Grant);
-        return share==0 ? direct : Math.Min(direct,row.Other!.Bid(origin,vehicles*share,Load,Grant));
+        double share=row[_slot[origin]].Share;
+        if (share!=1)
+        {
+            if (!row.TriedPrimary)
+            {
+                row.Primary=row.Direct.CachePaths(ref _pathBudget);
+                row.TriedPrimary=true;
+            }
+            double amount=vehicles*(1-share);
+            if (row.Primary!=null)
+                foreach (int l in row.Primary.From(origin)) Load[l]+=amount;
+            else row.Direct.Bid(origin,amount,Load,Grant,cursor:_primaryReader);
+        }
+        if (share!=0)
+        {
+            if (!row.TriedAlternate)
+            {
+                row.Alternate=row.Other!.CachePaths(ref _pathBudget);
+                row.TriedAlternate=true;
+            }
+            double amount=vehicles*share;
+            if (row.Alternate!=null)
+                foreach (int l in row.Alternate.From(origin)) Load[l]+=amount;
+            else row.Other!.Bid(origin,amount,Load,Grant,cursor:_alternateReader);
+        }
+    }
+
+    // Both branches are borrowed until the next bid in this direction.
+    private readonly List<int> _primaryPath=new(),_alternatePath=new();
+    internal readonly ref struct RoadBid(ReadOnlySpan<int> primary,ReadOnlySpan<int> alternate,double share,double ratio)
+    {
+        internal RoadBid(ReadOnlySpan<int> path,int split,double share,double ratio)
+            : this(path[..split],path[split..],share,ratio) {}
+        private readonly ReadOnlySpan<int> _primary=primary;
+        private readonly ReadOnlySpan<int> _alternate=alternate;
+        private readonly double _share=share;
+        internal readonly double Ratio=ratio;
+        internal void Add(double[] load,double vehicles)
+        {
+            double a=vehicles*(1-_share),b=vehicles*_share;
+            foreach (int l in _primary) load[l]+=a;
+            foreach (int l in _alternate) load[l]+=b;
+        }
+    }
+
+    private ReadOnlySpan<int> Trace(WorkTree tree,WorkTree.Paths? paths,int origin,
+        List<int> scratch,WorkTree.Cursor? reader,scoped ref double ratio)
+    {
+        if (paths!=null)
+        {
+            var path=paths.From(origin);
+            foreach (int l in path) ratio=Math.Min(ratio,Grant[l]);
+            return path;
+        }
+        scratch.Clear();
+        ratio=Math.Min(ratio,tree.Bid(origin,0,Load,Grant,scratch,reader));
+        return System.Runtime.InteropServices.CollectionsMarshal.AsSpan(scratch);
+    }
+
+    internal RoadBid Bid(int h,int j)
+    {
+        var row=_rows[_back?h:j];
+        int origin=_back?j:h;
+        double share=row[_slot[origin]].Share;
+        double ratio=1;
+        var direct=share==1 ? default : Trace(row.Direct,row.Primary,origin,_primaryPath,_primaryReader,ref ratio);
+        var other=share==0 ? default : Trace(row.Other!,row.Alternate,origin,_alternatePath,_alternateReader,ref ratio);
+        return new(direct,other,share,ratio);
     }
 
     internal bool Path(int h,int j,bool detour,double[] spare,List<int> path)
@@ -51,20 +159,32 @@ internal sealed class WorkDirection
         return tree!=null && tree.Path(_back?j:h,spare,path);
     }
 
-    internal WorkDirection(AccessRoutes routes, int[] homes, int[] jobs, bool back,CancellationToken token,TrafficParcel[] sites)
+    internal WorkDirection(AccessRoutes routes, int[] homes, int[] jobs, bool back,CancellationToken token,TrafficParcel[] sites,WorkTree?[] direct,bool shared)
     {
         _sites=sites;
+        _shared=shared;
+        if (TravelTable.Large(sites.Length)) _storage=new();
         _routes=routes;
         _back=back;
+        if (back && _storage!=null)
+        {
+            _primaryReader=new();
+            _alternateReader=new();
+        }
         _origins=back?jobs:homes;
         _destinations=back?homes:jobs;
         _rows=new Row[routes.Graph.Gates.Length];
         _slot=new int[_rows.Length];
         for (int i=0;i<_origins.Length;i++) _slot[_origins[i]]=i;
+        int stride=shared?9:5;
+        var values=TravelTable.Rectangular(_destinations.Length,checked(stride*_origins.Length),TravelTable.Large(sites.Length));
+        Func<int,WorkTree>? tree=null;
+        int index=0;
         foreach (int d in _destinations)
         {
             token.ThrowIfCancellationRequested();
-            _rows[d]=new(routes.WorkTree(d),_origins.Length);
+            var path=direct[d]??=routes.Direct(d) ?? (tree??=routes.WorkTrees(_storage))(d);
+            _rows[d]=new(path,values[index++],_origins.Length,stride);
         }
         Load=new double[routes.Gates];
         Grant=new double[routes.Gates];
@@ -86,7 +206,9 @@ internal sealed class WorkDirection
         foreach (int d in _destinations)
         {
             token.ThrowIfCancellationRequested();
-            _rows[d].Other=WorkTree.Detour(_routes,d,costs,token);
+            _rows[d].Alternate=null;
+            _rows[d].TriedAlternate=false;
+            _rows[d].Other=WorkTree.Detour(_routes,d,costs,token,_storage);
         }
     }
 
@@ -116,7 +238,7 @@ internal sealed class WorkDirection
         }
     }
 
-    internal void Times(GateDelay[] delays, double[][] free, double[][]? target, bool update, CancellationToken token,
+    internal void Times(GateDelay[] delays, TravelTable free, TravelTable? target, bool update, CancellationToken token,
         bool coordinate=false)
     {
         var costs=Values(delays);
@@ -134,7 +256,7 @@ internal sealed class WorkDirection
                     int a=_back?d:h, b=_back?h:d;
                     double min=free[a][b];
                     if (!double.IsFinite(min)) continue;
-                    int l=tree.Entry[h];
+                    int l=tree.Entry(h);
                     double seconds=l<0 ? min : gates[h].ConnectorSeconds+gates[d].ConnectorSeconds+_scratch[l];
                     if (!double.IsFinite(seconds) || seconds<min-1e-6) throw new InvalidOperationException("Invalid route time.");
                     if (_sites[a].Parking!=null)
@@ -142,7 +264,7 @@ internal sealed class WorkDirection
                         var parking=BlockParking.Costs(_sites[a].Parking,_sites[b].Parking);
                         seconds+=_back ? parking.Back : parking.Out;
                     }
-                    ref var v=ref row.Legs[i];
+                    var v=row[i];
                     if (other) v.Detour=Math.Max(min,seconds);
                     else v.Direct=v.Detour=Math.Max(min,seconds);
                 }
@@ -150,9 +272,9 @@ internal sealed class WorkDirection
                 tree.Fold(_response!,_scratch,true);
                 for (int i=0;i<_origins.Length;i++)
                 {
-                    int l=tree.Entry[_origins[i]];
+                    int l=tree.Entry(_origins[i]);
                     double step=l<0 ? 1 : _scratch[l];
-                    ref var v=ref row.Legs[i];
+                    var v=row[i];
                     // Allow demand to leave a costly path. Only the current
                     // and newly preferred routes can gain traffic together.
                     if (!other) v.Response=step;
@@ -167,10 +289,10 @@ internal sealed class WorkDirection
             {
                 int h=_origins[i], a=_back?d:h,b=_back?h:d;
                 if (!double.IsFinite(free[a][b])) continue;
-                ref var v=ref row.Legs[i];
+                var v=row[i];
                 if (update)
                 {
-                    v.Offered=v.Reserved=v.ViaDetour=0;
+                    if (_shared) v.Offered=v.Reserved=v.ViaDetour=0;
                     v.Ratio=1;
                     if (!coordinate) v.Response=1;
                     // Damp the response to a cheaper path. Near ties retain
@@ -185,22 +307,27 @@ internal sealed class WorkDirection
 
     // Propagate the same shares in the proposal, reservation and price
     // sweeps. Primary and alternate trees can share roads and turns.
-    internal void Push(double vehicles,Action<int,int,double>? turns,CancellationToken token)
+    internal void Push(double vehicles,Action<int,int,double>? turns,CancellationToken token,TravelTable? offers=null)
     {
+        if (offers==null && !_shared) throw new InvalidOperationException("Missing work offers.");
+        var read=_back ? offers?.RowReader() : offers?.ColumnReader();
+        int destination=0;
         Array.Clear(Load);
         Array.Clear(_scratch);
         foreach (int d in _destinations)
         {
             token.ThrowIfCancellationRequested();
             var row=_rows[d];
+            var offered=read?.Invoke(destination++);
             void Sweep(WorkTree tree,bool other)
             {
                 for (int i=0;i<_origins.Length;i++)
                 {
-                    ref var v=ref row.Legs[i];
-                    if (v.Offered<=0) continue;
-                    int l=tree.Entry[_origins[i]];
-                    if (l>=0) _scratch[l]+=vehicles*v.Offered*(other?v.Share:1-v.Share);
+                    var v=row[i];
+                    double amount=offered==null ? v.Offered : offered[i];
+                    if (amount<=0) continue;
+                    int l=tree.Entry(_origins[i]);
+                    if (l>=0) _scratch[l]+=vehicles*amount*(row.Other==null ? 1 : other?v.Share:1-v.Share);
                 }
                 tree.Push(_scratch,Load,turns);
             }
@@ -222,8 +349,8 @@ internal sealed class WorkDirection
                 tree.Fold(Grant,_scratch,true);
                 for (int i=0;i<_origins.Length;i++)
                 {
-                    ref var v=ref row.Legs[i];
-                    int l=tree.Entry[_origins[i]];
+                    var v=row[i];
+                    int l=tree.Entry(_origins[i]);
                     double grant=l<0 || (other ? v.Share==0 : v.Share==1) ? 1 : _scratch[l];
                     if (remaining) v.HasRoom=grant>0 && (!other || v.HasRoom);
                     else v.Ratio=other ? Math.Min(v.Ratio,grant) : grant;
@@ -245,9 +372,9 @@ internal sealed class WorkDirection
                 tree.Fold(Grant,_scratch,true);
                 for (int i=0;i<_origins.Length;i++)
                 {
-                    int l=tree.Entry[_origins[i]];
+                    int l=tree.Entry(_origins[i]);
                     double ratio=l<0 ? 1 : _scratch[l];
-                    ref var v=ref row.Legs[i];
+                    var v=row[i];
                     if (other)
                     {
                         double take=v.Share*ratio;
@@ -269,8 +396,9 @@ internal sealed class WorkDirection
     internal void Reserve()
     {
         foreach (int d in _destinations)
-            foreach (ref var v in _rows[d].Legs.AsSpan())
+            for (int i=0;i<_origins.Length;i++)
             {
+                var v=_rows[d][i];
                 if (v.Offered>0)
                 {
                     v.Reserved+=v.Offered;
@@ -290,18 +418,18 @@ internal sealed class WorkDirection
             row.Direct.Fold(Grant,_scratch,true);
             for(int i=0;i<_origins.Length;i++)
             {
-                ref var v=ref row.Legs[i];
+                var v=row[i];
                 (v.Share,v.GrantedShare)=(v.GrantedShare,v.Share);
                 v.Offered=0;
-                int l=row.Direct.Entry[_origins[i]];
+                int l=row.Direct.Entry(_origins[i]);
                 v.Ratio=l<0 ? 1 : _scratch[l];
             }
             if (row.Other==null) continue;
             row.Other.Fold(Grant,_scratch,true);
             for(int i=0;i<_origins.Length;i++)
             {
-                ref var v=ref row.Legs[i];
-                int l=row.Other.Entry[_origins[i]];
+                var v=row[i];
+                int l=row.Other.Entry(_origins[i]);
                 double room=l<0 ? 1 : _scratch[l];
                 if (!v.CanSplit) { if(v.Share==1) v.Ratio=room; continue; }
                 if (v.Ratio==0 && room>0) v.Share=1;
@@ -311,9 +439,16 @@ internal sealed class WorkDirection
         }
     }
 
-    internal void ClearOffers()
+    internal void ClearOffers(CancellationToken token)
     {
         foreach(int d in _destinations)
-            foreach (ref var v in _rows[d].Legs.AsSpan()) v.Offered=0;
+        {
+            token.ThrowIfCancellationRequested();
+            for (int i=0;i<_origins.Length;i++)
+            {
+                var v=_rows[d][i];
+                v.Offered=0;
+            }
+        }
     }
 }

@@ -153,24 +153,28 @@ public static partial class TrafficDemand
         return parcels.ToArray();
     }
 
+    internal static double WorkTau(TrafficSettings settings) =>
+        settings.TauWorkSeconds > 0 ? settings.TauWorkSeconds : 1200d;
+
     internal static Allocation AllocateWorkers(
         double[] workforce,
         double[] jobs,
-        double[][] outward,
+        TravelTable outward,
         TrafficSettings settings,
         Func<int, int, bool> eligible,
-        CancellationToken cancellation = default, bool repair = false)
+        CancellationToken cancellation = default, bool repair = false, NeutralOffers? offers=null,bool deferSort=false)
     {
-        var tau = settings.TauWorkSeconds > 0 ? settings.TauWorkSeconds : 1200d;
+        var tau = WorkTau(settings);
         return AllocateCapacity(workforce, jobs, eligible,
-            (h,j) => outward[h][j], tau, cancellation, repair);
+            (h,j) => outward[h][j], tau, cancellation, repair,offers:offers,deferSort:deferSort);
     }
 
     // Same frozen proposal / acceptance rule for rectangular markets. The unit
     // of both margins must agree (workers for employment, visits for retail).
     internal static Allocation AllocateCapacity(double[] workforce, double[] jobs,
         Func<int,int,bool> allowed, Func<int,int,double> cost, double tau,
-        CancellationToken cancellation, bool repair, List<PriorityBid>? priority=null, PayBids? bids=null)
+        CancellationToken cancellation, bool repair, List<PriorityBid>? priority=null, PayBids? bids=null,
+        NeutralOffers? offers=null,bool deferSort=false)
     {
         var count = workforce.Length;
         var remainingWorkers = (double[])workforce.Clone();
@@ -193,96 +197,142 @@ public static partial class TrafficDemand
                 remainingJobs[k]-=take;
                 (granted??=new()).Add(new(h,k,take));
             }
-        var trips = new Dictionary<(int Origin, int Destination), double>();
+        var trips = new AssignmentRows(count,jobs.Length);
         // A qualification pass can visit the same search margins many times.
         // Reuse scratch, preserving proposal order and the frozen job snapshot.
-        var proposals = new List<(int Origin, int Destination, double Amount)>();
+        using var proposals = new ProposalBuffer();
         var weights = new List<(int Destination, double Weight)>(jobs.Length);
         var demand = new double[jobs.Length];
-        var jobSnapshot = new double[jobs.Length];
+        var factors = new double[jobs.Length];
+        var open=new int[jobs.Length];
+        var decay=bids==null ? null : new double[jobs.Length];
+        var proposed=bids==null ? null : new bool[count];
+        int OpenJobs()
+        {
+            int n=0;
+            for (int j=0;j<remainingJobs.Length;j++)
+                if (remainingJobs[j]>Tolerance) open[n++]=j;
+            return n;
+        }
         for (var iteration = 0; iteration < IterationLimit; iteration++)
         {
-            proposals.Clear();
+            proposals.Start();
+            bool direct=iteration==0 && (offers!=null || bids!=null);
+            int initialCount=0;
+            int vacancies=OpenJobs();
+            Array.Clear(demand);
             for (var origin = 0; origin < count; origin++)
             {
                 cancellation.ThrowIfCancellationRequested();
                 if (remainingWorkers[origin] <= Tolerance)
                     continue;
+                if (bids!=null && iteration>0)
+                {
+                    if (!proposed![origin] || vacancies==0) continue;
+                    int start=proposals.Pending.Count;
+                    bids.Repeat(origin,remainingJobs,remainingWorkers[origin],proposals.Pending);
+                    for (int k=start;k<proposals.Pending.Count;k++)
+                    {
+                        var p=proposals.Pending[k];
+                        demand[p.Destination]+=p.Amount;
+                    }
+                    proposals.FlushIfFull();
+                    continue;
+                }
                 weights.Clear();
                 var sum = 0d;
-                for (var destination = 0; destination < jobs.Length; destination++)
+                if (offers!=null && vacancies>0)
                 {
-                    if (remainingJobs[destination] <= Tolerance || !allowed(origin, destination))
-                        continue;
-                    var weight = Gravity(remainingJobs[destination], cost(origin,destination), tau);
-                    if (weight <= 0d)
-                        continue;
+                    foreach (var offer in offers.For(origin))
+                    {
+                        double available=remainingJobs[offer.Job];
+                        if (available<=Tolerance) continue;
+                        if (decay!=null) decay[offer.Job]=offer.Decay;
+                        double weight=available*offer.Decay;
+                        if (weight<=0) continue;
+                        weights.Add((offer.Job,weight));
+                        sum+=weight;
+                    }
+                }
+                else for (int slot=0;slot<vacancies;slot++)
+                {
+                    int destination=open[slot];
+                    if (!allowed(origin,destination)) continue;
+                    double factor=Gravity(1,cost(origin,destination),tau);
+                    var weight=remainingJobs[destination]*factor;
+                    if (decay!=null) decay[destination]=factor;
+                    if (weight <= 0d) continue;
                     weights.Add((destination, weight));
                     sum += weight;
                 }
 
                 if (sum <= 0d)
                     continue;
-                if (bids!=null) bids.Propose(origin,weights,remainingWorkers[origin],proposals);
-                else foreach (var (destination, weight) in weights)
-                    proposals.Add((origin, destination, remainingWorkers[origin] * weight / sum));
+                if (direct)
+                {
+                    if (bids==null)
+                    {
+                        trips.Propose(origin,weights,remainingWorkers[origin],sum,demand);
+                        initialCount=checked(initialCount+weights.Count);
+                    }
+                    else
+                    {
+                        bids.Propose(origin,weights,remainingWorkers[origin],proposals.Pending,decay);
+                        proposed![origin]=true;
+                        trips.ProposeBids(origin,proposals.Pending,demand);
+                        initialCount=checked(initialCount+proposals.Pending.Count);
+                        proposals.Pending.Clear();
+                    }
+                    continue;
+                }
+                int first=proposals.Pending.Count;
+                foreach (var (destination, weight) in weights)
+                    proposals.Pending.Add((origin, destination, remainingWorkers[origin] * weight / sum));
+                for (int k=first;k<proposals.Pending.Count;k++)
+                {
+                    var p=proposals.Pending[k];
+                    demand[p.Destination]+=p.Amount;
+                }
+                if (iteration==0) trips.Expect(origin,proposals.Pending.Count-first);
+                proposals.FlushIfFull();
             }
 
-            Proposals(iteration,proposals.Count);
-            if (proposals.Count == 0)
-                break;
-            if (iteration==0) trips.EnsureCapacity(proposals.Count);
-            Array.Clear(demand);
-            foreach (var proposal in proposals)
-                demand[proposal.Destination] += proposal.Amount;
-            remainingJobs.CopyTo(jobSnapshot,0);
+            int proposalCount=direct ? initialCount : proposals.Count;
+            Proposals(iteration,proposalCount);
+            if (proposalCount==0) break;
+            for (int j=0;j<jobs.Length;j++)
+                factors[j]=demand[j]>0 ? Math.Min(1d,remainingJobs[j]/demand[j]) : 0;
             var accepted = 0d;
-            foreach (var proposal in proposals)
+            if (direct) accepted=trips.AcceptFirst(factors,remainingWorkers,remainingJobs,cancellation,bids);
+            else proposals.Accept((h,j,amount) =>
             {
-                var total = demand[proposal.Destination];
-                var factor = total > 0d ? Math.Min(1d, jobSnapshot[proposal.Destination] / total) : 0d;
-                var take = proposal.Amount * factor;
-                if (take <= 0d)
-                    continue;
-                bids?.Book(proposal.Origin,proposal.Destination,take);
+                var take = amount * factors[j];
+                if (take <= 0d) return;
+                bids?.Book(h,j,take);
                 accepted += take;
-                var key = (proposal.Origin, proposal.Destination);
-                ref double amount = ref System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrAddDefault(
-                    trips,key,out _);
-                amount += take;
-                remainingWorkers[proposal.Origin] = Math.Max(0d, remainingWorkers[proposal.Origin] - take);
-                remainingJobs[proposal.Destination] = Math.Max(0d, remainingJobs[proposal.Destination] - take);
-            }
+                trips.Add(h,j,take);
+                remainingWorkers[h] = Math.Max(0d, remainingWorkers[h] - take);
+                remainingJobs[j] = Math.Max(0d, remainingJobs[j] - take);
+            },cancellation);
 
             if (accepted <= Tolerance)
                 break;
         }
 
         var recovered = repair
-            ? WorkAccess.Exchange(trips, remainingWorkers, remainingJobs, allowed, cost, cancellation,bids)
+            ? WorkAccess.Exchange(trips, remainingWorkers, remainingJobs, allowed, cost, cancellation,bids,offers)
             : 0;
         if (granted!=null)
             foreach (var (h,k,w) in granted)
-                trips[(h,k)]=trips.GetValueOrDefault((h,k))+w;
+                trips.Add(h,k,w);
         var assigned = new double[count];
         var unmatched = new double[count];
         var residual = new double[count];
+        int stillOpen=OpenJobs();
         var byOrigin = new (int Destination, double Workers)[count][];
-        var lists = new List<(int Destination, double Workers)>[count];
-        for (var index = 0; index < count; index++)
-            lists[index] = new List<(int, double)>();
-        foreach (var (key, amount) in trips)
-        {
-            if (amount <= 0)
-                continue;
-            assigned[key.Origin] += amount;
-            lists[key.Origin].Add((key.Destination, amount));
-        }
-
         for (var origin = 0; origin < count; origin++)
         {
-            lists[origin].Sort((left, right) => right.Workers.CompareTo(left.Workers));
-            byOrigin[origin] = lists[origin].ToArray();
+            byOrigin[origin] = trips.Finish(origin,out assigned[origin],deferSort);
             var left = remainingWorkers[origin];
             if (left <= Tolerance)
             {
@@ -290,9 +340,10 @@ public static partial class TrafficDemand
                 continue;
             }
             var reachable = false;
-            for (var destination = 0; destination < jobs.Length; destination++)
+            for (int slot=0;slot<stillOpen;slot++)
             {
-                if (remainingJobs[destination] > Tolerance && allowed(origin, destination) &&
+                int destination=open[slot];
+                if (allowed(origin, destination) &&
                     (bids==null || bids.Room(origin,destination)>Tolerance))
                 {
                     reachable = true;
@@ -312,8 +363,8 @@ public static partial class TrafficDemand
     internal static ShoppingPlan AllocateShopping(
         double[] demand,
         IReadOnlyList<TrafficParcel> parcels,
-        double[][] outward,
-        double[][] homeward,
+        TravelTable outward,
+        TravelTable homeward,
         TrafficSettings settings)
     {
         var count = demand.Length;
@@ -375,10 +426,10 @@ public static partial class TrafficDemand
             / occupancy;
     }
 
-    private static bool RoundTrip(double[][] outward, double[][] homeward, int origin, int destination) =>
+    private static bool RoundTrip(TravelTable outward, TravelTable homeward, int origin, int destination) =>
         !double.IsPositiveInfinity(outward[origin][destination]) && !double.IsPositiveInfinity(homeward[origin][destination]);
 
-    private static double Gravity(double attraction, double seconds, double tau)
+    internal static double Gravity(double attraction, double seconds, double tau)
     {
         if (attraction <= 0d || tau <= 0d || double.IsInfinity(seconds))
             return 0d;

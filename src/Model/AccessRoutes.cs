@@ -5,11 +5,14 @@ namespace Megablock;
 /// One shared free-flow DAG per destination. Virtual origins at the end of the
 /// node array choose entry points. They can never be used as shortcuts.
 /// </summary>
-internal sealed class AccessRoutes
+internal sealed partial class AccessRoutes
 {
     private const double TieSeconds = P.Solver.TieSeconds;
     private sealed record Policy(int[] Order, int[] Offset, int[] Edge, double[] Share);
     private readonly Policy[] _policies;
+    private readonly PackedPolicies? _packed;
+    internal long PackedBytes => _packed?.Bytes ?? 0;
+    private Func<int,Policy> Policies() => _packed?.Reader() ?? (d=>_policies[d]);
     private readonly int _nodes;
     private readonly int[] _turnSlot;
     private readonly int[][] _turnGate;
@@ -22,44 +25,87 @@ internal sealed class AccessRoutes
     internal int Movement(int link,int exit) =>
         exit < 0 || _turnGate[link] == null ? -1 : _turnGate[link][_turnSlot[exit]];
 
-    // Sample one consistent shortest suffix per node for the joint work
-    // assignment. Hash ties by destination to avoid directional grid bias.
-    internal WorkTree WorkTree(int destination)
+    // Ties use the same destination-specific hash whether we sample while
+    // counting suffixes or read a completed policy for a newly active site.
+    private static double Draw(int i,int destination)
     {
-        var (order,offset,edges,shares) = _policies[destination];
-        int Pick(int i)
-        {
-            if (offset[i] == offset[i+1]) return -1;
-            uint x = unchecked((uint)(i*0x9E3779B9u + destination*0x85EBCA6Bu));
-            x ^= x >> 16;
-            x = unchecked(x*0x7FEB352Du);
-            x ^= x >> 15;
-            double r = x / 4294967296d;
-            for (int p=offset[i]; p<offset[i+1]; p++)
-                if ((r-=shares[p]) <= 0) return edges[p];
-            return edges[offset[i+1]-1];
-        }
-        var start = new int[_nodes];
-        Array.Fill(start,-1);
-        var links = new List<int>(order.Length);
-        var next = new int[Links];
-        foreach (int i in order)
-        {
-            int l = start[i] = Pick(i);
-            if (l < 0) continue;
-            next[l] = start[Graph.Links[l].To];
-            links.Add(l);
-        }
-        var entry = new int[_policies.Length];
-        for (int h=0;h<entry.Length;h++)
-        {
-            int i = Pick(_nodes+h);
-            entry[h] = i<0 ? -1 : start[i];
-        }
-        return new WorkTree(this,entry,next,links.ToArray());
+        uint x=unchecked((uint)(i*0x9E3779B9u + destination*0x85EBCA6Bu));
+        x^=x>>16;
+        x=unchecked(x*0x7FEB352Du);
+        x^=x>>15;
+        return x/4294967296d;
     }
 
-    public AccessRoutes(BoulevardGraph graph, CancellationToken token, double[][]? outward = null, double[][]? homeward = null)
+    private readonly WorkTree?[]? _direct;
+    internal WorkTree? Direct(int d) => _direct?[d];
+
+    // The full policy remains available to shopping. Work needs just one
+    // consistent outgoing link per node and one entry per virtual origin.
+    private sealed class DirectBuilder(AccessRoutes routes,WorkTree.Storage? storage)
+    {
+        internal readonly int[] Start=new int[routes._nodes];
+        internal readonly int[] Entry=new int[routes._policies.Length];
+        private readonly int[] _links=new int[routes._nodes];
+        private readonly int[] _next=new int[routes.Links];
+        private readonly bool[] _used=new bool[routes.Links];
+
+        internal WorkTree Finish(ReadOnlySpan<int> order)
+        {
+            // Trace only sampled branches that an origin can actually use.
+            // Keep the original sweep order, including equal-distance nodes.
+            foreach (int first in Entry)
+            {
+                int l=first;
+                while (l>=0 && !_used[l])
+                {
+                    _used[l]=true;
+                    int exit=Start[routes.Graph.Links[l].To];
+                    _next[l]=exit;
+                    l=exit;
+                }
+            }
+            int count=0;
+            foreach (int i in order)
+            {
+                int l=Start[i];
+                if (l<0 || !_used[l]) continue;
+                _used[l]=false;
+                _links[count++]=l;
+            }
+            return new WorkTree(routes,Entry,_next,_links.AsSpan(0,count),storage);
+        }
+    }
+
+    internal Func<int,WorkTree> WorkTrees(WorkTree.Storage? storage)
+    {
+        var read=Policies();
+        var builder=new DirectBuilder(this,storage);
+        return MakeTree;
+
+        WorkTree MakeTree(int destination)
+        {
+            var (order,offset,edges,shares) = read(destination);
+            int Pick(int i)
+            {
+                if (offset[i] == offset[i+1]) return -1;
+                if (offset[i]+1==offset[i+1]) return edges[offset[i]];
+                double r=Draw(i,destination);
+                for (int p=offset[i]; p<offset[i+1]; p++)
+                    if ((r-=shares[p]) <= 0) return edges[p];
+                return edges[offset[i+1]-1];
+            }
+            foreach (int i in order) builder.Start[i]=Pick(i);
+            for (int h=0;h<builder.Entry.Length;h++)
+            {
+                int i=Pick(_nodes+h);
+                builder.Entry[h]=i<0 ? -1 : builder.Start[i];
+            }
+            return builder.Finish(order);
+        }
+    }
+
+    public AccessRoutes(BoulevardGraph graph, CancellationToken token, TravelTable? outward = null, TravelTable? homeward = null,
+        TrafficParcel[]? workSites=null)
     {
         Graph = graph;
         Junctions = IntersectionModel.Build(graph);
@@ -88,28 +134,55 @@ internal sealed class AccessRoutes
             }
         }
         _policies = new Policy[graph.Gates.Length];
-        for (int d = 0; d < _policies.Length; d++)
+        if (TravelTable.Large(_policies.Length)) _packed=new PackedPolicies(graph);
+        // On large developing turns avoid a second traversal and decode
+        // of every packed policy. Inactive sites can be built later if a
+        // cached graph is reused after population or employment changes.
+        if (_packed!=null && workSites!=null) _direct=new WorkTree?[_policies.Length];
+        try
         {
-            token.ThrowIfCancellationRequested();
-            _policies[d] = Compile(d, outward, homeward);
+            var workspace=new CompileWorkspace(graph,_nodes,graph.Gates.Length);
+            var direct=_direct==null ? null : new DirectBuilder(this,new WorkTree.Storage());
+            for (int d = 0; d < _policies.Length; d++)
+            {
+                token.ThrowIfCancellationRequested();
+                workspace.Direct=direct!=null && (workSites![d].Population>0 || workSites[d].Jobs>0) ? direct : null;
+                Compile(d,outward,homeward,workspace);
+            }
+        }
+        catch
+        {
+            _packed?.Dispose();
+            throw;
         }
     }
 
-    private Policy Compile(int destination, double[][]? outward, double[][]? homeward)
+    private sealed class CompileWorkspace(BoulevardGraph graph,int nodes,int gates)
+    {
+        internal readonly double[] Keys=new double[nodes],Ways=new double[nodes+gates],Best=new double[gates];
+        internal readonly int[] Order=new int[nodes];
+        internal readonly DestinationSearch Search=new(graph);
+        internal readonly double[] Times=new double[gates];
+        internal DirectBuilder? Direct;
+        internal readonly int[] Options=new int[Math.Max(graph.Outgoing.Select(r=>r.Length).DefaultIfEmpty().Max(),
+            graph.Gates.Select(g=>g.AccessNodes.Length).DefaultIfEmpty().Max())];
+    }
+
+    private void Compile(int destination, TravelTable? outward, TravelTable? homeward,CompileWorkspace workspace)
     {
         var g = Graph;
-        var search = g.Route(destination, towardOrigin: true);
-        var distance = search.Distance;
-        if (outward != null && homeward != null)
-            for (int h = 0; h < g.Gates.Length; h++)
-                outward[h][destination] = homeward[destination][h] = g.TimeTo(search, h);
-        var order = Enumerable.Range(0, _nodes).ToArray();
-        Array.Sort((double[])distance.Clone(), order);
+        var distance=workspace.Search.To(g.Gates[destination]);
+        var direct=workspace.Direct;
+        var options=workspace.Options;
+        var order=workspace.Order;
+        for (int i=0;i<_nodes;i++) order[i]=i;
+        distance.CopyTo(workspace.Keys,0);
+        Array.Sort(workspace.Keys,order);
         int reachable = order.Length;
         while (reachable > 0 && !double.IsFinite(distance[order[reachable-1]])) reachable--;
-        Array.Resize(ref order, reachable);
-        var ways = new double[_nodes + g.Gates.Length];
-        var offset = new int[ways.Length + 1];
+        var ways=workspace.Ways;
+        Array.Clear(ways);
+        var offset=_packed==null ? new int[ways.Length+1] : null;
         foreach (int i in g.Gates[destination].AccessNodes) ways[i] = 1;
 
         bool Follows(int i, int l)
@@ -119,34 +192,89 @@ internal sealed class AccessRoutes
                 Math.Abs(distance[i] - (edge.TimeSeconds + distance[edge.To])) <= TieSeconds;
         }
 
+        int Pick(int row,int count,bool access)
+        {
+            if (count==0) return -1;
+            if (count==1) return options[0];
+            double r=Draw(row,destination);
+            for (int k=0;k<count;k++)
+            {
+                int option=options[k];
+                int next=access ? option : g.Links[option].To;
+                if ((r-=ways[next]/ways[row])<=0) return option;
+            }
+            return options[count-1];
+        }
+
         // Counts of equal shortest suffixes also give the probabilities for
         // access ties. Fail explicitly on an unsupported degenerate network.
-        foreach (int i in order)
+        foreach (int i in order.AsSpan(0,reachable))
         {
-            foreach (int l in g.Outgoing[i])
+            int unique=workspace.Search.Unique[i];
+            if (unique>=0)
             {
-                if (!Follows(i, l)) continue;
-                ways[i] += ways[g.Links[l].To];
-                offset[i+1]++;
+                ways[i]+=ways[g.Links[unique].To];
+                if (_packed!=null) _packed.Choose(i,_turnSlot[unique]);
+                else offset![i+1]++;
+                if (direct!=null) direct.Start[i]=unique;
+            }
+            else
+            {
+                int count=0;
+                var outgoing=g.Outgoing[i];
+                for (int k=0;k<outgoing.Length;k++)
+                {
+                    int l=outgoing[k];
+                    if (!Follows(i,l)) continue;
+                    ways[i]+=ways[g.Links[l].To];
+                    if (_packed!=null) _packed.Choose(i,k);
+                    else offset![i+1]++;
+                    if (direct!=null) options[count++]=l;
+                }
+                if (direct!=null) direct.Start[i]=Pick(i,count,false);
             }
             if (!double.IsFinite(ways[i]) || ways[i] <= 0)
                 throw new InvalidOperationException("Unsupported shortest path count or zero-time road.");
         }
-        var best = new double[g.Gates.Length];
+        var best=workspace.Best;
         for (int h = 0; h < best.Length; h++)
         {
+            if (direct!=null) direct.Entry[h]=-1;
             best[h] = double.PositiveInfinity;
             if (h == destination) continue;
             foreach (int i in g.Gates[h].AccessNodes) best[h] = Math.Min(best[h], distance[i]);
             if (!double.IsFinite(best[h])) continue;
-            foreach (int i in g.Gates[h].AccessNodes)
-                if (distance[i] <= best[h] + TieSeconds)
-                {
-                    offset[_nodes+h+1]++;
-                    ways[_nodes+h] += ways[i];
-                }
+            int count=0;
+            var choices=g.Gates[h].AccessNodes;
+            for (int k=0;k<choices.Length;k++)
+            {
+                int i=choices[k];
+                if (distance[i] > best[h]+TieSeconds) continue;
+                if (_packed!=null) _packed.Choose(_nodes+h,k);
+                else offset![_nodes+h+1]++;
+                ways[_nodes+h]+=ways[i];
+                if (direct!=null) options[count++]=i;
+            }
+            if (direct!=null && count>0) direct.Entry[h]=direct.Start[Pick(_nodes+h,count,true)];
         }
-        for (int i = 1; i < offset.Length; i++) offset[i] += offset[i-1];
+        if (outward!=null && homeward!=null)
+        {
+            // Access minima are already available from the virtual origins.
+            var times=workspace.Times;
+            for (int h=0;h<best.Length;h++)
+                times[h]=h==destination ? g.Gates[h].IntrablockSeconds : best[h]+g.Gates[h].ConnectorSeconds;
+            homeward.SetRow(destination,times);
+            if (!outward.IsTransposeOf(homeward))
+                for (int h=0;h<best.Length;h++) outward[h][destination]=times[h];
+        }
+        if (_packed!=null)
+        {
+            _packed.Save(destination,order,reachable);
+            if (direct!=null) _direct![destination]=direct.Finish(order.AsSpan(0,reachable));
+            return;
+        }
+        order=order.AsSpan(0,reachable).ToArray();
+        for (int i = 1; i < offset!.Length; i++) offset[i] += offset[i-1];
         var edge = new int[offset[^1]];
         var share = new double[edge.Length];
         foreach (int i in order)
@@ -170,7 +298,7 @@ internal sealed class AccessRoutes
                 share[p++] = ways[i] / ways[_nodes+h];
             }
         }
-        return new Policy(order, offset, edge, share);
+        _policies[destination]=new Policy(order,offset,edge,share);
     }
 
     private readonly record struct Injection(int Origin, double Vehicles, bool Shopping);
@@ -206,10 +334,11 @@ internal sealed class AccessRoutes
         var desired = new EdgeVolume[Gates];
         var load = new EdgeVolume[_nodes];
         var turns = Graph.Links.Select(l => new EdgeVolume[Graph.Outgoing[l.To].Length]).ToArray();
+        var read=Policies();
         for (int d = 0; d < count; d++)
         {
             token.ThrowIfCancellationRequested();
-            var policy = _policies[d];
+            var policy = read(d);
             var offset = policy.Offset;
             var edge = policy.Edge;
             var share = policy.Share;
@@ -285,11 +414,12 @@ internal sealed class AccessRoutes
             ratios[h][k]=1;
         }
         var room=new double[_nodes];
+        var read=Policies();
         for (int d=0;d<_policies.Length;d++)
         {
             token.ThrowIfCancellationRequested();
             if (incoming[d]==null && trips[d].Length==0) continue;
-            var (order,offset,edges,_) = _policies[d];
+            var (order,offset,edges,_) = read(d);
             foreach (int i in order)
             {
                 double share=1;
@@ -319,30 +449,36 @@ internal sealed class AccessRoutes
     }
 
     // Preserve the free-flow lower bounds for departure screening and route reuse.
-    internal static (double[][] Out,double[][] Back) InitialCosts(WorkAccess free,bool shopping,CancellationToken token)
+    internal static (TravelTable Out,TravelTable Back) InitialCosts(WorkAccess free,bool shopping,CancellationToken token)
     {
         int n=free.Parcels.Length;
-        var a=new double[n][];
-        var b=new double[n][];
+        var a=TravelTable.Create(n);
+        var b=TravelTable.Create(n);
+        var outward=free.Outward.RowReader();
+        var homeward=free.Homeward.RowReader();
+        var am=new double[n];
+        var pm=new double[n];
         for (int h=0;h<n;h++)
         {
             token.ThrowIfCancellationRequested();
-            a[h]=(double[])free.Outward[h].Clone();
-            b[h]=(double[])free.Homeward[h].Clone();
-            if (free.Parcels[h].Parking==null) continue;
-            for (int j=0;j<n;j++)
-            {
-                var price=BlockParking.Costs(free.Parcels[h].Parking,free.Parcels[j].Parking,shopping);
-                a[h][j]+=price.Out;
-                b[h][j]+=price.Back;
-            }
+            outward(h).CopyTo(am,0);
+            homeward(h).CopyTo(pm,0);
+            if (free.Parcels[h].Parking!=null)
+                for (int j=0;j<n;j++)
+                {
+                    var price=BlockParking.Costs(free.Parcels[h].Parking,free.Parcels[j].Parking,shopping);
+                    am[j]+=price.Out;
+                    pm[j]+=price.Back;
+                }
+            a.SetRow(h,am);
+            b.SetRow(h,pm);
         }
         return (a,b);
     }
 
     // Opposite sweep to the flow assignment. Average over all legal shortest
     // paths including empty OD pairs. Retain the incoming link for turn costs.
-    public (double[][] Out, double[][] Back) Costs(WorkAccess free, GateDelay[] delays, CancellationToken token,
+    public (TravelTable Out, TravelTable Back) Costs(WorkAccess free, GateDelay[] delays, CancellationToken token,
         CongestionPrices? prices = null,bool shopping=false)
     {
         int n = _policies.Length;
@@ -351,10 +487,11 @@ internal sealed class AccessRoutes
         var charges = prices == null ? null : new GateDelay[_nodes];
         if (prices!=null)
             for (int h=0;h<n;h++) Array.Clear(prices.ByHome[h]);
+        var read=Policies();
         for (int d = 0; d < n; d++)
         {
             token.ThrowIfCancellationRequested();
-            var (order, offset, edge, share) = _policies[d];
+            var (order, offset, edge, share) = read(d);
             foreach (int i in order)
             {
                 GateDelay delay = default;

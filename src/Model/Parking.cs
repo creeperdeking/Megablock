@@ -96,7 +96,7 @@ internal static class ParkingPlan
     }
 
     internal static TrafficParcel[] Assign(TrafficParcel[] sites,BlockStock[] stocks,TrafficSettings s,
-        double[][] outward,double[][] homeward,CancellationToken token,double serviceRate=Market.VisitsPerEmployee)
+        TravelTable outward,TravelTable homeward,CancellationToken token,double serviceRate=Market.VisitsPerEmployee)
     {
         int n=sites.Length;
         var supply=sites.Select(p=>p.Parking!.Supply.Total).ToArray();
@@ -135,7 +135,7 @@ internal static class ParkingPlan
         return result;
     }
 
-    private static List<int>[] Neighbours(TrafficParcel[] sites,double[][] outward,double[][] homeward,CancellationToken token)
+    private static List<int>[] Neighbours(TrafficParcel[] sites,TravelTable outward,TravelTable homeward,CancellationToken token)
     {
         var near=sites.Select(_=>new List<int>()).ToArray();
         for (int i=0;i<sites.Length;i++)
@@ -148,11 +148,20 @@ internal static class ParkingPlan
                 int x=Math.Min(a.X+a.Width,b.X+b.Width)-Math.Max(a.X,b.X);
                 int y=Math.Min(a.Y+a.Height,b.Y+b.Height)-Math.Max(a.Y,b.Y);
                 if (!((x==0 && y>0) || (y==0 && x>0)) || !double.IsFinite(outward[i][j]+homeward[i][j])) continue;
+                if ((a.Footprint!=null || b.Footprint!=null) &&
+                    !a.Pieces().Any(p=>b.Pieces().Any(q=>Adjacent(p,q)))) continue;
                 near[i].Add(j);
                 near[j].Add(i);
             }
         }
         return near;
+
+        static bool Adjacent(TrafficParcel p,TrafficParcel q)
+        {
+            int dx=Math.Min(p.X+p.Width,q.X+q.Width)-Math.Max(p.X,q.X);
+            int dy=Math.Min(p.Y+p.Height,q.Y+q.Height)-Math.Max(p.Y,q.Y);
+            return dx==0 && dy>0 || dy==0 && dx>0;
+        }
     }
 
     private readonly record struct Transfer(int Destination,int Host,double Spaces,double Metres);

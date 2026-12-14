@@ -8,10 +8,12 @@ internal sealed class ReservationWages
     internal readonly double[,] Typical;
     private readonly double _attendance;
 
-    internal ReservationWages(WorkAccess start,JobSites[] jobs,double[] officePay,CancellationToken token)
+    internal ReservationWages(WorkAccess start,JobSites[] jobs,double[] officePay,CancellationToken token,
+        WorkAccess.MarketOpening? opening=null)
     {
         int n=jobs.Length;
         Typical=new double[n,Levels.Count];
+        var commute=opening==null ? start.CostReader() : WorkAccess.CostReader(opening.Out,opening.Back);
         _attendance=Math.Clamp(start.Settings.WorkplaceAttendancePercent/100,0,1);
         for (int h=0;h<n;h++)
         {
@@ -20,7 +22,7 @@ internal sealed class ReservationWages
             for (int j=0;j<n;j++)
             {
                 if (jobs[j].Total<=0) continue;
-                var c=start.Cost(h,j);
+                var c=commute(h,j);
                 if (c.Eligibility!=WorkEligibility.Feasible) continue;
                 var requirements=start.Parcels[j].Qualifications!;
                 double weight=Market.BusinessWeight(c)*(start.Parcels[j].Parking?.JobShare ?? 1);
@@ -54,20 +56,29 @@ internal sealed class ReservationWages
             Math.Max(0,Stock(h,t)*Willing(net,reference.Typical[h,t])-hired[h,t]-Taken[h,t]);
 
         internal double[] Applicants(int level,double[] workers,double[] capacity,Func<int,int,bool> eligible,
-            Func<int,int,double> net,CancellationToken token)
+            Func<int,int,double> net,Func<int,double> gross,CancellationToken token)
         {
             Array.Clear(Taken);
             Array.Clear(Earnings);
             Array.Clear(Supply);
             var applicants=new double[workers.Length];
+            // Only the maximum net wage is used here. Travel costs are
+            // nonnegative for eligible trips, so no remaining opening can
+            // improve that maximum once its gross pay falls below it.
+            // This order never determines bidding or acceptance order.
+            var ranked=Enumerable.Range(0,capacity.Length).Where(k=>capacity[k]>0)
+                .Select(k=>(Slot:k,Gross:gross(k))).OrderByDescending(p=>p.Gross).ToArray();
             for (int h=0;h<workers.Length;h++)
             {
                 token.ThrowIfCancellationRequested();
                 _minimum[h]=double.PositiveInfinity;
                 if (workers[h]<=0) continue;
                 double best=double.NegativeInfinity;
-                for (int k=0;k<capacity.Length;k++)
-                    if (capacity[k]>0 && eligible(h,k)) best=Math.Max(best,net(h,k));
+                foreach (var (k,upper) in ranked)
+                {
+                    if (best>=upper) break;
+                    if (eligible(h,k)) best=Math.Max(best,net(h,k));
+                }
                 if (!double.IsFinite(best)) continue;
                 for (int t=level;t<Levels.Count;t++)
                 {
@@ -107,18 +118,32 @@ internal sealed class ReservationWages
             Func<int,double> gross,Func<int,JobSlot> slot,ChoiceLedger? choices,
             FractionalHiring hiring,CancellationToken token)
         {
-            var order=new (double Net,int Index)[a.Vacant.Length];
+            var values=new double[a.Vacant.Length];
+            var order=new int[a.Vacant.Length];
             Span<double> left=stackalloc double[Levels.Count];
             for (int h=0;h<a.Assigned.Length;h++)
             {
                 token.ThrowIfCancellationRequested();
                 var row=a.ByOrigin[h];
-                for (int i=0;i<row.Length;i++) order[i]=(net(h,row[i].Destination),i);
-                Array.Sort(order,0,row.Length);
+                for (int i=0;i<row.Length;i++)
+                {
+                    values[i]=net(h,row[i].Destination);
+                    order[i]=i;
+                }
+                // Compare one scalar per offer. Restore the original row
+                // order within equal wages before consuming willing pools.
+                Array.Sort(values,order,0,row.Length);
+                for (int i=0;i<row.Length;)
+                {
+                    int first=i++;
+                    while (i<row.Length && values[i].Equals(values[first])) i++;
+                    if (i-first>1) Array.Sort(order,first,i-first);
+                }
                 bool trimmed=false;
                 for (int i=0;i<row.Length;i++)
                 {
-                    var (value,index)=order[i];
+                    double value=values[i];
+                    int index=order[i];
                     var (k,w)=row[index];
                     double pool=0;
                     for (int t=level;t<Levels.Count;t++) pool+=left[t]=Remaining(h,t,value);

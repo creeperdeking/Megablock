@@ -86,7 +86,7 @@ internal sealed class ConvergenceTrace
         for (int h=0;h<times.Out.Length;h++)
         for (int j=0;j<times.Out[h].Length;j++)
             times.Out[h][j]+=times.Back[h][j];
-        return times.Out;
+        return times.Out.ToArray();
     }
 
     public object Measure(WorkAccess a, WorkNetwork network,CongestionEstimate c,int divide,bool replay)

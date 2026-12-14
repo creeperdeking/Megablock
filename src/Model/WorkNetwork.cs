@@ -15,6 +15,7 @@ internal sealed partial class WorkNetwork
     private readonly AccessRoutes _routes;
     private readonly double _vehicles;
     private readonly bool _reroute;
+    private readonly bool _reservations;
     private readonly bool _proportionalRetry;
     private readonly List<(double Cost,int Home,int Slot)> _offers = new();
     internal bool Spillback { get; }
@@ -52,9 +53,8 @@ internal sealed partial class WorkNetwork
         if (_initialized && Service!=null) Discrepancy=Service.Verify(actual);
     }
     private bool _initialized;
-    private readonly double[][] _previous;
-    private readonly double[][] _raw;
-    private readonly double[][] _oldShare;
+    private readonly TravelTable _history;
+    private readonly int[] _homeSlot,_jobSlot;
 
     internal WorkNetwork(WorkAccess free, AccessRoutes routes, NetworkMode mode,CancellationToken token,
         bool proportionalRetry)
@@ -68,30 +68,33 @@ internal sealed partial class WorkNetwork
         int n=free.Parcels.Length;
         _homes=Enumerable.Range(0,n).Where(h=>free.Workforce[h]>0).ToArray();
         _jobs=Enumerable.Range(0,n).Where(j=>free.Jobs[j]>0).ToArray();
-        _out=new(routes,_homes,_jobs,false,token,free.Parcels);
-        _back=new(routes,_homes,_jobs,true,token,free.Parcels);
+        // The free-flow tie choice depends only on the destination. Both
+        // peaks can use the same immutable tree. Detours remain directional.
+        var direct=new WorkTree?[n];
+        // Reroute may enable its reopening service after the first price.
+        _reservations=mode.HasFlag(NetworkMode.Shared) || mode==NetworkMode.Reroute;
+        _out=new(routes,_homes,_jobs,false,token,free.Parcels,direct,_reservations);
+        _back=new(routes,_homes,_jobs,true,token,free.Parcels,direct,_reservations);
         _reroute=mode.HasFlag(NetworkMode.Reroute) && _vehicles>0;
         if (mode.HasFlag(NetworkMode.Shared) && _vehicles>0)
             Service=new(routes,s,mode.HasFlag(NetworkMode.Queued));
-        double[][] Rows(int stride) => free.Workforce.Select(w=>w>0 ? new double[stride*n] : Array.Empty<double>()).ToArray();
-        _previous=Rows(1);
-        _raw=Rows(1);
-        _oldShare=Rows(2);
+        _homeSlot=new int[n];
+        _jobSlot=new int[n];
+        for (int i=0;i<_homes.Length;i++) _homeSlot[_homes[i]]=i;
+        for (int j=0;j<_jobs.Length;j++) _jobSlot[_jobs[j]]=j*3;
+        _history=TravelTable.Rectangular(_homes.Length,checked(3*_jobs.Length),TravelTable.Large(n));
     }
 
-    // Route changes invalidate the fixed-path inversion used by 6F. Keep
-    // both actual OD sums at the pressure used in the latest calculation.
-    internal double Raw(int h,int j,bool previous) => (previous?_previous:_raw)[h][j];
+    // Observe saves the previous pair cost and both shares. Finish prices
+    // the new shares in the directional legs immediately before the audit.
+    internal double Raw(int h,int j,bool previous) => previous
+        ? _history[_homeSlot[h]][_jobSlot[j]] : _out.Get(h,j).Time+_back.Get(h,j).Time;
 
     internal void Load(Employment matches,EdgeVolume[] desired,Action<int,int,EdgeVolume> turn,CancellationToken token)
     {
-        _out.ClearOffers();
-        _back.ClearOffers();
-        foreach (int h in _homes)
-            foreach (var (j,w) in matches.Workplaces[h])
-                _out.Get(h,j).Offered=_back.Get(h,j).Offered=w;
-        _out.Push(_vehicles,(l,t,v)=>turn(l,t,new() { WorkOut=v }),token);
-        _back.Push(_vehicles,(l,t,v)=>turn(l,t,new() { WorkBack=v }),token);
+        var offers=_back.Offers(matches,token);
+        _out.Push(_vehicles,(l,t,v)=>turn(l,t,new() { WorkOut=v }),token,offers);
+        _back.Push(_vehicles,(l,t,v)=>turn(l,t,new() { WorkBack=v }),token,offers);
         // AccessRoutes adds the movement totals once from the turn array.
         for (int l=0;l<_free.Network.Links.Length;l++)
         {
@@ -100,15 +103,14 @@ internal sealed partial class WorkNetwork
         }
     }
 
-    internal (double[][] Out,double[][] Back) Times(GateDelay[] delays,CancellationToken token,
+    internal (TravelTable Out,TravelTable Back) Times(GateDelay[] delays,CancellationToken token,
         bool update=false,bool activeOnly=false)
     {
         // Office-to-office access at the start of a turn and hypothetical
         // catchments for empty blocks still need delays in both directions.
         // Only a private check of assigned commutes can skip that sweep.
         var (a,b)=activeOnly
-            ? (_free.Outward.Select(v=>(double[])v.Clone()).ToArray(),
-               _free.Homeward.Select(v=>(double[])v.Clone()).ToArray())
+            ? (_free.Outward.Copy(token),_free.Homeward.Copy(token))
             : _routes.Costs(_free,delays,token);
         _out.Times(delays,_free.Outward,a,update,token,update && Coordinate);
         _back.Times(delays,_free.Homeward,b,update,token,update && Coordinate);
@@ -125,14 +127,14 @@ internal sealed partial class WorkNetwork
         foreach (int h in _homes)
         foreach (int j in _jobs)
         {
-            _previous[h][j]=_out.Get(h,j).Time+_back.Get(h,j).Time;
-            _oldShare[h][j*2]=_out.Get(h,j).Share;
-            _oldShare[h][j*2+1]=_back.Get(h,j).Share;
+            _history[_homeSlot[h]][_jobSlot[j]]=_out.Get(h,j).Time+_back.Get(h,j).Time;
+            _history[_homeSlot[h]][_jobSlot[j]+1]=_out.Get(h,j).Share;
+            _history[_homeSlot[h]][_jobSlot[j]+2]=_back.Get(h,j).Share;
         }
         return raw;
     }
 
-    internal (double[][] Out,double[][] Back) Begin(CongestionEstimate pressure,GateDelay[] raw,
+    internal (TravelTable Out,TravelTable Back) Begin(CongestionEstimate pressure,GateDelay[] raw,
         GateDelay[] expected,CancellationToken token)
     {
         Cut=Diverted=RouteChange=Refilled=0;
@@ -155,8 +157,8 @@ internal sealed partial class WorkNetwork
         foreach(int j in _jobs)
         {
             if (!double.IsFinite(_free.Outward[h][j]+_free.Homeward[h][j])) continue;
-            ref var a=ref _out.Get(h,j);
-            ref var b=ref _back.Get(h,j);
+            var a=_out.Get(h,j);
+            var b=_back.Get(h,j);
             // Any combination used for a split must be legal for a full
             // day. Near the cutoff use only the cheapest complete pair.
             a.CanSplit=b.CanSplit=_reroute &&
@@ -177,10 +179,10 @@ internal sealed partial class WorkNetwork
         foreach (int h in _homes)
         foreach (int j in _jobs)
         {
-            ref var a=ref _out.Get(h,j);
-            ref var b=ref _back.Get(h,j);
+            var a=_out.Get(h,j);
+            var b=_back.Get(h,j);
             if (!double.IsFinite(_free.Outward[h][j]+_free.Homeward[h][j])) continue;
-            if (a.Reserved>0)
+            if (_reservations && a.Reserved>0)
             {
                 a.Share=Math.Clamp(a.ViaDetour/a.Reserved,0,1);
                 b.Share=Math.Clamp(b.ViaDetour/b.Reserved,0,1);
@@ -191,9 +193,6 @@ internal sealed partial class WorkNetwork
         var delays=plan.Congestion!.Resources.Select(r=>r.Delay).ToArray();
         _out.Times(delays,_free.Outward,null,false,token);
         _back.Times(delays,_free.Homeward,null,false,token);
-        foreach(int h in _homes)
-        foreach(int j in _jobs)
-            _raw[h][j]=_out.Get(h,j).Time+_back.Get(h,j).Time;
     }
 
     internal void Measure(Employment matches)
@@ -203,7 +202,7 @@ internal sealed partial class WorkNetwork
         {
             double a=_out.Get(h,j).Share,b=_back.Get(h,j).Share;
             Diverted+=w*(a+b);
-            RouteChange+=w*(Math.Abs(a-_oldShare[h][j*2])+Math.Abs(b-_oldShare[h][j*2+1]));
+            RouteChange+=w*(Math.Abs(a-_history[_homeSlot[h]][_jobSlot[j]+1])+Math.Abs(b-_history[_homeSlot[h]][_jobSlot[j]+2]));
         }
     }
 
@@ -234,8 +233,8 @@ internal sealed partial class WorkNetwork
             if ((count++ & 2047)==0) token.ThrowIfCancellationRequested();
             if(left[h]<=1e-8 || openings[k]<=1e-8) continue;
             int j=site(k);
-            ref var a=ref _out.Get(h,j);
-            ref var b=ref _back.Get(h,j);
+            var a=_out.Get(h,j);
+            var b=_back.Get(h,j);
             // Prefer the fastest pair, then the cheaper of the two single
             // substitutions. Each individual full day must be eligible.
             bool amFirst=Math.Abs(a.Direct-a.Detour)<=Math.Abs(b.Direct-b.Detour);
@@ -285,23 +284,25 @@ internal sealed partial class WorkNetwork
             foreach (var (k,w) in proposal.ByOrigin[h])
             {
                 int j=site(k);
-                _out.Get(h,j).Offered+=w;
-                _back.Get(h,j).Offered+=w;
+                var am=_out.Get(h,j);
+                var pm=_back.Get(h,j);
+                am.Offered+=w;
+                pm.Offered+=w;
             }
             _out.Push(_vehicles,null,token);
             _back.Push(_vehicles,null,token);
             Service.Grants(_out.Load,_back.Load,_out.Grant,_back.Grant,token);
             _out.ApplyGrants(token);
             _back.ApplyGrants(token);
-            _out.ClearOffers();
-            _back.ClearOffers();
+            _out.ClearOffers(token);
+            _back.ClearOffers(token);
             double lost=0;
             foreach(int h in _homes)
             foreach(var (k,w) in proposal.ByOrigin[h])
             {
                 int j=site(k);
-                ref var a=ref _out.Get(h,j);
-                ref var b=ref _back.Get(h,j);
+                var a=_out.Get(h,j);
+                var b=_back.Get(h,j);
                 double take=w*Math.Min(1,Math.Min(a.Ratio,b.Ratio));
                 lost+=w-take;
                 if(take<=0) continue;

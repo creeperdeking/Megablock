@@ -66,29 +66,36 @@ internal sealed class CommuteHistogram
 
 /// <summary>Turn-local observer. Reuse the sparse hiring rows before they are
 /// merged and the final independently repriced OD costs. No new path searches.</summary>
-internal sealed class BehaviourSample(int count)
+internal sealed class BehaviourSample(int count) : IDisposable
 {
+    private readonly WorkRowFile? _trips=TravelTable.Large(count) ? new WorkRowFile(count*Levels.Count) : null;
+    public void Dispose() => _trips?.Dispose();
+
     private readonly record struct Tier((int Destination,double Workers)[] Trips,Levels Shares);
     private readonly Tier[,] _tiers = new Tier[count,Levels.Count];
     private readonly CommuteHistogram _all = new();
     private readonly CommuteHistogram[] _skills = Enumerable.Range(0,Levels.Count).Select(_=>new CommuteHistogram()).ToArray();
     private readonly CommuteHistogram[] _income = Enumerable.Range(0,5).Select(_=>new CommuteHistogram()).ToArray();
     private CongestionEstimate _pressure = null!;
-    private double[][] _out = null!, _back = null!;
+    private TravelTable _out = null!, _back = null!;
     private double _access, _minimum;
     private double _search, _walk, _drive;
 
     internal void Reset()
     {
         Array.Clear(_tiers);
+        _trips?.Reset();
         _pressure=null!;
         _out=_back=null!;
     }
 
-    internal void Record(int h,int q,(int Destination,double Workers)[] row,Levels shares) =>
-        _tiers[h,q]=new(row,shares);
+    internal void Record(int h,int q,(int Destination,double Workers)[] row,Levels shares)
+    {
+        if (_trips!=null) _trips.Append(h*Levels.Count+q,row);
+        _tiers[h,q]=new(_trips==null ? row : [],shares);
+    }
 
-    internal void Capture(CongestionEstimate pressure,double[][] outward,double[][] homeward) =>
+    internal void Capture(CongestionEstimate pressure,TravelTable outward,TravelTable homeward) =>
         (_pressure,_out,_back)=(pressure,outward,homeward);
 
     internal void Observe(int h,SkillEmployment skills,double[,] jobsByBand,bool measured)
@@ -109,7 +116,8 @@ internal sealed class BehaviourSample(int count)
                         for (int b=0;b<5;b++)
                             shares[b]+=tier.Shares[t]*jobsByBand[t,b]/skills.Employed[t];
 
-            foreach (var (j,w) in tier.Trips)
+            ReadOnlySpan<(int Destination,double Workers)> trips=_trips==null ? tier.Trips : _trips.Read(h*Levels.Count+q);
+            foreach (var (j,w) in trips)
             {
                 double time=_out[h][j]+_back[h][j];
                 _all.Add(time,w);

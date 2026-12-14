@@ -291,7 +291,7 @@ internal sealed record TurnOutcome(Placement[] Placements, TravelExpectations Ex
 
 /// <summary>Capture mutable editor state on the main thread. The worker only
 /// reads these values. Validate before publishing any employment or advancing time.</summary>
-public sealed class TurnSnapshot
+public sealed partial class TurnSnapshot
 {
     // Temporary observation mode. See docs/simulation/demography-pause.md.
     internal const bool PauseDemography = true;
@@ -454,7 +454,7 @@ public sealed class TurnSnapshot
     // Validate the entire transition before writing a checkpoint or mutating the editor.
     internal TurnOutcome? Prepare(EditorSession session, EmploymentFeedback result)
     {
-        if (!Current(session.City, session.Library) ||
+        if (result.Areas!=null || !Current(session.City, session.Library) ||
             (result.OriginalSites != _parcels && result.OriginalSites != _planning &&
                 (!_evolving.IsValueCreated || result.OriginalSites!=_evolving.Value.Sites))) return null;
         int year = checked(_year + 2);
