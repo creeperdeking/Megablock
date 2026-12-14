@@ -6,6 +6,7 @@ public static class TemplateMath
     {
         var tally = new JobTally();
         double homes = 0, represented = 0;
+        HomeMix? sizes = new HomeMix(), floor = new HomeMix();
         var cellArea = SimConstants.CellSizeMeters * SimConstants.CellSizeMeters;
 
         foreach (var cell in template.Cells)
@@ -41,23 +42,45 @@ public static class TemplateMath
         }
 
         tally.Road += RoadGeometry.Capacity(template.Roads);
+        double homeParking=tally.Population/2.5;
+        double retailParking=ZoneDesign.For(BuildingUse.Commercial).FloorParking(tally.CommercialFloor);
         foreach (var zone in template.FilledZones())
         {
+            var parking=zone.ZoneId!=null && library.ZoneDesigns.TryGetValue(zone.ZoneId,out var saved)
+                ? saved : ZoneDesign.For(zone.Use);
+            double perResident=parking.ParkingPerHousehold/2.5; // Legacy geometry without a dwelling count.
             var area = zone.RealAreaM2 * zone.Floors;
             tally.Floor += area;
             if (zone.Use == BuildingUse.Commercial)
+            {
                 tally.CommercialFloor += area;
+                // Filled zones describe lot area. Only the covered footprint on each
+                // floor contributes visitor parking, independently of job density.
+                double coverage=zone.ZoneId!=null && library.ZoneDesigns.ContainsKey(zone.ZoneId) ? parking.Coverage : 1;
+                retailParking+=parking.FloorParking(area*coverage);
+            }
             if (zone.JobsPerSquareMeter > 0f)
-                tally.AddJobs(zone.Use, zone.RealAreaM2 * zone.JobsPerSquareMeter);
+                tally.AddJobs(zone.Use, zone.RealAreaM2 * zone.JobsPerSquareMeter,parking.ParkingPerJob);
             if (zone.PeoplePerSquareMeter > 0f)
             {
                 tally.Population += zone.RealAreaM2 * zone.PeoplePerSquareMeter;
-                if (zone.ZoneId != null && library.HouseholdSizes.TryGetValue(zone.ZoneId, out float size) && size > 0)
+                if (zone.ZoneId != null && library.ZoneDesigns.TryGetValue(zone.ZoneId, out var design) &&
+                    design.DwellingsPerSquareMeter > 0)
                 {
                     double residents = zone.RealAreaM2 * zone.PeoplePerSquareMeter;
                     represented += residents;
-                    homes += residents / size;
+                    double count = zone.RealAreaM2 * design.DwellingsPerSquareMeter;
+                    homeParking+=count*design.ParkingPerHousehold;
+                    homes += count;
+                    if (design.DwellingM2 > 0)
+                    {
+                        var units = HomeMix.Units(HomeMix.Size(design.DwellingM2),count);
+                        sizes += units;
+                        floor += units.Scale(design.DwellingM2);
+                    }
+                    else sizes = null;
                 }
+                else homeParking+=zone.RealAreaM2*zone.PeoplePerSquareMeter*perResident;
             }
             if (zone.JobsPerSquareMeter > 0f || zone.PeoplePerSquareMeter > 0f)
                 continue;
@@ -68,29 +91,38 @@ public static class TemplateMath
                 case BuildingUse.Commercial:
                 case BuildingUse.Industrial:
                 case BuildingUse.Services:
-                    tally.AddJobs(zone.Use, area / SimConstants.SquareMetersPerJob);
+                    tally.AddJobs(zone.Use, area / SimConstants.SquareMetersPerJob,parking.ParkingPerJob);
                     break;
                 case BuildingUse.Mixed:
                     tally.Population += area / (SimConstants.SquareMetersPerResident * 2.0);
-                    tally.AddJobs(BuildingUse.Mixed, area / (SimConstants.SquareMetersPerJob * 2.0));
+                    homeParking+=area/(SimConstants.SquareMetersPerResident*2.0)*perResident;
+                    tally.AddJobs(BuildingUse.Mixed, area / (SimConstants.SquareMetersPerJob * 2.0),parking.ParkingPerJob);
                     break;
                 default:
                     tally.Population += area / SimConstants.SquareMetersPerResident;
+                    homeParking+=area/SimConstants.SquareMetersPerResident*perResident;
                     break;
             }
         }
 
+        var supply=new ParkingSupply(ParkingSupply.Curbside(template.Roads,library),homeParking,tally.Parking,retailParking);
         foreach (var child in template.Children)
         {
             var stamped = library.Find(child.TemplateId);
             if (stamped == null)
                 continue;
             tally.Floor += stamped.Stats.FloorAreaM2;
+            supply+=stamped.Stats.Parking;
             tally.Population += stamped.Stats.PopulationCapacity;
             if (stamped.Stats.Dwellings is double units)
             {
                 represented += stamped.Stats.PopulationCapacity;
                 homes += units;
+                if (stamped.Stats.PopulationCapacity>0)
+                {
+                    sizes += stamped.Stats.DwellingsBySize;
+                    floor += stamped.Stats.UsableFloorBySize;
+                }
             }
             tally.Jobs += stamped.Stats.Jobs;
             tally.Office += stamped.Stats.OfficeJobs;
@@ -111,7 +143,9 @@ public static class TemplateMath
             tally.Industry,
             tally.Services,
             tally.CommercialFloor,
-            tally.Population > 0 && represented == tally.Population ? homes : null));
+            tally.Population > 0 && represented == tally.Population ? homes : null,
+            tally.Population > 0 && represented == tally.Population ? sizes : null,supply,
+            sizes!=null && tally.Population > 0 && represented == tally.Population ? floor : null));
     }
 
     private struct JobTally
@@ -126,22 +160,32 @@ public static class TemplateMath
         public double Services;
         public double CommercialFloor;
 
-        public void AddJobs(BuildingUse use, double amount)
+        public JobSites Parking;
+
+        public void AddJobs(BuildingUse use, double amount,double perJob=1)
         {
             Jobs += amount;
+            double spaces=amount*perJob;
             switch (use)
             {
                 case BuildingUse.Office:
                     Office += amount;
+                    Parking=Parking with { Office=Parking.Office+spaces };
                     break;
                 case BuildingUse.Commercial:
                     Commercial += amount;
+                    Parking=Parking with { Commercial=Parking.Commercial+spaces };
                     break;
                 case BuildingUse.Industrial:
                     Industry += amount;
+                    Parking=Parking with { Industrial=Parking.Industrial+spaces };
                     break;
                 case BuildingUse.Services:
                     Services += amount;
+                    Parking=Parking with { Services=Parking.Services+spaces };
+                    break;
+                default:
+                    Parking=Parking with { Other=Parking.Other+spaces };
                     break;
             }
         }

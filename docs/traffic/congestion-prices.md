@@ -1,6 +1,6 @@
 # Shared congestion prices for hiring
 
-Choose **Traffic simulation → Job access → Fractional + congestion prices → Preview turn**. Compare **Fractional hiring** on the unchanged city to isolate the effect of prices. **Next turn** uses the selected method and saves the choice. Older saves keep their previous setting. Standard hiring remains the default. **Test averaging** is a separate preview.
+The comparison with unpriced fractional hiring remains available in the test suite. See the [turn guide](turns.md) for the four current options.
 
 The experiment asks whether workers from different homes can avoid overloading the same roads when choosing among available jobs. A price represents the disadvantage of using a scarce road or movement in the employment calculation. A high price can steer hiring towards another employer. No one pays a toll. It adds no time to a commute and changes no wage, shopping price, city revenue or travel eligibility. If every legal offer uses the same bottleneck, the price gives little reason to switch.
 
@@ -76,9 +76,9 @@ After seeing GP-051 we registered one additional single-centre comparison. Incre
 
 The stronger response put 95,351 more positions below 90 minutes while filling 24,593 fewer overall. The mean hiring penalty rose from 19 to 70.4 equivalent minutes. The run stayed unsettled. Final estimated queues retained 1,987 virtual offers, metering residual was 43.99, deferred offers were 834,112 and spillback risks numbered 1,284. No workers departed. There were 1,907,793 unmatched workers, fewer than 0.001 unresolved workers and less than 0.001 unmet shopping visits. The last matching pass reported zero local service excess. Thread allocations were 3.82 GB and peak working set was 0.96 GB.
 
-**Decision.** Keep 6G optional, retain the original gain, and keep the three-round method as the default. Stronger pricing on its own did not solve the single-centre case. This experiment distinguishes a preference for less congested jobs from a coordinated limit on hiring. For a home facing the same penalty on all available jobs, the common exponential factor cancels when proposals are normalized. The bridge and corridor tests demonstrate the difference. At metropolitan scale, multiple employers can still refill the same overloaded approach together. The results are consistent with that mechanism but cannot establish it as the sole cause.
+**Original 6G decision.** The experiment retained the original gain and the three-round baseline. Both are now test controls. Stronger pricing on its own did not solve the single-centre case. This experiment distinguishes a preference for less congested jobs from a coordinated limit on hiring. For a home facing the same penalty on all available jobs, the common exponential factor cancels when proposals are normalized. The bridge and corridor tests demonstrate the difference. At metropolitan scale, multiple employers can still refill the same overloaded approach together. The results are consistent with that mechanism but cannot establish it as the sole cause.
 
-A useful next diagnostic would measure how much proposed hiring remains on the same road after workers switch employers, especially when comparing different employment centres. A subsequent change to routes or shared capacity constraints needs a separate comparison.
+The [follow-up 6H comparison](network-hiring.md) tests shared capacity and alternative routes separately and together on the same metropolitan inputs.
 
 ### Local interface check
 

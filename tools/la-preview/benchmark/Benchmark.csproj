@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <OutputType>Exe</OutputType>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <NuGetAudit>false</NuGetAudit>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="../../../src/Model/**/*.cs" Exclude="../../../src/Model/EmploymentFeedback.cs;../../../src/Model/AccessRoutes.cs;../../../src/Model/TrafficGraph.cs;../../../src/Model/FractionalHiring.cs;../../../src/Model/TrafficDemand.cs" />
+    <Compile Include="../../../src/Io/**/*.cs" />
+    <Compile Include="../out/benchmark/EmploymentFeedback.cs;../out/benchmark/AccessRoutes.cs;../out/benchmark/TrafficGraph.cs;../out/benchmark/FractionalHiring.cs;../out/benchmark/TrafficDemand.cs" />
+  </ItemGroup>
+</Project>

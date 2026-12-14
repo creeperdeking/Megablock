@@ -1,3 +1,4 @@
+using P = Megablock.SimulationParameters;
 namespace Megablock;
 
 /// <summary>
@@ -6,7 +7,7 @@ namespace Megablock;
 /// </summary>
 public sealed class TrafficSettings
 {
-    public const int Minutes = 10;
+    public const int Minutes = P.Solver.Minutes;
     public const int StepsPerHour = 60 / Minutes;
     public const int Hours = 24;
     public const int Steps = Hours * StepsPerHour;
@@ -14,31 +15,31 @@ public sealed class TrafficSettings
     public const int StepsPerKnot = GraphMinutes / Minutes;
     public const int KnotCount = Steps / StepsPerKnot;
 
-    public double EmployedResidentPercent { get; set; } = 50;
-    public double WorkplaceAttendancePercent { get; set; } = 80;
-    public double ShoppingVisitsPercent { get; set; } = 30;
-    public double WorkCarModePercent { get; set; } = 80;
-    public double ShoppingCarModePercent { get; set; } = 70;
-    public double WorkOccupantsPerVehicle { get; set; } = 1.2;
-    public double ShoppingOccupantsPerVehicle { get; set; } = 1.5;
+    public double EmployedResidentPercent { get; set; } = P.Traffic.EmployedResidentPercent;
+    public double WorkplaceAttendancePercent { get; set; } = P.Traffic.WorkplaceAttendancePercent;
+    public double ShoppingVisitsPercent { get; set; } = P.Traffic.ShoppingVisitsPercent;
+    public double WorkCarModePercent { get; set; } = P.Traffic.WorkCarModePercent;
+    public double ShoppingCarModePercent { get; set; } = P.Traffic.ShoppingCarModePercent;
+    public double WorkOccupantsPerVehicle { get; set; } = P.Traffic.WorkOccupantsPerVehicle;
+    public double ShoppingOccupantsPerVehicle { get; set; } = P.Traffic.ShoppingOccupantsPerVehicle;
 
     /// <summary>Provisional. How quickly work trips fade with free-flow time. 1,200 s is 20 minutes.</summary>
-    public double TauWorkSeconds { get; set; } = 1200;
+    public double TauWorkSeconds { get; set; } = P.Traffic.TauWorkSeconds;
 
     /// <summary>Provisional. Shopping fades faster than work. 480 s is 8 minutes.</summary>
-    public double TauShopSeconds { get; set; } = 480;
+    public double TauShopSeconds { get; set; } = P.Traffic.TauShopSeconds;
 
     /// <summary>Provisional. Time to reach the boulevard from inside a block, each way.</summary>
-    public double AccessSeconds { get; set; } = 45;
+    public double AccessSeconds { get; set; } = P.Traffic.AccessSeconds;
 
     /// <summary>Provisional. Generalized time of a trip that stays inside one block.</summary>
-    public double IntrablockSeconds { get; set; } = 120;
+    public double IntrablockSeconds { get; set; } = P.Traffic.IntrablockSeconds;
 
     /// <summary>Provisional free-flow speed of a block-edge boulevard.</summary>
-    public double BoulevardSpeedKmh { get; set; } = 50;
+    public double BoulevardSpeedKmh { get; set; } = P.Traffic.BoulevardSpeedKmh;
 
     /// <summary>Shopping returns leave this many hours after the outbound departure. Midnight wraps. Each hour is six 10-minute steps.</summary>
-    public int ShoppingReturnDelayHours { get; set; } = 1;
+    public int ShoppingReturnDelayHours { get; set; } = P.Traffic.ShoppingReturnDelayHours;
 
     public TrafficSettings Snapshot()
     {

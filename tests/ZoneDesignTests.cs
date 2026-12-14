@@ -5,7 +5,7 @@ namespace Megablock.Tests;
 public class ZoneDesignTests
 {
     private static ZoneDesign Capped(int floors, float coverage) =>
-        new(BuildingUse.Residential, floors, coverage, 4, 2f, 15f);
+        new(BuildingUse.Residential, floors, coverage, 4, 30f);
 
     [Fact]
     public void Coverage_sets_the_depth_and_the_land_sets_the_width()
@@ -52,7 +52,7 @@ public class ZoneDesignTests
     [Fact]
     public void Living_space_sets_the_footprint_on_the_maximum_number_of_floors()
     {
-        var design = new ZoneDesign(BuildingUse.Residential, 5, 1f, 4, 2f, 15f);
+        var design = new ZoneDesign(BuildingUse.Residential, 5, 1f, 4, 30f);
         var building = design.Building();
 
         Assert.Equal(120f, design.RequestedFloorAreaMeters, 2);
@@ -69,7 +69,7 @@ public class ZoneDesignTests
         Assert.Equal(WidthFor(60f, 1f), lower.Width, 2);
         Assert.Equal(ZoneDesign.ParcelDepthMeters, lower.Depth, 2);
 
-        var crowded = design with { PeoplePerHousehold = 4f };
+        var crowded = design with { DwellingM2 = 60f };
         Assert.Equal(WidthFor(48f, 1f), crowded.Building().Width, 2);
         Assert.Equal(ZoneDesign.ParcelDepthMeters, crowded.Building().Depth, 2);
     }
@@ -100,13 +100,13 @@ public class ZoneDesignTests
     }
 
     [Fact]
-    public void Population_density_is_people_per_square_kilometre_of_the_lot()
+    public void Dwelling_density_is_homes_per_square_kilometre_of_the_lot()
     {
-        var design = new ZoneDesign(BuildingUse.Residential, 5, 0.6f, 8, 2.5f, 36f);
-        Assert.Equal(20f, design.Population);
+        var design = new ZoneDesign(BuildingUse.Residential, 5, 0.6f, 8, 90f);
+        Assert.Equal(8, design.Dwellings);
         Assert.Equal(design.LotWidthMeters * 48f, design.LotAreaM2);
-        Assert.Equal(20f / design.LotAreaM2 * 1_000_000f, design.PopulationDensityPerKm2, 3);
-        Assert.Equal(0f, (design with { Coverage = 0f }).PopulationDensityPerKm2);
+        Assert.Equal(8f / design.LotAreaM2 * 1_000_000f, design.DwellingDensityPerKm2, 3);
+        Assert.Equal(0f, (design with { Coverage = 0f }).DwellingDensityPerKm2);
     }
 
     [Fact]
@@ -227,5 +227,5 @@ public class ZoneDesignTests
     }
 
     private static ZoneDesign SingleFamily() =>
-        new(BuildingUse.Residential, 1, 0.6f, 1, 3f, 53f);
+        new(BuildingUse.Residential, 1, 0.6f, 1, 159f);
 }

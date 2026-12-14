@@ -262,13 +262,18 @@ public partial class SidePanel : VBoxContainer
         _stats.Text =
             $"{grid} · {SimConstants.CellSizeMeters:0} m cells\n" +
             $"Floor area  {stats.FloorAreaM2:N0} m²\n" +
-            $"Population  {stats.PopulationCapacity:N1} · {Density(stats.PopulationCapacity)}\n" +
+            (_session.Mode!=EditorMode.City && stats.Dwellings is double homes
+                ? $"Dwellings  {homes:N1} · {Density(homes)}\n"
+                : $"Population  {stats.PopulationCapacity:N1} · {Density(stats.PopulationCapacity)}\n") +
             $"Jobs  {stats.Jobs:N1} · {Density(stats.Jobs)}\n" +
             $"Office  {stats.OfficeJobs:N1} · {Density(stats.OfficeJobs)}\n" +
             $"Commercial  {stats.CommercialJobs:N1} · {Density(stats.CommercialJobs)}\n" +
             $"City services  {stats.ServicesJobs:N1} · {Density(stats.ServicesJobs)}\n" +
             $"Industry  {stats.IndustrialJobs:N1} · {Density(stats.IndustrialJobs)}\n" +
-            $"Road capacity  {stats.RoadCapacityPerHour:N0} veh/h";
+            $"Road capacity  {stats.RoadCapacityPerHour:N0} veh/h\n" +
+            $"Parking  {stats.Parking.Total:N0} spaces {(_session.Mode==EditorMode.City ? "built" : "at full build")}\n" +
+            $"{stats.Parking.Street:N0} curbside  ·  {stats.Parking.Homes:N0} homes\n" +
+            $"{stats.Parking.Jobs.Total:N0} from jobs  ·  {stats.Parking.CommercialFloor:N0} from retail floor";
 
         var lattice = _session.City.Lattice;
         _lattice.Text = _session.Mode == EditorMode.City

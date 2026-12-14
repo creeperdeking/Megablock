@@ -1,52 +1,51 @@
-# Traffic gameplay validation
+# City simulation validation
 
-[scenarios.json](scenarios.json) is the canonical inventory. [baseline-manifest.json](baseline-manifest.json) pins the original L10 run, input and series hashes. The [migration report](../ltm10-migration.md) records execution results. Never refresh a hash to conceal a failed comparison.
+**Current model** · Use the developing turn with **Fractional + spillback + adaptive routes** and shopping feedback. Read the [decision study](../../simulation/validation/decision-stability.md) for the current comparison. Discuss any older model with the user and obtain agreement before running it. Historical results retain their original method.
+
+[scenarios.json](scenarios.json) is the canonical inventory. Entries marked `ARCHIVED` retain their original hypotheses and test names. Run them on the local Git branch `codex/archive-traffic-diagnostics`. Its validation guide covers the physical and strategic benchmarks. The original L10 hashes and evidence remain historical references. GP-027 is still unmeasured.
+
+For GP-115 through GP-127, see the [reference cities](../../simulation/validation/reference-cities.md) for paired openings, hypotheses, run commands and observations. [GP-128](../../simulation/validation/highway-crossing.md) traces the highway ramps and shopping pressure across hiring rounds.
+
+[GP-129 through GP-131](../../simulation/validation/shopping-feedback.md) cover shopping feedback, shared road availability and recovery on the same bridge.
 
 ## Running from the repository root
 
-Use .NET 8 and the project test dependencies. Normal discovery skips opt-in workloads. All fast gameplay, analytical, registry, deterministic 5×5 and extended allocator checks run by default.
+Use .NET 8 and the project test dependencies. Normal discovery skips opt-in workloads.
 
 ```powershell
 dotnet build Megablock.csproj --nologo -v q
 dotnet test tests/Megablock.Tests.csproj -c Release
-$env:MEGABLOCK_BENCH = '1'
-$env:MEGABLOCK_CASE = 'L10'
-$env:MEGABLOCK_BINS = '144'
-$env:MEGABLOCK_RESULTS = '.godot/validation-' + [guid]::NewGuid().ToString('N')
-foreach ($sample in 1,2,3) {
-    $env:MEGABLOCK_ID = "$sample"
-    dotnet test tests/Megablock.Tests.csproj -c Release --no-build --filter FullyQualifiedName~TrafficStudy.ColdRun
-    if ($LASTEXITCODE) { throw 'Cold run failed' }
-}
-Remove-Item Env:MEGABLOCK_BENCH
 ```
 
-Each process warms a two-link fixture before compiling the actual cold run. Use SmallL10 for the synthetic export, L5 or SmallL5 for resolution diagnostics. The city workload requires the exact local Uniform zoning save. Missing or different input is unavailable evidence. Files are created exclusively, so use a fresh folder. IDs ending in 1 also save gzip-compressed JSON and check L10 parity after timing. The arrays In, Out, End, Queue and Time are link-major, Arrivals is key-major, all with stride 144. Key = 4 × destination + 2 × purpose + leg. Storage and Demand give denominators and assigned outward volumes. JSON summaries retain by-key totals, corrected time per bin, access stock, overload diagnostics and work.
+For a metropolitan turn benchmark, set `$env:MEGABLOCK_BENCH = '1'` and run `dotnet test tests/Megablock.Tests.csproj -c Release --filter FullyQualifiedName~MarketTests.Metropolis`. Set `MEGABLOCK_RESULTS` to a new directory for each run. Remove the opt-in variable after the benchmark.
 
-## Representative weekday
+GP-077 and GP-078 cover [directional spillback](../spillback.md). The optional saved-layout study requires local city files and does not change standard turn pricing.
 
-Run the normal suite first with the benchmark environment variable unset. Filter on WeekdayTests for the deterministic activity fixtures. For the single-day and finer-grid matrix use these commands after the Release test build.
+GP-089 runs eight developing turns on the local **Uniform zoning** save. With the opt-in environment variables above, use `dotnet test tests/Megablock.Tests.csproj -c Release --filter FullyQualifiedName~HomeChoiceTests.UniformConvergence`. The output `uniform-convergence.json` includes the starting city hash, round cap, feedback history and independent final checks. Only the in-memory session advances. See [fractional spillback](../spillback.md) for interpretation.
 
-~~~powershell
-$env:MEGABLOCK_BENCH = '1'
-$env:MEGABLOCK_RESULTS = '.godot/weekday-' + [guid]::NewGuid().ToString('N')
-foreach ($case in 'cold1','cold2','cold3','small','smallfine') {
-    $env:MEGABLOCK_ID = $case
-    dotnet test tests/Megablock.Tests.csproj -c Release --no-build --filter FullyQualifiedName~WeekdayTests.Measure
-    if ($LASTEXITCODE) { throw 'Weekday failed' }
-}
-Remove-Item Env:MEGABLOCK_BENCH
-~~~
+GP-090 covers [economic stability](../economic-stability.md). For GP-091 use the same UniformConvergence command as GP-089 on an isolated copy of the input. Phase 8E saves each round's outcomes, with a window from round five onward. Verify them against the final review and the occupied rental value before development. Older results omit those fields.
 
-Each invocation warms a tiny separate round trip. Keep builds, profilers and other runs out of the measurement window. The city workload requires the frozen save. The small case uses the synthetic parcel generator. Use the same preview commands above with ID audit1 for a grant audit. SavedCityStaticBuckets independently replays both routing directions. Do not equate returns that would be desired at free flow with measured releases.
+GP-094 to GP-097 cover business access, commercial viability and [diagnostic rents](../business.md). The GP-096 opt-in test `BusinessTests.Uniform` records a single developing preview including both rent summaries. GP-098 uses the original 2006 Uniform zoning layout and runs 40 in-memory turns, so allow considerably more time than for one preview. Use an isolated copy with the original opening city, zone, road and template designs. In PowerShell, set `$env:MEGABLOCK_BENCH='1'` and `$env:MEGABLOCK_RESULTS` to a separate output directory, then run `dotnet test tests/Megablock.Tests.csproj -c Release --filter FullyQualifiedName~ZoningTests.UniformInterventions`. The output is `uniform-interventions.json`. Check the input hash and [case definitions](../uniform-interventions.md) before comparing results.
 
-GP-017 checks actual admission, causal eligibility, assignment and scheduled release. GP-017E characterizes remaining bias under positive bottleneck service. Investigate false early release above both five vehicles and 10% of affected demand, window errors over ten percentage points, persistent wrong-origin availability or intervention reversal. GP-018 checks paired weekday changes, progress and cancellation. GP-018A measures single days of 144 bins. Reconcile offers with home completions and all remaining inventory at midnight. Zero admission with positive assigned arrivals, causal violations or duplicate grants fail regardless of timing. Review combined time sensitivity over 5%, complete weekday integration over 60 s, bins over 1 s and activity overhead over 20%. These performance objectives do not change hard tolerances.
+GP-101 covers [dwelling supply, household size and sharing](../housing.md), including the legacy area conversion, stock preservation, vacancies and turn history. GP-102 runs one developing turn on the local Uniform zoning city. Set `MEGABLOCK_BENCH=1` and `MEGABLOCK_RESULTS` to an output folder and run `dotnet test tests/Megablock.Tests.csproj -c Release --filter FullyQualifiedName~DwellingTests`. The current output is `rent-sharing.json`. The age-only comparison is `shared-households.json`. GP-104 tests bounded rent responses, pooled and independent affordability, recovery and replay. GP-103 tests fixed age-based sharing, pooled family budgets, individually affordable roommate shares and multigenerational housing and job choice.
+
+GP-105 compares [sixteen years of household formation](../sharing-years.md) with rent-responsive and age-only sharing. Use the same opt-in environment variables and run `dotnet test tests/Megablock.Tests.csproj -c Release --filter FullyQualifiedName~SharingStudy.UniformYears`. The two series and per-turn block files are written to the selected results directory. Each case loads a fresh copy of the same save.
+
+GP-106 and GP-107 cover [local rents, subdivision and the migration checks](../housing-market.md). Set `MEGABLOCK_BENCH=1` and `MEGABLOCK_RESULTS` to an empty output folder. Run `dotnet test tests/Megablock.Tests.csproj -c Release --filter FullyQualifiedName~SharingStudy.HousingMarket` to regenerate the three sets of eight turns. The baseline uses 9D.4, smooth uses 9D.5 and split enables both changes. The test scans all jobs with capacity left at the entry step, including planned offers, and compares them with the bounded shortlist. It measures the opening and closing inventory against those same jobs. GP-107 runs in the regular suite.
+
+GP-108 and GP-109 cover [same-turn vacancy chains](../vacancy-chains.md). The regular tests include the GP-107 timing control, released homes, demand protection, constrained jobs, the shared worker allowance, saved reports and rewind. With the opt-in environment above, run `dotnet test tests/Megablock.Tests.csproj -c Release --filter FullyQualifiedName~SharingStudy.VacancyYears`. This writes `chains.json` and eight per-block files in the chosen results folder. The comparison uses the `split` case in [GP-106](housing-market.json). The benchmark checks the 2006 Uniform zoning hash, so use the unchanged starting save.
+
+
+
+GP-099 checks local priority for retirees, fallback to distant homes, competing origins, repeated previews and transfer of a whole age cohort. GP-100 checks business margin calibration independently of support and closure decisions. See the [paired results](../calibration.md) for the frozen assignment comparison and the two developing cases. The GP-098 output includes the migration totals for each case. Compare the number of people aged 65+ with each district's population and with the opening population exposed to departure. Local moves are transfers inside the city.
 
 ## Registry lifecycle
 
 ACTIVE means an executable check, CHARACTERIZATION means a diagnostic with an open limitation, and NOT_IMPLEMENTED requires a missing capability and future acceptance conditions. Record execution separately. Add a paired deterministic hypothesis before editing a feature. Activate its pending cases in the same change. A hard failure blocks acceptance. GP-013 conserves mass now and retains a separate known starvation example. GP-014 is opt-in. GP-027 has no independent observations.
 
-## Measurement
+## Archived physical and strategic measurements
+
+The remaining sections describe the historical benchmarks. Run them from the archive branch.
 
 All physics uses fractional vehicles, seconds, metres, veh/s and veh/m. Convert to veh/h or minutes only at presentation boundaries. Measure from actual grants and committed stocks. For each fixture define evaluation horizon, loading interval, recovery/drain interval, and initial inventory. Distinguish day cutoff from optional drain; never use a longer horizon for one alternative without disclosure.
 
@@ -92,3 +91,7 @@ Performance/credibility are a trade-off only **after hard correctness**. If an a
 ## Strategic scenarios
 
 GP-S01 through GP-S13 live in [strategic/scenarios.json](strategic/scenarios.json). GP-S10 through GP-S13 are the C3 estimator. They cover free-flow profiles, independent point queues and the experimental point-queue loader. A virtual queue cannot pass a spatial spillback assertion; those rows stay `NOT_REPRESENTED`. A missing causal metropolitan comparison stays `NOT_MEASURED`. Exogenous city loading is in [the Stage 6F.5A report](../stage6f5a-results.md). Instructions and the earlier recommendation are in [strategic/README.md](strategic/README.md) and [the Stage 6F report](../stage6f1-6f5-results.md).
+
+GP-110 through GP-112 cover [portable retirement housing equity and operating decisions](../business.md). The two-turn Uniform zoning benchmark uses `SharingStudy.BusinessYears`.
+
+GP-113 checks [versioned assumptions](../../simulation/assumptions.md), saved inputs and historical compatibility. GP-114 compares the pre-extraction outcomes of both Uniform zoning turns to the current calculation. See the [parity procedure](../../simulation/validation/README.md) and [fixed digests](parameter-parity.json).

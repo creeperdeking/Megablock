@@ -1,0 +1,14 @@
+{
+  "id": "17921d43b0876088730b31f5fbfeb165",
+  "name": "LA Warehouse",
+  "use": 5,
+  "floors": 1,
+  "lotWidth": 0,
+  "coverage": 0.5,
+  "dwellings": 8,
+  "dwellingM2": 90,
+  "perJob": 112,
+  "parkingPerHousehold": 1,
+  "parkingPerJob": 1,
+  "commercialM2PerParkingSpace": 50
+}

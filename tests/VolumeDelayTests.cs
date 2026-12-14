@@ -52,16 +52,4 @@ public class VolumeDelayTests
         Assert.Equal(1d, estimate.RelativeSpeed, 6);
         Assert.Equal(27.648d, open.TimeSeconds);
     }
-
-    [Fact]
-    public void Five_percent_of_a_ten_minute_bin_displays_as_180_vehicles_per_hour()
-    {
-        var settings = new TrafficSettings();
-        Array.Clear(settings.ToWork, 0, settings.ToWork.Length);
-        settings.ToWork[10] = 5d;
-        settings.ToWork[11] = 95d;
-        var volume = new EdgeVolume { WorkOut = 600d };
-        Assert.Equal(0.05d, TrafficSettings.Fraction(settings.ToWork, 10), 9);
-        Assert.Equal(180d, volume.VehiclesPerHour(10, settings), 6);
-    }
 }

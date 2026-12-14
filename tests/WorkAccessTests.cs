@@ -36,6 +36,52 @@ public class WorkAccessTests
     }
 
     [Fact]
+    public void DelayArrowsRankAssignedRoundTripsInEitherDirection()
+    {
+        // Fill every position. Block 1 has the longest delay, but fewer
+        // workers than the other three. Blocks 3 and 4 tie on total time.
+        foreach (bool origins in new[] { false, true })
+        {
+            double[] workers = [0, 1, 10, 4, 2];
+            double[] extra = [0, 300, 60, 120, 240];
+            var sites = workers.Select(w => origins ? Site(w, 0) : Site(0, w)).ToArray();
+            sites[0] = origins ? Site(0, workers.Sum()) : Site(workers.Sum(), 0);
+            double[][] Times() => sites.Select(_ => sites.Select(_ => 100d).ToArray()).ToArray();
+            var free = new WorkAccess(sites, Settings(), Times(), Times());
+            var outward = Times();
+            var back = Times();
+            for (int i = 1; i < sites.Length; i++)
+            {
+                int h = origins ? i : 0, j = origins ? 0 : i;
+                outward[h][j] += extra[i] / 4;
+                back[h][j] += 3 * extra[i] / 4;
+            }
+            var plan = new WorkAccess(sites, Settings(), outward, back);
+            var top = plan.TopDelays(free, 0, origins);
+            Assert.Equal(new[] { 2, 3, 4 }, top.Select(d => origins ? d.Home : d.Job));
+            Assert.All(top, d => Assert.Equal(0, origins ? d.Job : d.Home));
+            Near(600, top[0].WorkerSeconds);
+            Assert.Empty(plan.TopDelays(free, 0, !origins));
+            Assert.Empty(free.TopDelays(free, 0, origins));
+        }
+    }
+
+    [Fact]
+    public void DelayArrowsExcludeLocalJobsAndUnassignedOrUnknownTrips()
+    {
+        var sites = new[] { Site(10, 1), Site(0, 9), Site(0, 0), Site(0, 0) };
+        double[][] times = sites.Select(_ => new[] { 100d, 100, 100, 100 }).ToArray();
+        var free = new WorkAccess(sites, Settings(), times, times);
+        double[][] back = [ [200, 150, 500, 300], times[1], times[2], times[3] ];
+        var plan = new WorkAccess(sites, Settings(), times, back);
+        var delay = Assert.Single(plan.TopDelays(free, 0, false));
+        Assert.Equal(1, delay.Job);
+        Near(450, delay.WorkerSeconds);
+        double[][] missing = [ [100, double.NaN, 100, 100], times[1], times[2], times[3] ];
+        Assert.Empty(plan.TopDelays(new WorkAccess(sites, Settings(), times, missing), 0, false));
+    }
+
+    [Fact]
     public void AsymmetricBudget()
     {
         foreach (var back in new[] { 3300d, 3600d, 3600.01, 4200d, double.PositiveInfinity, double.NaN })
@@ -124,21 +170,15 @@ public class WorkAccessTests
     }
 
     [Fact]
-    public void PlanningDoesNotAlterTraffic()
+    public void BudgetExcludesLongReturn()
     {
         var settings = Settings();
         var parcels = new[] { Site(20,0), Site(0,30) with { CommercialFloorM2 = 100 } };
         var g = BoulevardGraph.FromDirected([(0,0),(1,0)],
             [(0,1,1800,1,10),(1,0,4200,1,10)], [(0,0),(1,1)], 2, 0, 90);
-        var traffic = TrafficDemand.Solve(g, parcels, settings);
         var plan = WorkAccess.Calculate(g, parcels, settings);
-        Near(20, traffic.Blocks[0].AssignedWorkers);
         Near(20, plan.Unrestricted.Assigned[0]);
         Near(0, plan.Limited.Assigned[0]);
-        Near(6, traffic.Blocks[0].Shops.Single().Visits);
-        Near(0, traffic.Blocks[0].UnmetShopping);
-        var cancelled = new CancellationToken(true);
-        Assert.Throws<OperationCanceledException>(() => plan.MoveJobs(1, 0, 1, cancelled));
         Near(30, plan.Jobs[1]);
         Check(plan);
     }
@@ -149,7 +189,7 @@ public class WorkAccessTests
         var g = BoulevardGraph.FromDirected([(0,0),(1,0),(2,0)],
             [(0,1,300,1,10),(1,0,400,1,10)], [(0,0),(1,1),(2,2)], 3, 10, 90);
         var before = WorkAccess.Calculate(g, [Site(10,0), Site(0,10), Site(10,0)], Settings());
-        var after = before.MoveJobs(1, 2, 10);
+        var after = WorkAccess.Calculate(g, [Site(10,0), Site(0,0), Site(10,10)], Settings());
         Near(10, before.JobsFrom[0].InRange);
         Near(0, after.JobsFrom[0].InRange);
         Near(10, after.JobsFrom[2].InRange);
@@ -158,9 +198,8 @@ public class WorkAccessTests
         Near(10, before.Jobs[1]);
         Near(before.Jobs.Sum(), after.Jobs.Sum());
         Near(10, after.Limited.Unmatched[0]);
-        var local = before.MoveJobs(1, 0, 10);
+        var local = WorkAccess.Calculate(g, [Site(10,10), Site(0,0), Site(10,0)], Settings());
         Assert.True(local.Limited.OutSeconds[0] < before.Limited.OutSeconds[0]);
-        Assert.Throws<ArgumentOutOfRangeException>(() => before.MoveJobs(1, 0, 11));
         Check(before);
         Check(after);
         Check(local);
@@ -195,7 +234,7 @@ public class WorkAccessTests
                 .Average(h => a.JobsFrom[h].InRange);
             Near(east ? 3775440 : 4353400, Mean(true));
             Near(east ? 4931360 : 4353400, Mean(false));
-            results.Add(new { east, hash, timer.Elapsed.TotalSeconds, bytes,
+            results.Add(new { east, hash, Parameters=TrafficStudy.Inputs(settings), timer.Elapsed.TotalSeconds, bytes,
                 peakBytes = Process.GetCurrentProcess().PeakWorkingSet64,
                 beforeAbove = a.Unrestricted.AboveBudget.Sum(), assigned = a.Limited.Assigned.Sum(),
                 unmatched = a.Limited.Unmatched.Sum(), residual = a.Limited.Residual.Sum(), a.Limited.Recovered,

@@ -1,5 +1,7 @@
 # Job access and employment planning
 
+> Historical experiment. The standalone tools described here are on `codex/archive-traffic-diagnostics`. See [City simulation](turns.md) for the current interface.
+
 For the separate **Preview turn** workflow, see [Employment feedback and block history](turns.md). The fixed comparisons below use each copy's current residents and active positions. Qualification shares default to zero.
 
 In **Traffic simulation → Job access**, press **Calculate access**. The map fits the placed blocks. All views share the same frozen sites, workforce, road graph and free-flow travel times. Recalculate after edits. You can cancel a calculation. The map and traffic settings remain editable and a change to the input invalidates the plan.

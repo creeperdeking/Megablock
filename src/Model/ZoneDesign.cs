@@ -7,21 +7,25 @@ namespace Megablock;
 /// The building uses the full width and is centered along the depth. External walls
 /// (30 cm) come off the footprint and 15% of the inside is left out.
 /// </summary>
+[method: System.Text.Json.Serialization.JsonConstructor]
 public readonly record struct ZoneDesign(
     BuildingUse Use,
     int MaxFloors,
     float Coverage,
-    int Households = 8,
-    float PeoplePerHousehold = 2.5f,
-    float LivingSpacePerPersonM2 = 36f,
-    float SquareMetersPerJob = SimConstants.SquareMetersPerJob)
+    int Dwellings = 8,
+    float DwellingM2 = 90f,
+    float SquareMetersPerJob = SimConstants.SquareMetersPerJob,
+    double ParkingPerHousehold = 1, double ParkingPerJob = 1,
+    double CommercialM2PerParkingSpace = 50)
 {
+    public double FloorParking(double grossM2) => Use==BuildingUse.Commercial && CommercialM2PerParkingSpace>0
+        ? grossM2/CommercialM2PerParkingSpace : 0;
     public const float ParcelDepthMeters = 48f;
     public const float FloorHeightMeters = 2.8f;
     public const float WallThicknessMeters = 0.3f;
     public const float UninhabitableShare = 0.15f;
 
-    public static ZoneDesign Residential() => new(BuildingUse.Residential, 5, 0.6f, 8, 2.5f, 36f);
+    public static ZoneDesign Residential() => new(BuildingUse.Residential, 5, 0.6f, 8, 90f);
 
     public static ZoneDesign For(BuildingUse use) =>
         use is BuildingUse.None ? Residential() : Residential() with { Use = use };
@@ -33,20 +37,17 @@ public readonly record struct ZoneDesign(
 
     public float LotAreaM2 => LotWidthMeters * DepthMeters;
 
-    public float Population => Math.Max(Households, 0) * MathF.Max(PeoplePerHousehold, 0f);
+    public float DwellingsPerSquareMeter => CountsJobs || LotAreaM2 <= 0 ? 0 : Dwellings / LotAreaM2;
+    public float DwellingDensityPerKm2 => DwellingsPerSquareMeter * 1_000_000f;
 
-    /// <summary>
-    /// People per square metre of lot. The road drawn in front of the lot is not part of this area.
-    /// </summary>
     public bool CountsJobs =>
         Use is BuildingUse.Office or BuildingUse.Commercial or BuildingUse.Industrial or BuildingUse.Services;
 
-    public float PeoplePerSquareMeter => CountsJobs || LotAreaM2 <= 0f ? 0f : Population / LotAreaM2;
-
-    /// <summary>
-    /// People per square kilometre on the lot. The road drawn in front of the lot is not part of this area.
-    /// </summary>
-    public float PopulationDensityPerKm2 => PeoplePerSquareMeter * 1_000_000f;
+    // Older zone marks and mixed templates without a known dwelling inventory
+    // need a population estimate. A placement uses its own year instead.
+    public float PeoplePerSquareMeter => DwellingsPerSquareMeter * ReferenceOccupancy;
+    private static readonly float ReferenceOccupancy = PopulationStructure.Seed(CityDocument.StartYear) is { } seed
+        ? (float)HouseholdMix.PeoplePerHome(seed) : 0;
 
     /// <summary>Jobs the gross floor holds at the square metres allowed for each job.</summary>
     public float Jobs
@@ -98,18 +99,9 @@ public readonly record struct ZoneDesign(
     }
 
     /// <summary>
-    /// Floor area the households need, from the living space of each person.
+    /// Usable floor for the whole building, independent of who lives there.
     /// </summary>
-    public float RequestedFloorAreaMeters
-    {
-        get
-        {
-            var households = Math.Max(Households, 0);
-            var people = MathF.Max(PeoplePerHousehold, 0f);
-            var living = MathF.Max(LivingSpacePerPersonM2, 0f);
-            return households * people * living;
-        }
-    }
+    public float RequestedFloorAreaMeters => Math.Max(Dwellings,0) * MathF.Max(DwellingM2,0);
 
     public ZoneBuilding Building()
     {

@@ -1,0 +1,430 @@
+{
+  "hash": "A710BE971D225F240BB8DF9980BC1C2503EF3117545E9CAFC13057EA59E7437C",
+  "responsive": true,
+  "results": [
+    {
+      "access": {
+        "openAccess": 1161.5100881043527,
+        "localAccess": 1161.5100881043527,
+        "freeAccess": 5.684341886080801E-13,
+        "over": 3447.552206168699,
+        "missing": 0,
+        "isolated": 0,
+        "parking": 0,
+        "noJobs": 0,
+        "pending": 778.9678645028387,
+        "converted": 0,
+        "small": 0,
+        "vacant": 2762.2333375592443,
+        "work": 1.362423276889217,
+        "shops": 72.3210160050852,
+        "both": 0.9003664660584718,
+        "afford": 1.362423276889217,
+        "shortlist": 1.362423276889217,
+        "exitsNearShops": 6772.970196229087,
+        "solo": 0,
+        "couple": 72.3210160050852,
+        "eligible": 2762.2333375592443,
+        "start": 3989.397660200213,
+        "builtFree": 885.5303049892076,
+        "offered": 3447.5522061687116,
+        "offeredWork": 1.2003342764188574E-11,
+        "offeredFit": 1.2003342764188574E-11,
+        "offeredShort": 1.2003342764188574E-11,
+        "jobs": 62751.7760364531,
+        "planned": 0
+      },
+      "Year": 2008,
+      "blocks": 367,
+      "before": 774491.6992688628,
+      "exits": 6808.951827829407,
+      "Residents": 780050.5591640268,
+      "Potential": 413494.35962692264,
+      "Shared": {
+        "AdultChildren": 68776.09819396683,
+        "RoommatePairs": 7990.595043846577,
+        "OlderRelatives": 10185.314082275569
+      },
+      "AdditionalSharing": 1280.1863900642988,
+      "Demand": 326542.35230683367,
+      "Households": 306333.3542337785,
+      "PeoplePerHousehold": 2.546410791979024,
+      "UnknownInventory": 0,
+      "shortage": 20208.998073053535,
+      "homes": 309095.5875713371,
+      "vacant": 2762.2333375586313,
+      "rents": {
+        "Units": 307396.29129012465,
+        "Demand": 329885.8352673689,
+        "NoType": 0,
+        "PricedOut": {
+          "Miserable": 44899.320815812236,
+          "Poor": 35353.809548674806,
+          "Middle": 42199.66266100741,
+          "Upper": 444.19403017062757,
+          "Wealthy": 0.05396573103752617
+        },
+        "Fit": 206988.79424597268,
+        "ExtraGap": 96418.09938395384,
+        "MeanAsk": 0.29323518488519373,
+        "Unassessed": 0
+      },
+      "SizeShortage": 1.0601297617540695E-11,
+      "HomesBuilt": 1805.8587216987974,
+      "HomesRemoved": 106.56244048636707,
+      "HomesSplit": 0,
+      "HomesAtRisk": 393.41109795029,
+      "Moved": 10132.662254119581,
+      "Arrivals": 1449.5230533905185,
+      "NewWorkers": 652.2853740257332,
+      "Chain": {
+        "Offered": 2165.5282755435774,
+        "Taken": 622.1164539960703,
+        "Arrivals": 1449.5230533905185,
+        "Workers": 652.2853740257332,
+        "NewPositions": 0
+      },
+      "Migration": {
+        "ChildrenLeft": 0,
+        "RetireesMoved": 2494.22691457375,
+        "RetireesWaiting": 14479.002089962396,
+        "RetireesLeft": 6808.951827829407,
+        "RetireesUnassessed": 0,
+        "RetireesIn": 2494.2269145737496,
+        "RetireesWithinTenMinutes": 743.9627425911217
+      },
+      "Vital": {
+        "Births": 21698.635287292764,
+        "Deaths": 10780.346617690246
+      },
+      "Openings": 2945.592406792955,
+      "Business": {
+        "AtRisk": 78511.62322518669,
+        "Closed": 0,
+        "Vacant": 0,
+        "Removed": 0,
+        "ContestedVisits": 5891.184813585901,
+        "RetailPositions": 220919.43050947125,
+        "RetailStaff": 155178.93083258197,
+        "Visits": 235622.99638153944,
+        "Capacity": 310357.86166516395,
+        "Decisions": {
+          "LossCuts": {
+            "Office": 0,
+            "Commercial": 0,
+            "Industrial": 0,
+            "Services": 0,
+            "Other": 0
+          },
+          "AdditionalCuts": {
+            "Office": 0,
+            "Commercial": 0,
+            "Industrial": 0,
+            "Services": 0,
+            "Other": 0
+          },
+          "MovedOut": {
+            "Office": 0,
+            "Commercial": 0,
+            "Industrial": 0,
+            "Services": 0,
+            "Other": 0
+          },
+          "MovedIn": {
+            "Office": 0,
+            "Commercial": 0,
+            "Industrial": 0,
+            "Services": 0,
+            "Other": 0
+          },
+          "OfficeForecast": null,
+          "RetailForecast": null,
+          "WithStaff": {
+            "Office": 0,
+            "Commercial": 0,
+            "Industrial": 0,
+            "Services": 0,
+            "Other": 0
+          }
+        },
+        "OfficeRent": {
+          "Positions": 204345.0707085477,
+          "MeanAsk": 0.1636120674977,
+          "MeanMargin": 0.0908006072335504,
+          "LossPositions": 0
+        },
+        "RetailRent": {
+          "Positions": 220919.43050947125,
+          "MeanAsk": 0.2035921283024595,
+          "MeanMargin": -0.082839263701073,
+          "LossPositions": 162007.58237361224
+        }
+      },
+      "jobs": 428210.0936248119,
+      "Review": {
+        "Filled": 340854.5286941001,
+        "Positions": 425264.50121801894,
+        "Below90": 333539.2852489245,
+        "Above90": 7315.243445175884,
+        "OutSeconds": 1118.450807975393,
+        "BackSeconds": 1573.7993299373366,
+        "Pending": 1.3579236870323846E-06,
+        "MeterResidual": 0,
+        "Deferred": 0,
+        "SpillbackRisks": 0,
+        "UnmetShopping": 5.140055048258318E-13,
+        "MeanSeconds": 2692.2501379127298,
+        "ShareBelow90": 0.9785385176685135,
+        "PositionCoverage": 0.784310198226327,
+        "Reaches90Percent": true,
+        "NearHour": true,
+        "MeanAbsoluteError": 233.35900404301077,
+        "ShoppingOverlap": 0,
+        "Spillback": {
+          "FullRoads": 230,
+          "BlockedRoads": 230,
+          "Queued": 1.3579236870323846E-06,
+          "Held": 0,
+          "Rounding": 1.357883641988939E-06
+        },
+        "Queue": null
+      },
+      "unmatched": 34247.16275179352,
+      "Settled": false,
+      "Warm": false,
+      "rounds": 30,
+      "Stability": {
+        "EmploymentChange": 0.017782325603230585,
+        "MeanSeconds": 217.29388068100207,
+        "P90Seconds": 380,
+        "Below90Change": 0.042877127424481465,
+        "StableWorkerShare": 0.8645031386021583,
+        "StableHomeShare": 0.9763911752776738,
+        "DelayChange": 0.1392483283466896,
+        "Stable": false
+      },
+      "Unsettled": false,
+      "Periods": 19,
+      "Outstanding": 1.1174041372583996E-06,
+      "ResidualOffers": 0,
+      "Deferred": 0,
+      "MaxServiceExcess": 1.1368683772161603E-13,
+      "seconds": 83.4603898,
+      "GrowthSeconds": 2.3763721,
+      "bytes": 1262101672,
+      "peak": 351358976
+    },
+    {
+      "access": {
+        "openAccess": 116.2282460572153,
+        "localAccess": 116.2282460572153,
+        "freeAccess": 1.1368683772161603E-13,
+        "over": 2088.1565147196648,
+        "missing": 0,
+        "isolated": 0,
+        "parking": 0,
+        "noJobs": 0,
+        "pending": 272.6037525071255,
+        "converted": 1.9374456894317187,
+        "small": 3.8748913788634374,
+        "vacant": 3652.5695623684283,
+        "work": 4.46297039638398,
+        "shops": 675.3565613745059,
+        "both": 4.425768423645877,
+        "afford": 4.46297039638398,
+        "shortlist": 4.46297039638398,
+        "exitsNearShops": 10484.817975321424,
+        "solo": 0,
+        "couple": 673.803405372262,
+        "eligible": 3652.5695623684283,
+        "start": 1865.9601734445664,
+        "builtFree": 408.3084185144395,
+        "offered": 2088.1565147196766,
+        "offeredWork": 1.1710632463746151E-11,
+        "offeredFit": 1.1710632463746151E-11,
+        "offeredShort": 1.1710632463746151E-11,
+        "jobs": 7764.112749205367,
+        "planned": 6.252776074688882E-13
+      },
+      "Year": 2010,
+      "blocks": 367,
+      "before": 780050.5591640268,
+      "exits": 12498.860615943398,
+      "Residents": 779533.8252151931,
+      "Potential": 416108.15271573863,
+      "Shared": {
+        "AdultChildren": 73705.82928278294,
+        "RoommatePairs": 7976.471786839428,
+        "OlderRelatives": 10113.090883985893
+      },
+      "AdditionalSharing": 4594.159881211574,
+      "Demand": 324312.7607621304,
+      "Households": 307786.2876861513,
+      "PeoplePerHousehold": 2.5327113533078554,
+      "UnknownInventory": 0,
+      "shortage": 16526.473075977312,
+      "homes": 311438.8572485193,
+      "vacant": 3652.5695623680367,
+      "rents": {
+        "Units": 309095.5875713371,
+        "Demand": 331048.45425158966,
+        "NoType": 0,
+        "PricedOut": {
+          "Miserable": 45425.10912482577,
+          "Poor": 44942.0522314948,
+          "Middle": 60327.93554091443,
+          "Upper": 478.8328743635481,
+          "Wealthy": 0.03672923315149758
+        },
+        "Fit": 179874.48775075775,
+        "ExtraGap": 127355.13964713711,
+        "MeanAsk": 0.3373848462715425,
+        "Unassessed": 0
+      },
+      "SizeShortage": 6.821210263296962E-12,
+      "HomesBuilt": 2475.099451810548,
+      "HomesRemoved": 133.76722031788125,
+      "HomesSplit": 1.9374456894317187,
+      "HomesAtRisk": 184.73219329027847,
+      "Moved": 8218.298010075927,
+      "Arrivals": 1180.346232525314,
+      "NewWorkers": 531.1558046363914,
+      "Chain": {
+        "Offered": 3514.5935896749215,
+        "Taken": 510.08739419899257,
+        "Arrivals": 1180.346232525314,
+        "Workers": 531.1558046363914,
+        "NewPositions": 0
+      },
+      "Migration": {
+        "ChildrenLeft": 0,
+        "RetireesMoved": 913.5849196403422,
+        "RetireesWaiting": 29337.854329960974,
+        "RetireesLeft": 12498.860615943398,
+        "RetireesUnassessed": 0,
+        "RetireesIn": 913.584919640342,
+        "RetireesWithinTenMinutes": 759.8361253349967
+      },
+      "Vital": {
+        "Births": 21151.60672881823,
+        "Deaths": 10349.82629423199
+      },
+      "Openings": 2945.5924067929527,
+      "Business": {
+        "AtRisk": 995.3937307855495,
+        "Closed": 93503.76940262358,
+        "Vacant": 93503.76940262358,
+        "Removed": 0,
+        "ContestedVisits": 5891.184813585895,
+        "RetailPositions": 223865.0229162642,
+        "RetailStaff": 163665.39957898637,
+        "Visits": 237255.70187958368,
+        "Capacity": 327330.79915797274,
+        "Decisions": {
+          "LossCuts": {
+            "Office": 0,
+            "Commercial": 81003.79118680612,
+            "Industrial": 0,
+            "Services": 0,
+            "Other": 0
+          },
+          "AdditionalCuts": {
+            "Office": 0,
+            "Commercial": 20399.592423903407,
+            "Industrial": 0,
+            "Services": 0,
+            "Other": 0
+          },
+          "MovedOut": {
+            "Office": 0,
+            "Commercial": 2945.592406792952,
+            "Industrial": 0,
+            "Services": 0,
+            "Other": 0
+          },
+          "MovedIn": {
+            "Office": 0,
+            "Commercial": 2945.5924067929527,
+            "Industrial": 0,
+            "Services": 0,
+            "Other": 0
+          },
+          "OfficeForecast": null,
+          "RetailForecast": null,
+          "WithStaff": {
+            "Office": 0,
+            "Commercial": 2937.587228679486,
+            "Industrial": 0,
+            "Services": 0,
+            "Other": 0
+          }
+        },
+        "OfficeRent": {
+          "Positions": 204345.0707085477,
+          "MeanAsk": 0.16558658421729985,
+          "MeanMargin": 0.060209523809148964,
+          "LossPositions": 0
+        },
+        "RetailRent": {
+          "Positions": 223865.0229162642,
+          "MeanAsk": 0.1824019241357924,
+          "MeanMargin": -0.09319302319671861,
+          "LossPositions": 176735.544407577
+        }
+      },
+      "jobs": 337651.91662898124,
+      "Review": {
+        "Filled": 347187.3468230066,
+        "Positions": 428210.0936248119,
+        "Below90": 335875.90492736135,
+        "Above90": 11311.441895645203,
+        "OutSeconds": 1267.2326709558733,
+        "BackSeconds": 1419.0055114814177,
+        "Pending": 1.2300178569676696E-06,
+        "MeterResidual": 0,
+        "Deferred": 0,
+        "SpillbackRisks": 0,
+        "UnmetShopping": 3.447173102522072E-13,
+        "MeanSeconds": 2686.238182437291,
+        "ShareBelow90": 0.9674197749452784,
+        "PositionCoverage": 0.7843717603295178,
+        "Reaches90Percent": true,
+        "NearHour": true,
+        "MeanAbsoluteError": 172.30684026270248,
+        "ShoppingOverlap": 0,
+        "Spillback": {
+          "FullRoads": 245,
+          "BlockedRoads": 245,
+          "Queued": 1.2300178569676696E-06,
+          "Held": 0,
+          "Rounding": 1.230027818948886E-06
+        },
+        "Queue": null
+      },
+      "unmatched": 31717.88168656176,
+      "Settled": false,
+      "Warm": true,
+      "rounds": 30,
+      "Stability": {
+        "EmploymentChange": 0.019951566275054268,
+        "MeanSeconds": 250.15996319231954,
+        "P90Seconds": 585,
+        "Below90Change": 0.08528985779760323,
+        "StableWorkerShare": 0.8536255759181539,
+        "StableHomeShare": 0.9878225394491514,
+        "DelayChange": 0.22600647954678615,
+        "Stable": false
+      },
+      "Unsettled": false,
+      "Periods": 19,
+      "Outstanding": 1.714819908698348E-06,
+      "ResidualOffers": 0,
+      "Deferred": 0,
+      "MaxServiceExcess": 1.1368683772161603E-13,
+      "seconds": 96.8091939,
+      "GrowthSeconds": 0.2609977,
+      "bytes": 1298708968,
+      "peak": 419020800
+    }
+  ]
+}

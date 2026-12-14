@@ -1,3 +1,4 @@
+using P = Megablock.SimulationParameters;
 namespace Megablock;
 
 /// <summary>One set of choice penalties per solve. Work profiles weight
@@ -5,8 +6,8 @@ namespace Megablock;
 /// seconds per work trip. No charge enters a journey time or a pay ledger.</summary>
 internal sealed class CongestionPrices
 {
-    internal const double Ceiling = 1800;
-    internal const double DefaultGain = 1200;
+    internal const double Ceiling = P.Solver.PriceCeiling;
+    internal const double DefaultGain = P.Solver.PriceGain;
     internal GateDelay[] Gates { get; }
     internal double[][] ByHome { get; }
     internal int Active { get; private set; }

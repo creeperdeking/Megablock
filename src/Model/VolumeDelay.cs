@@ -43,12 +43,3 @@ public static class VolumeDelay
         };
     }
 }
-
-public enum TrafficOverlay
-{
-    Demand,
-    Saturation,
-    EstimatedSpeed,
-    DynamicFlow,
-    DynamicOccupancy,
-}

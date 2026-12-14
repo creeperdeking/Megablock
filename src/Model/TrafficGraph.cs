@@ -1,3 +1,4 @@
+using P = Megablock.SimulationParameters;
 namespace Megablock;
 
 /// <summary>One placed block as a traffic source and sink. Coordinates are cells.</summary>
@@ -13,6 +14,12 @@ public readonly record struct TrafficParcel(
     // Used only by the employment planner. Keep legacy traffic fixtures identical.
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public QualificationMix Skills { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public BlockParking? Parking { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public QualificationPlan? Qualifications { get; init; }
 
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public double? ResidentWorkerShare { get; init; }
@@ -38,7 +45,9 @@ public readonly record struct TrafficParcel(
 
 public readonly record struct TrafficNode(double XCells, double YCells);
 
-/// <summary>One permitted direction of a boulevard segment. Connectors are not links.</summary>
+public enum RoadKind { Boulevard, Highway, Ramp, Connector }
+
+/// <summary>One permitted direction of a road segment.</summary>
 public readonly record struct TrafficLink(
     int From,
     int To,
@@ -46,7 +55,25 @@ public readonly record struct TrafficLink(
     double TimeSeconds,
     double CapacityPerHour,
     int RoadId,
-    int Opposite);
+    int Opposite)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public RoadKind Kind { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public int RampSide { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public int BoulevardLanes { get; init; }
+
+    internal int Lanes => Kind switch
+    {
+        // A minor ramp meters one physical lane at half rate.
+        RoadKind.Highway or RoadKind.Ramp or RoadKind.Connector =>
+            Math.Max(1, (int)Math.Ceiling(CapacityPerHour / IntersectionModel.SaturationFlowPerLane)),
+        _ => BoulevardLanes == 0 ? RoadFlow.ThroughLanes : BoulevardLanes
+    };
+}
 
 public readonly record struct ParcelGate(int[] AccessNodes, double ConnectorSeconds, double IntrablockSeconds);
 
@@ -56,6 +83,7 @@ public readonly record struct ParcelGate(int[] AccessNodes, double ConnectorSeco
 /// </summary>
 public sealed class BoulevardGraph
 {
+    [System.Text.Json.Serialization.JsonConstructor]
     private BoulevardGraph(
         TrafficNode[] nodes,
         TrafficLink[] links,
@@ -76,13 +104,11 @@ public sealed class BoulevardGraph
     public int[][] Incoming { get; }
     public ParcelGate[] Gates { get; }
 
-    public RouteSearch Route(int parcel, bool towardOrigin, bool openOnly = false)
+    public RouteSearch Route(int parcel, bool towardOrigin)
     {
         var count = Nodes.Length;
         var distance = new double[count];
-        var previous = new int[count];
         Array.Fill(distance, double.PositiveInfinity);
-        Array.Fill(previous, -1);
         var queue = new PriorityQueue<int, double>();
         if (parcel >= 0 && parcel < Gates.Length)
         {
@@ -105,19 +131,18 @@ public sealed class BoulevardGraph
             foreach (var link in adjacent[node])
             {
                 var edge = Links[link];
-                if (openOnly && !(edge.CapacityPerHour > 0))
+                if (!(edge.CapacityPerHour > 0))
                     continue;
                 var next = towardOrigin ? edge.From : edge.To;
                 var time = soFar + edge.TimeSeconds;
                 if (time >= distance[next])
                     continue;
                 distance[next] = time;
-                previous[next] = link;
                 queue.Enqueue(next, time + next * 1e-9);
             }
         }
 
-        return new RouteSearch(parcel, distance, previous);
+        return new RouteSearch(parcel, distance);
     }
 
     public double TimeTo(RouteSearch search, int parcel)
@@ -137,24 +162,6 @@ public sealed class BoulevardGraph
         }
 
         return best;
-    }
-
-    public int[] PathTo(RouteSearch search, int parcel, bool towardOrigin)
-    {
-        if (parcel == search.Origin || !TryAccess(search, parcel, out var node))
-            return Array.Empty<int>();
-        var steps = new List<int>();
-        var guard = 0;
-        while (node >= 0 && node < search.Previous.Length && search.Previous[node] >= 0 && guard++ <= Links.Length)
-        {
-            var link = search.Previous[node];
-            steps.Add(link);
-            node = towardOrigin ? Links[link].To : Links[link].From;
-        }
-
-        if (!towardOrigin)
-            steps.Reverse();
-        return steps.ToArray();
     }
 
     public int HitLink(double cellX, double cellY, double maxDistance)
@@ -201,14 +208,19 @@ public sealed class BoulevardGraph
         return chosen;
     }
 
-    public static BoulevardGraph FromParcels(IReadOnlyList<TrafficParcel> parcels, TrafficSettings settings)
+    public static BoulevardGraph FromParcels(IReadOnlyList<TrafficParcel> parcels, TrafficSettings settings) =>
+        FromParcels(parcels,settings,null);
+
+    internal static BoulevardGraph FromParcels(IReadOnlyList<TrafficParcel> parcels, TrafficSettings settings,
+        HighwayPlan? highways, IReadOnlyList<PerimeterRoad>? perimeterRoads = null)
     {
-        var speed = settings.BoulevardSpeedKmh > 0 ? settings.BoulevardSpeedKmh / 3.6 : 50d / 3.6;
-        var capacity = IntersectionModel.RunningCapacityPerHour;
+        var speed = settings.BoulevardSpeedKmh > 0 ? settings.BoulevardSpeedKmh / 3.6 : P.Traffic.BoulevardSpeedKmh / 3.6;
         var connector = Math.Max(0d, settings.AccessSeconds);
         var intrablock = settings.IntrablockSeconds > 0 ? settings.IntrablockSeconds : 120d;
 
-        var segments = Boundaries(parcels);
+        var segments = PerimeterRoad.Edges(parcels, perimeterRoads, checkInteriors: true)
+            .ConvertAll(r => r.Vertical ? new Segment(r.At, r.Start, r.At, r.End, r.Lanes)
+                : new Segment(r.Start, r.At, r.End, r.At, r.Lanes));
         var accesses = new List<(int Parcel, double X, double Y)>();
         for (var index = 0; index < parcels.Count; index++)
         {
@@ -224,6 +236,12 @@ public sealed class BoulevardGraph
 
         foreach (var access in accesses)
             Split(segments, access.X, access.Y);
+        if (highways != null)
+            foreach (var exit in highways.Exits)
+                Split(segments,exit.X,exit.Y);
+
+        if (highways is { SurfaceRoads.Length: >0 })
+            ConnectSurfaceRoads(segments,highways);
 
         var nodes = new List<TrafficNode>();
         var indexOf = new Dictionary<(long X, long Y), int>();
@@ -247,13 +265,18 @@ public sealed class BoulevardGraph
             var to = At(segment.X1, segment.Y1);
             if (from == to)
                 continue;
-            var meters = (Math.Abs(segment.X1 - segment.X0) + Math.Abs(segment.Y1 - segment.Y0)) * SimConstants.CellSizeMeters;
+            double dx=segment.X1-segment.X0, dy=segment.Y1-segment.Y0;
+            var meters = Math.Sqrt(dx*dx+dy*dy) * SimConstants.CellSizeMeters;
             var time = meters / speed;
             var first = links.Count;
-            links.Add(new TrafficLink(from, to, meters, time, capacity, road, first + 1));
-            links.Add(new TrafficLink(to, from, meters, time, capacity, road, first));
+            var capacity = segment.Lanes * IntersectionModel.SaturationFlowPerLane;
+            int width = segment.Lanes == PerimeterRoad.DefaultLanes ? 0 : segment.Lanes;
+            links.Add(new TrafficLink(from, to, meters, time, capacity, road, first + 1) { BoulevardLanes = width });
+            links.Add(new TrafficLink(to, from, meters, time, capacity, road, first) { BoulevardLanes = width });
             road++;
         }
+
+        highways?.Append(nodes,links,At);
 
         var gates = new ParcelGate[parcels.Count];
         for (var index = 0; index < parcels.Count; index++)
@@ -268,7 +291,9 @@ public sealed class BoulevardGraph
                     nodesHere.Add(node);
             }
 
-            gates[index] = new ParcelGate(nodesHere.ToArray(), connector, intrablock);
+            gates[index] = parcels[index].Parking!=null
+                ? new ParcelGate(nodesHere.ToArray(),ParkingPlan.CirculationSeconds,ParkingPlan.CirculationSeconds)
+                : new ParcelGate(nodesHere.ToArray(), connector, intrablock);
         }
 
         return Finish(nodes, links, gates);
@@ -325,21 +350,6 @@ public sealed class BoulevardGraph
         return Finish(built, links, gates);
     }
 
-    private bool TryAccess(RouteSearch search, int parcel, out int node)
-    {
-        node = -1;
-        var best = double.PositiveInfinity;
-        foreach (var access in Gates[parcel].AccessNodes)
-        {
-            if (access < 0 || access >= search.Distance.Length || search.Distance[access] >= best)
-                continue;
-            best = search.Distance[access];
-            node = access;
-        }
-
-        return node >= 0 && !double.IsPositiveInfinity(best);
-    }
-
     private static BoulevardGraph Finish(List<TrafficNode> nodes, List<TrafficLink> links, ParcelGate[] gates)
     {
         var outgoing = new int[nodes.Count][];
@@ -369,75 +379,49 @@ public sealed class BoulevardGraph
         return new BoulevardGraph(nodes.ToArray(), links.ToArray(), outgoing, incoming, gates);
     }
 
-    private static List<Segment> Boundaries(IReadOnlyList<TrafficParcel> parcels)
+    // The infrastructure network already splits streets at crossings with
+    // other drawn streets. Here join their ends to frontages and cut them
+    // at block corners, shared edges and explicit ramps.
+    private static void ConnectSurfaceRoads(List<Segment> segments,HighwayPlan plan)
     {
-        var vertical = new List<(double X, double Y0, double Y1)>();
-        var horizontal = new List<(double Y, double X0, double X1)>();
-        foreach (var parcel in parcels)
+        foreach (var r in plan.SurfaceRoads)
         {
-            if (parcel.Width <= 0 || parcel.Height <= 0)
-                continue;
-            vertical.Add((parcel.X, parcel.Y, parcel.Y + parcel.Height));
-            vertical.Add((parcel.X + parcel.Width, parcel.Y, parcel.Y + parcel.Height));
-            horizontal.Add((parcel.Y, parcel.X, parcel.X + parcel.Width));
-            horizontal.Add((parcel.Y + parcel.Height, parcel.X, parcel.X + parcel.Width));
+            Split(segments,r.X0,r.Y0);
+            Split(segments,r.X1,r.Y1);
         }
-
-        var segments = new List<Segment>();
-        foreach (var group in vertical.GroupBy(edge => Math.Round(edge.X, 3)))
-            Cover(group.Key, group.Select(edge => (edge.Y0, edge.Y1)), parcels, vertical: true, segments);
-        foreach (var group in horizontal.GroupBy(edge => Math.Round(edge.Y, 3)))
-            Cover(group.Key, group.Select(edge => (edge.X0, edge.X1)), parcels, vertical: false, segments);
-        return segments;
-    }
-
-    private static void Cover(
-        double fixedAt,
-        IEnumerable<(double From, double To)> spans,
-        IReadOnlyList<TrafficParcel> parcels,
-        bool vertical,
-        List<Segment> segments)
-    {
-        var cuts = new SortedSet<long>();
-        var intervals = new List<(double From, double To)>();
-        foreach (var span in spans)
+        int borders=segments.Count;
+        var exits=plan.Exits.ToArray();
+        foreach (var r in plan.SurfaceRoads)
         {
-            var from = Math.Min(span.From, span.To);
-            var to = Math.Max(span.From, span.To);
-            if (to - from < 1e-6)
-                continue;
-            intervals.Add((from, to));
-            cuts.Add((long)Math.Round(from * 1000d));
-            cuts.Add((long)Math.Round(to * 1000d));
-        }
-
-        var points = cuts.ToArray();
-        for (var index = 0; index < points.Length - 1; index++)
-        {
-            var from = points[index] / 1000d;
-            var to = points[index + 1] / 1000d;
-            if (to - from < 1e-4)
-                continue;
-            var mid = (from + to) * 0.5;
-            var covered = false;
-            foreach (var interval in intervals)
+            double dx=r.X1-r.X0, dy=r.Y1-r.Y0;
+            var cuts=new SortedSet<double> {0,1};
+            var covered=new List<(double Start,double End)>();
+            double Cut(double x,double y)
             {
-                if (interval.From - 1e-6 <= mid && mid <= interval.To + 1e-6)
-                {
-                    covered = true;
-                    break;
-                }
+                double t=dx!=0 ? (x-r.X0)/dx : (y-r.Y0)/dy;
+                if (Math.Abs(r.X0+dx*t-x)>1e-5 || Math.Abs(r.Y0+dy*t-y)>1e-5) return double.NaN;
+                if (t>0 && t<1) cuts.Add(t);
+                return t;
             }
-
-            if (!covered)
-                continue;
-            var x = vertical ? fixedAt : mid;
-            var y = vertical ? mid : fixedAt;
-            if (parcels.Any(parcel => StrictlyInside(parcel, x, y)))
-                continue;
-            segments.Add(vertical
-                ? new Segment(fixedAt, from, fixedAt, to)
-                : new Segment(from, fixedAt, to, fixedAt));
+            for (int i=0;i<borders;i++)
+            {
+                var s=segments[i];
+                if (Math.Max(s.X0,s.X1)<Math.Min(r.X0,r.X1) || Math.Min(s.X0,s.X1)>Math.Max(r.X0,r.X1) ||
+                    Math.Max(s.Y0,s.Y1)<Math.Min(r.Y0,r.Y1) || Math.Min(s.Y0,s.Y1)>Math.Max(r.Y0,r.Y1)) continue;
+                double a=Cut(s.X0,s.Y0), b=Cut(s.X1,s.Y1);
+                // A later stamp can supply the same street. Its perimeter
+                // takes over that interval without adding parallel capacity.
+                if (double.IsFinite(a) && double.IsFinite(b)) covered.Add((Math.Min(a,b),Math.Max(a,b)));
+            }
+            foreach (var exit in exits) Cut(exit.X,exit.Y);
+            double last=0;
+            foreach (double t in cuts)
+            {
+                if (t>last && !covered.Any(c=>c.Start<=last && c.End>=t))
+                    segments.Add(new(r.X0+dx*last,r.Y0+dy*last,r.X0+dx*t,r.Y0+dy*t,
+                        (r.Lanes ?? SurfaceRoad.Default).Forward));
+                last=t;
+            }
         }
     }
 
@@ -450,8 +434,8 @@ public sealed class BoulevardGraph
                 continue;
             if (atEnd)
                 return;
-            segments[index] = new Segment(segment.X0, segment.Y0, x, y);
-            segments.Add(new Segment(x, y, segment.X1, segment.Y1));
+            segments[index] = segment with { X1 = x, Y1 = y };
+            segments.Add(segment with { X0 = x, Y0 = y });
             return;
         }
     }
@@ -482,11 +466,6 @@ public sealed class BoulevardGraph
         return true;
     }
 
-    private static bool StrictlyInside(TrafficParcel parcel, double x, double y) =>
-        parcel.Width > 0 && parcel.Height > 0
-        && x > parcel.X + 1e-6 && x < parcel.X + parcel.Width - 1e-6
-        && y > parcel.Y + 1e-6 && y < parcel.Y + parcel.Height - 1e-6;
-
     private static double DistanceSquared(double px, double py, double ax, double ay, double bx, double by)
     {
         var dx = bx - ax;
@@ -498,19 +477,7 @@ public sealed class BoulevardGraph
         return qx * qx + qy * qy;
     }
 
-    private readonly record struct Segment(double X0, double Y0, double X1, double Y1);
+    private readonly record struct Segment(double X0, double Y0, double X1, double Y1, int Lanes);
 }
 
-public sealed class RouteSearch
-{
-    public RouteSearch(int origin, double[] distance, int[] previous)
-    {
-        Origin = origin;
-        Distance = distance;
-        Previous = previous;
-    }
-
-    public int Origin { get; }
-    public double[] Distance { get; }
-    public int[] Previous { get; }
-}
+public readonly record struct RouteSearch(int Origin, double[] Distance);

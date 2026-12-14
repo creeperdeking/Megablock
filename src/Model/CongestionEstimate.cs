@@ -1,89 +1,118 @@
+using P = Megablock.SimulationParameters;
 using System.Diagnostics;
+using System.Text.Json.Serialization;
 
 namespace Megablock;
 
+public sealed record SpillbackTotals(int FullRoads, int BlockedRoads, double Queued, double Held, double Rounding);
+
 public sealed class Pressure
 {
+    [JsonInclude]
     public double PeakRatio { get; internal set; }
+    [JsonInclude]
     public int PeakBin { get; internal set; }
+    [JsonInclude]
     public double DesiredPerHour { get; internal set; }
+    [JsonInclude]
     public double MeteredPerHour { get; internal set; }
+    [JsonInclude]
     public double ServicePerHour { get; internal set; }
+    [JsonInclude]
     public double MaxBacklog { get; internal set; }
+    [JsonInclude]
     public double EndBacklog { get; internal set; }
+    [JsonInclude, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool BlockedEntry { get; internal set; }
+    [JsonInclude]
     public double Deferred { get; internal set; }
+    [JsonInclude]
     public double ExposureHours { get; internal set; }
+    [JsonInclude]
     public GateDelay Delay { get; internal set; }
+    [JsonInclude, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public GateDelay RedWait { get; internal set; }
+    [JsonInclude, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public GateDelay GreenSaving { get; internal set; }
+    [JsonInclude]
     public GateDelay ShoppingDelay { get; internal set; }
+    [JsonInclude]
     internal GateDelay WorkExcess { get; set; }
 }
+
+internal sealed record SavedCongestion(Pressure[] Resources, int[] Critical, int Hotspot,
+    AccessRoutes.Demand Demand, double ResidualOffers, int SpillbackRisks, int Overloaded, double Outstanding,
+    double Deferred, double DemandSeconds, double ProfileSeconds, double MaxServiceExcess, int Periods, SpillbackTotals? Spillback = null);
 
 /// <summary>
 /// Fixed-demand screening. Work and shopping profiles describe requests, never
 /// physical admissions. No transfer of modelled arrivals into activity credits.
 /// </summary>
-public sealed class CongestionEstimate
+public sealed partial class CongestionEstimate
 {
-    private readonly AccessRoutes _routes;
+    // Only the test assembly implements this probe. The game compiles out the call.
+    partial void TraceAssignment(Employment matches, RetailPlan? retail);
+
+    private readonly AccessRoutes? _compiled;
+    private AccessRoutes _routes => _compiled ?? throw new InvalidOperationException("Recalculate before changing a saved estimate.");
     private readonly AccessRoutes.Demand _demand;
     public WorkAccess Free { get; }
     internal AccessRoutes Routes => _routes;
     internal EdgeVolume[] Desired => _demand.Desired;
-    public BoulevardGraph Graph => _routes.Graph;
+    public BoulevardGraph Graph => _compiled?.Graph ?? Free.Network;
     public Pressure[] Resources { get; }
     public int[] Critical { get; }
-    public int Upgrade { get; }
     public int Hotspot { get; private set; } = -1;
-    public double OutDelay { get; private set; }
-    public double BackDelay { get; private set; }
-    public double OverBudgetWorkers { get; private set; }
     public double UnmetShopping => _demand.UnmetShopping;
     public double ResidualOffers { get; private set; }
     public int SpillbackRisks { get; private set; }
     public int Overloaded { get; private set; }
     public double Outstanding { get; private set; }
     public double Deferred { get; private set; }
-    public double CompileSeconds { get; private set; }
     public double DemandSeconds { get; private set; }
     public double ProfileSeconds { get; private set; }
-    public double CostSeconds { get; private set; }
-    public double AllocationSeconds { get; private set; }
     public double MaxServiceExcess { get; private set; }
     public int Periods { get; private set; }
+    public SpillbackTotals? Spillback { get; private set; }
     public bool Unsettled => Outstanding > .01 || ResidualOffers > .01;
-    public double FasterWorkers { get; private set; }
-    public double SlowerWorkers { get; private set; }
-    private WorkAccess _result = null!;
-    public int Link(int gate) => gate < _routes.Links ? gate : (gate - _routes.Links) / 2;
-    public string Kind(int gate) => gate < _routes.Links ? "Road" :
-        gate == _routes.Left(Link(gate)) ? "Left turn" : "Through / right";
-
-    internal static WorkAccess Calculate(WorkAccess free, BoulevardGraph graph, CancellationToken token)
+    internal int Left(int link) => Graph.Links.Length + 2 * link;
+    internal int Through(int link) => Left(link) + 1;
+    public int Link(int gate) => gate < Graph.Links.Length ? gate : (gate - Graph.Links.Length) / 2;
+    public string Kind(int gate)
     {
-        var clock = Stopwatch.StartNew();
-        var routes = new AccessRoutes(graph, token);
-        var seconds = clock.Elapsed.TotalSeconds;
-        return new CongestionEstimate(free, routes, token) { CompileSeconds = seconds }.Forecast(token);
+        if (gate >= Graph.Links.Length) return gate == Left(Link(gate)) ? "Left turn" : "Through / right";
+        var edge = Graph.Links[gate];
+        return edge.Kind switch
+        {
+            RoadKind.Highway => "Highway",
+            RoadKind.Connector => "Highway connector",
+            RoadKind.Ramp => (gate < edge.Opposite ? "On-ramp" : "Off-ramp") +
+                (edge.RampSide == 0 ? "" : edge.RampSide > 0 ? " · forward" : " · reverse"),
+            RoadKind.Boulevard when edge.BoulevardLanes != 0 => PerimeterRoad.Name(edge.Lanes),
+            _ => "Road"
+        };
     }
 
-    private CongestionEstimate(WorkAccess free, AccessRoutes routes, CancellationToken token,
-        AccessRoutes.Demand? demand = null, int upgrade = -1)
+    internal SavedCongestion Save() => new(Resources, Critical, Hotspot, _demand, ResidualOffers,
+        SpillbackRisks, Overloaded, Outstanding, Deferred, DemandSeconds, ProfileSeconds, MaxServiceExcess, Periods, Spillback);
+
+    internal CongestionEstimate(WorkAccess free, SavedCongestion saved)
     {
         Free = free;
-        _routes = routes;
-        var clock = Stopwatch.StartNew();
-        _demand = demand ?? routes.Aggregate(free, free.Settings, token);
-        DemandSeconds = clock.Elapsed.TotalSeconds;
-        Resources = Enumerable.Range(0, routes.Gates).Select(_ => new Pressure()).ToArray();
-        Critical = new int[routes.Links];
-        Upgrade = upgrade;
+        (Resources, Critical, Hotspot, _demand, ResidualOffers, SpillbackRisks, Overloaded, Outstanding,
+            Deferred, DemandSeconds, ProfileSeconds, MaxServiceExcess, Periods, Spillback) = saved;
+        if (Critical.Length != Graph.Links.Length || Resources.Length != Critical.Length * 3 ||
+            Critical.Any(i => (uint)i >= Resources.Length) || Hotspot >= Critical.Length)
+            throw new InvalidDataException("Archived pressure does not match the network.");
     }
 
-    public WorkAccess UpgradeLink(int link, CancellationToken token = default)
+    private CongestionEstimate(WorkAccess free, AccessRoutes routes, AccessRoutes.Demand demand)
     {
-        if ((uint)link >= Critical.Length || Graph.Links[link].CapacityPerHour <= 0)
-            throw new ArgumentOutOfRangeException(nameof(link));
-        return new CongestionEstimate(Free, _routes, token, _demand, Critical[link]).Forecast(token, _result);
+        Free = free;
+        _compiled = routes;
+        _demand = demand;
+        Resources = Enumerable.Range(0, routes.Gates).Select(_ => new Pressure()).ToArray();
+        Critical = new int[routes.Links];
     }
 
     // Controlled runs retain their frozen shopping demand. Economic turns
@@ -93,51 +122,49 @@ public sealed class CongestionEstimate
     {
         var clock = Stopwatch.StartNew();
         var demand = routes.Aggregate(free, free.Settings, token, matches, retail,network);
-        var estimate = new CongestionEstimate(free, routes, token, demand) { DemandSeconds = clock.Elapsed.TotalSeconds };
-        clock.Restart();
-        estimate.Profiles(token);
+        network?.Verify(demand.Desired);
+        double seconds = clock.Elapsed.TotalSeconds;
+        var estimate = PriceFrozen(free, routes, demand, token, network?.Spillback == true);
+        estimate.DemandSeconds = seconds;
+        estimate.TraceAssignment(matches,retail);
+        return estimate;
+    }
+
+    internal static CongestionEstimate PriceFrozen(WorkAccess free, AccessRoutes routes,
+        AccessRoutes.Demand demand, CancellationToken token, bool spillback = false,
+        SignalPolicy policy = SignalPolicy.Coordinated)
+    {
+        var clock = Stopwatch.StartNew();
+        var estimate = new CongestionEstimate(free, routes, demand);
+        var timing = policy == SignalPolicy.NoStops ? null : new SignalTiming(routes, demand, free.Settings, policy);
+        if (spillback) estimate.StorageProfiles(token, timing);
+        else estimate.Profiles(token, timing);
         estimate.ProfileSeconds = clock.Elapsed.TotalSeconds;
         return estimate;
     }
 
-    internal WorkAccess Relocate(int from, int to, double jobs, CancellationToken token) =>
-        new CongestionEstimate(Free.MoveJobs(from, to, jobs, token), _routes, token).Forecast(token);
-
-    private WorkAccess Forecast(CancellationToken token, WorkAccess? compare = null)
+    private void StorageProfiles(CancellationToken token, SignalTiming? timing)
     {
-        var clock = Stopwatch.StartNew();
-        Profiles(token);
-        ProfileSeconds = clock.Elapsed.TotalSeconds;
-        clock.Restart();
-        var (outward, homeward) = _routes.Costs(Free, Resources.Select(r => r.Delay).ToArray(), token);
-        // Price exactly the same jobs before considering changes to eligibility.
-        // Do not reward losing the longest commutes through a smaller denominator.
-        double workers = 0;
-        for (int h = 0; h < Free.Parcels.Length; h++)
-        foreach (var (j,w) in Free.Limited.Workplaces[h])
-        {
-            workers += w;
-            OutDelay += w * (outward[h][j] - Free.Outward[h][j]);
-            BackDelay += w * (homeward[h][j] - Free.Homeward[h][j]);
-            if (outward[h][j] + homeward[h][j] > Commute.Budget) OverBudgetWorkers += w;
-            if (compare != null)
-            {
-                double delta = outward[h][j] + homeward[h][j] - compare.Cost(h,j).Total;
-                if (delta >= 1) SlowerWorkers += w;
-                if (delta <= -1) FasterWorkers += w;
-            }
-        }
-        OutDelay = workers > 0 ? OutDelay / workers : double.NaN;
-        BackDelay = workers > 0 ? BackDelay / workers : double.NaN;
-        CostSeconds = clock.Elapsed.TotalSeconds;
-        clock.Restart();
-        var result = new WorkAccess(Free.Parcels, Free.Settings, outward, homeward, token, Graph, this);
-        AllocationSeconds = clock.Elapsed.TotalSeconds;
-        _result = result;
-        return result;
+        var study = SpillbackStudy.Run(_routes, _demand, Free.Settings, true, token, Resources, timing);
+        if (study.MaxServiceExcess > 1e-7 || study.MaxStorageExcess > 1e-7 ||
+            study.Journeys.Any(j => !double.IsFinite(j.Balance) || Math.Abs(j.Balance) > 1e-5))
+            throw new InvalidOperationException($"Spillback service excess {study.MaxServiceExcess}, storage excess {study.MaxStorageExcess}, " +
+                $"balances [{string.Join(", ", study.Journeys.Select(j => j.Balance))}], rounding {study.Rounding}.");
+        Spillback = new(study.Roads.Count(r => r.FullBins > 0), Resources.Count(r => r.BlockedEntry),
+            study.Journeys.Sum(j => j.Queued), study.Journeys.Sum(j => j.Held), study.Rounding);
+        Outstanding = Spillback.Queued + Spillback.Held;
+        MaxServiceExcess = study.MaxServiceExcess;
+        Periods = study.Periods;
+        FindHotspot(true);
     }
 
-    private const int Sweeps = 192;
+    // Reprice exactly the same requests, independently of live turn calculations.
+    internal SpillbackStudy StudyStorage(bool finite, CancellationToken token = default) =>
+        SpillbackStudy.Run(_routes, _demand, Free.Settings, finite, token,
+            Enumerable.Range(0, _routes.Gates).Select(_ => new Pressure()).ToArray(),
+            new SignalTiming(_routes, _demand, Free.Settings, SignalPolicy.Coordinated));
+
+    private const int Sweeps = P.Solver.Sweeps;
     private const double Seconds = TrafficSettings.Minutes * 60;
     private const int PerHour = TrafficSettings.StepsPerHour;
 
@@ -180,7 +207,7 @@ public sealed class CongestionEstimate
         return Math.Max(0, (elapsed + queued / cap) * Seconds);
     }
 
-    private void Profiles(CancellationToken token)
+    private void Profiles(CancellationToken token, SignalTiming? timing)
     {
         var s = Free.Settings;
         int n = Resources.Length;
@@ -198,7 +225,7 @@ public sealed class CongestionEstimate
         var turns = new double[arcs.Length];
         var active = Enumerable.Range(0,n).Where(g => _demand.Desired[g].Daily > 0).ToArray();
         for (int l = 0; l < _routes.Links; l++)
-            capacity[l] = Graph.Links[l].CapacityPerHour / PerHour * (Upgrade == l ? 1.5 : 1);
+            capacity[l] = Graph.Links[l].CapacityPerHour / PerHour;
 
         // PhysicalService accepts veh/h. Plan phases from desired turns, retaining
         // a phase for an outstanding local backlog as its demand subsides.
@@ -215,6 +242,7 @@ public sealed class CongestionEstimate
         double MeterPeriod(EdgeVolume fractions)
         {
             Periods++;
+            timing?.ResetPlan();
             foreach (int g in active) wanted[g] = Weight(_demand.Desired[g], fractions);
             foreach (var junction in _routes.Junctions)
             {
@@ -225,13 +253,14 @@ public sealed class CongestionEstimate
                     if (left + through > 0) { needed = true; break; }
                 }
                 if (!needed) continue;
-                foreach (var a in IntersectionModel.PhysicalService(junction, static _ => 0, Signals))
+                foreach (var a in IntersectionModel.SignalService(junction, Signals))
                 {
                     if (a.Infeasible) throw new InvalidOperationException("No feasible signal plan for this crossing.");
+                    timing?.Plan(a);
                     int left = _routes.Left(a.IncomingLink), through = left + 1;
                     const double lane = IntersectionModel.SaturationFlowPerLane / PerHour;
-                    capacity[left] = a.LeftGreen * lane * IntersectionModel.LeftTurnLanes * (Upgrade == left ? 1.5 : 1);
-                    capacity[through] = a.ThroughGreen * lane * IntersectionModel.ThroughLanes * (Upgrade == through ? 1.5 : 1);
+                    capacity[left] = a.LeftGreen * lane * IntersectionModel.LeftTurnLanes;
+                    capacity[through] = a.ThroughCapacity(lane);
                 }
             }
 
@@ -286,18 +315,47 @@ public sealed class CongestionEstimate
             return residual;
         }
 
-        double unresolved = 0;
-        for (int bin = 0; bin < TrafficSettings.Steps; bin++)
+        // The metered profile and phase plan stay fixed over a period.
+        // A queue present at its start may clear part way through. Only
+        // subsequent whole bins qualify for coordinated arrivals.
+        void PriceSignals(int bins, EdgeVolume fractions)
         {
-            token.ThrowIfCancellationRequested();
-            var fractions = weights[bin] = new EdgeVolume {
+            if (timing == null || fractions.Daily <= 0) return;
+            int Blocked(int g)
+            {
+                double prior = Resources[g].EndBacklog;
+                if (prior <= 1e-8) return 0;
+                double spare = capacity[g] - offers[g];
+                return spare <= 0 ? bins : (int)Math.Min(bins, Math.Ceiling((prior-1e-8)/spare));
+            }
+            foreach (int l in active)
+            {
+                if (l >= _routes.Links) break;
+                int blocked = Math.Max(Blocked(l), Blocked(_routes.Through(l)));
+                timing.Road(l, blocked, capacity[l] > 0 ? offers[l]/capacity[l] : 1);
+            }
+            timing.Accumulate(fractions, offers, capacity, bins);
+        }
+
+        for (int bin = 0; bin < weights.Length; bin++)
+            weights[bin] = new EdgeVolume {
                 WorkOut = TrafficSettings.Fraction(s.ToWork, bin),
                 WorkBack = TrafficSettings.Fraction(s.FromWork, bin),
                 ShopOut = TrafficSettings.Fraction(s.Shopping, bin),
                 ShopBack = s.ShoppingReturnFraction(bin)
             };
-            if (bin == 0 || !fractions.Equals(weights[bin-1]))
+        double unresolved = 0;
+        int nextPeriod = 0;
+        for (int bin = 0; bin < weights.Length; bin++)
+        {
+            token.ThrowIfCancellationRequested();
+            var fractions = weights[bin];
+            if (bin == nextPeriod)
+            {
                 unresolved = MeterPeriod(fractions);
+                do nextPeriod++; while (nextPeriod < weights.Length && fractions.Equals(weights[nextPeriod]));
+                PriceSignals(nextPeriod-bin, fractions);
+            }
             ResidualOffers += unresolved;
             foreach (int g in active)
             {
@@ -367,14 +425,20 @@ public sealed class CongestionEstimate
             Deferred += r.Deferred;
             if (r.PeakRatio > 1 + 1e-8) Overloaded++;
         }
+        timing?.Apply(Resources);
+        FindHotspot(false);
+    }
+
+    private void FindHotspot(bool storageMode)
+    {
         double worst = 0;
         for (int l = 0; l < _routes.Links; l++)
         {
             int best = l;
-            double storage = Graph.Links[l].LengthMeters * RoadFlow.ThroughLanes * RoadFlow.JamDensityPerLane;
+            double storage = Graph.Links[l].LengthMeters * Graph.Links[l].Lanes * RoadFlow.JamDensityPerLane;
             for (int g = _routes.Left(l); g <= _routes.Through(l); g++)
                 if (Resources[g].ExposureHours > Resources[best].ExposureHours) best = g;
-            if (Math.Max(Resources[l].MaxBacklog, Math.Max(Resources[_routes.Left(l)].MaxBacklog,
+            if (!storageMode && Math.Max(Resources[l].MaxBacklog, Math.Max(Resources[_routes.Left(l)].MaxBacklog,
                 Resources[_routes.Through(l)].MaxBacklog)) > 0.8 * storage) SpillbackRisks++;
             Critical[l] = best;
             if (Resources[best].ExposureHours <= worst) continue;

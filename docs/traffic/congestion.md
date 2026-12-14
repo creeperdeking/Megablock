@@ -1,5 +1,7 @@
 # Congestion and job access
 
+> Historical experiment. The standalone tools described here are on `codex/archive-traffic-diagnostics`. See [City simulation](turns.md) for the current interface.
+
 This page covers the fixed-demand comparison. **Preview turn** and **Next turn** use [bounded employment feedback](turns.md) on the same road model.
 
 Use **Traffic simulation → Job access → Calculate access → Estimate congestion**. The first calculation is the free-flow baseline. The second keeps the same working residents, jobs and shortest routes for its estimate. It shows a separate trial rematch using the resulting journey costs. It never writes these choices to the saved city or to the physical weekday.

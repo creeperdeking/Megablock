@@ -1421,7 +1421,7 @@ public static class RoadMark
     public const float Dash = 3f;
     public const float Gap = 3f;
     public const float PairGap = 0.10f;
-    public const float Stall = 5f;
+    public const float Stall = ParkingSupply.StallMeters;
     public const float Gauge = 1.435f;
     public const float Rail = 0.07f;
     public const float SleeperEvery = 0.60f;

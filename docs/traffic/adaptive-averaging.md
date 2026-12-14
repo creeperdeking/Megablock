@@ -1,5 +1,7 @@
 # Adaptive averaging and commute targets
 
+> Historical experiment. The standalone tools described here are on `codex/archive-traffic-diagnostics`. See [City simulation](turns.md) for the current interface.
+
 **Decision.** Keep adaptive averaging as a comparison in **Traffic simulation → Job access → Test averaging**. The gradual variant met the 90% target among filled jobs on both large layouts. Neither reached the mean-time review band or the convergence checks. Concentrating employment still left 1.48 million unmatched workers. **Preview turn** and **Next turn** keep the standard bounded calculation. An averaging test cannot be committed, and the next standard calculation uses the saved city's expectations. [Turn rules](turns.md) cover departures, vacancy and eligibility.
 
 The test uses the same fixed residents after the distance check and the same job supply as the standard calculation. It keeps the original time-only job weights and fixed floor-based shopping. The standard [economic turn](markets.md) now also varies wages, customer choices and staffing. The historical comparison below isolates averaging before those changes. The test starts at free flow, even after a previous turn. It currently requires a single labour market. Separate retention by qualification would need explicit group-by-destination ledgers so an aggregate blend could never fill restricted jobs with ineligible workers.

@@ -1,0 +1,14 @@
+{
+  "id": "90f7a482a48dd7e15969e0d1d2d74ee7",
+  "name": "LA Hillside Home",
+  "use": 1,
+  "floors": 1,
+  "lotWidth": 0,
+  "coverage": 0.2,
+  "dwellings": 1,
+  "dwellingM2": 215,
+  "perJob": 20,
+  "parkingPerHousehold": 2,
+  "parkingPerJob": 1,
+  "commercialM2PerParkingSpace": 50
+}

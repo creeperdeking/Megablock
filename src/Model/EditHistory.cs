@@ -10,6 +10,17 @@ public sealed class EditHistory
     private readonly List<Memento> _undo = new();
     private readonly List<Memento> _redo = new();
     private Memento? _pending;
+    internal bool RejectExitConflict(CityDocument city, TemplateLibrary library)
+    {
+        if (_pending is not { } before || city.HighwayExits.Count == 0) return false;
+        var plan = HighwayPlan.Capture(city,TrafficDemand.CaptureParcels(city,library));
+        if (plan.Exits.Count() == city.HighwayExits.Count) return false;
+        city.Infrastructure.Restore(before.InfrastructureNodes,before.InfrastructureEdges);
+        city.HighwayJunctions.Clear();
+        city.HighwayJunctions.AddRange(before.Junctions);
+        _pending = null;
+        return true;
+    }
 
     public readonly record struct Memento(
         TemplateShot[] Templates,
@@ -20,6 +31,8 @@ public sealed class EditHistory
         InfrastructureNode[] InfrastructureNodes,
         InfrastructureEdge[] InfrastructureEdges,
         HighwayJunction[] Junctions,
+        HighwayExit[] Exits,
+        PerimeterRoad[] PerimeterRoads,
         HydroPlant[] HydroPlants,
         HydroVertex[] HydroConduits);
 
@@ -143,6 +156,8 @@ public sealed class EditHistory
             city.Infrastructure.Nodes.ToArray(),
             city.Infrastructure.Edges.ToArray(),
             city.HighwayJunctions.ToArray(),
+            city.HighwayExits.ToArray(),
+            city.PerimeterRoads.ToArray(),
             city.HydroPlants.ToArray(),
             city.HydroConduits.ToArray());
     }
@@ -170,6 +185,8 @@ public sealed class EditHistory
             || !left.InfrastructureNodes.AsSpan().SequenceEqual(right.InfrastructureNodes)
             || !left.InfrastructureEdges.AsSpan().SequenceEqual(right.InfrastructureEdges)
             || !left.Junctions.AsSpan().SequenceEqual(right.Junctions)
+            || !left.PerimeterRoads.AsSpan().SequenceEqual(right.PerimeterRoads)
+            || !left.Exits.AsSpan().SequenceEqual(right.Exits)
             || !left.HydroPlants.AsSpan().SequenceEqual(right.HydroPlants)
             || !left.HydroConduits.AsSpan().SequenceEqual(right.HydroConduits))
             return false;

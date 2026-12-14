@@ -1,0 +1,14 @@
+{
+  "id": "1e5b0bfa32651c25353456db18f7577d",
+  "name": "LA Bungalow",
+  "use": 1,
+  "floors": 1,
+  "lotWidth": 0,
+  "coverage": 0.4,
+  "dwellings": 1,
+  "dwellingM2": 109,
+  "perJob": 20,
+  "parkingPerHousehold": 1.3,
+  "parkingPerJob": 1,
+  "commercialM2PerParkingSpace": 50
+}

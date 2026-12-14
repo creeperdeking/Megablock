@@ -1,0 +1,14 @@
+{
+  "id": "08abcc2526df60360a0d05cd36513318",
+  "name": "LA Studios",
+  "use": 1,
+  "floors": 4,
+  "lotWidth": 0,
+  "coverage": 0.4,
+  "dwellings": 24,
+  "dwellingM2": 46,
+  "perJob": 20,
+  "parkingPerHousehold": 0.55,
+  "parkingPerJob": 1,
+  "commercialM2PerParkingSpace": 50
+}

@@ -20,6 +20,8 @@ public enum PaintTool
     Infrastructure,
     AreaDelete,
     Select,
+    HighwayExit,
+    Perimeter,
 }
 
 public readonly record struct MeasureSegment(int X0, int Y0, int X1, int Y1)
@@ -57,8 +59,20 @@ public sealed class EditorSession
         City = city;
     }
 
-    public TemplateLibrary Library { get; } = new();
+    public TemplateLibrary Library { get; private set; } = new();
+
+    // Discarding a map must also discard changes to the shared block editor.
+    internal void AdoptProject(EditorSession loaded)
+    {
+        Library = loaded.Library;
+        Editing = Library.Find(Editing?.Id) ?? loaded.Editing;
+        if (Editing != null) BindMirror(Editing);
+        StampTemplateId = null;
+        AdoptCity(loaded.City, refreshLibrary: true);
+        UseSelect();
+    }
     public CityDocument City { get; private set; }
+    public bool ZoneNewBlocks { get; set; }
 
     internal void FinishTurn() => _history.Clear();
 
@@ -77,11 +91,21 @@ public sealed class EditorSession
             double cityShare = Math.Clamp(percent,0,100)/100;
             double count = p.Stock.Residents * (percent == local.CityPercent ? local.Share : cityShare)
                 + (next.Residents-p.Stock.Residents)*cityShare;
-            next = next with { Labour = new LocalLabour(Math.Clamp(count/next.Residents,0,1),percent) };
+            Levels? remaining = null;
+            if (percent == local.CityPercent && local.Remaining is { } kept && count>0)
+            {
+                var entrants = QualificationPlan.For(next with { Labour=null },City.Year,
+                    PopulationStructure.Seed(City.Year),percent);
+                remaining = (kept*(p.Stock.Residents*local.Share) +
+                    entrants.Workers*((next.Residents-p.Stock.Residents)*cityShare)).Shares();
+            }
+            next = next with { Labour = new LocalLabour(Math.Clamp(count/next.Residents,0,1),percent,remaining) };
         }
         if (skills is { } mix)
         {
             if (!mix.Valid()) throw new ArgumentOutOfRangeException(nameof(skills));
+            if (mix!=next.Skills && next.Labour is { } labour)
+                next = next with { Labour = labour with { Remaining=null } };
             next = next with { Skills = mix };
         }
         NoteEdit();
@@ -91,7 +115,7 @@ public sealed class EditorSession
     }
 
     /// <summary>Swaps the open city. Block templates stay. Undo of the previous city is dropped.</summary>
-    public void AdoptCity(CityDocument city)
+    public void AdoptCity(CityDocument city, bool refreshLibrary = false)
     {
         City = city;
         StrokeMutated = false;
@@ -103,7 +127,7 @@ public sealed class EditorSession
         SurveyOriginX = null;
         SurveyOriginY = null;
         _history.Clear();
-        Changed?.Invoke(new SessionNotice(false, true, false, true));
+        Changed?.Invoke(new SessionNotice(refreshLibrary, true, false, true));
     }
     public BlockTemplate? Editing { get; private set; }
     public EditorMode Mode { get; private set; } = EditorMode.Block;
@@ -435,6 +459,10 @@ public sealed class EditorSession
             Status = PlacingZoneName == null
                 ? "Choose a zone on the right."
                 : $"Place {PlacingZoneName}. Click the map.";
+        else if (tool == PaintTool.Perimeter)
+            Status = "Streets • Click a block edge to set both directions. Right-click to restore a boulevard.";
+        else if (tool == PaintTool.HighwayExit)
+            Status = "Highway exits • Click white to build or green to edit. Grey crossings are within 800 m.";
         else if (tool == PaintTool.Infrastructure)
             Status = InfrastructurePrompt();
         else if (tool == PaintTool.AreaDelete)
@@ -525,6 +553,7 @@ public sealed class EditorSession
         NoteEdit();
         var cut = City.Infrastructure.CutRectangle(originX, originY, cornerX, cornerY);
         cut |= HydroCut.CutRectangle(City.HydroPlants, City.HydroConduits, originX, originY, cornerX, cornerY);
+        if (cut) City.PruneHighways(Library);
         CommitEdit();
         Status = cut ? "Deleted the infrastructure inside the area." : "Nothing in that area.";
         Changed?.Invoke(new SessionNotice(false, false, cut, true));
@@ -578,6 +607,7 @@ public sealed class EditorSession
             ClearArea();
             NoteEdit();
             City.Infrastructure.CutRun(cornerX, cornerY);
+            City.PruneHighways(Library);
             CommitEdit();
             Status = "Deleted the line up to the next bend.";
             Changed?.Invoke(new SessionNotice(false, false, true, true));
@@ -616,6 +646,92 @@ public sealed class EditorSession
         SetTool(PaintTool.ZonePlace);
     }
 
+    internal HighwayPlan ExitPlan() => HighwayPlan.Capture(City, TrafficDemand.CaptureParcels(City, Library));
+
+    public int DrawingStreetLanes { get; set; } = PerimeterRoad.DefaultLanes;
+
+    internal bool SetPerimeterLanes(PerimeterRoad edge, int lanes)
+    {
+        if (Mode != EditorMode.City || lanes is < 1 or > 3 || edge.Lanes == lanes) return false;
+        var edges = PerimeterRoad.Edges(TrafficDemand.CaptureParcels(City, Library), City.PerimeterRoads);
+        int i = edges.IndexOf(edge);
+        if (i < 0) return false;
+        NoteEdit();
+        edges[i] = edge with { Lanes = lanes };
+        PerimeterRoad.Store(City.PerimeterRoads, edges);
+        CommitEdit();
+        Status = $"{PerimeterRoad.Name(lanes)} • {lanes * IntersectionModel.SaturationFlowPerLane:N0} veh/h each way before signals.";
+        Changed?.Invoke(new SessionNotice(false, false, true, true));
+        return true;
+    }
+
+    internal bool SetSurfaceLanes(InfrastructureLink link)
+    {
+        if (Mode!=EditorMode.City || link.Kind!=InfrastructureKind.SurfaceRoad) return false;
+        NoteEdit();
+        bool changed=City.Infrastructure.SetLanes(link,new(DrawingStreetLanes,DrawingStreetLanes));
+        CommitEdit();
+        if (changed)
+        {
+            Status=$"Surface road · {DrawingStreetLanes*IntersectionModel.SaturationFlowPerLane:N0} veh/h each way before signals.";
+            Changed?.Invoke(new SessionNotice(false,false,true,true));
+        }
+        return changed;
+    }
+
+    public HighwayLanes DrawingLanes { get; private set; } = HighwayLanes.Standard;
+
+    public void SetDrawingLanes(HighwayLanes lanes)
+    {
+        if (!lanes.Valid) return;
+        DrawingLanes = lanes;
+        Status = $"Next highway section • {lanes.Forward} lanes along trace, {lanes.Reverse} returning.";
+        Changed?.Invoke(new SessionNotice(false,false,false,false));
+    }
+
+    public bool SetHighwayLanes(InfrastructureLink link, HighwayLanes lanes)
+    {
+        if (Mode != EditorMode.City || !lanes.Valid || link.Kind != InfrastructureKind.Highway) return false;
+        NoteEdit();
+        bool changed = City.Infrastructure.SetLanes(link, lanes);
+        CommitEdit();
+        if (changed) HighwayNotice($"Highway updated. {lanes.Forward} / {lanes.Reverse} lanes.");
+        return changed;
+    }
+
+    private void HighwayNotice(string message)
+    {
+        Status = message;
+        Changed?.Invoke(new SessionNotice(false, false, true, true));
+    }
+
+    public bool ToggleHighwayExit(HighwayExit site) =>
+        SetHighwayExit(site, City.HighwayExits.Any(e => e.Site == site.Site));
+
+    public bool SetHighwayExit(HighwayExit site, bool remove = false)
+    {
+        if (Mode != EditorMode.City || !site.Valid) return false;
+        if (!remove && site.Reverse.HasValue && City.HighwayJunctions.Any(j =>
+            j.X == site.X && j.Y == site.Y && j.Kind == HighwayJunctionKind.Connected && j.Turns == null))
+        {
+            SetStatus("Choose turn lanes on this saved interchange before separating its boulevard ramps.");
+            return false;
+        }
+        int index = City.HighwayExits.FindIndex(e => e.Site == site.Site);
+        if (index < 0 && (remove || !ExitPlan().Available(site)))
+        {
+            SetStatus("Choose a highway crossing with a block boulevard at least 800 m from other exits.");
+            return false;
+        }
+        NoteEdit();
+        if (remove) City.HighwayExits.RemoveAt(index);
+        else if (index >= 0) City.HighwayExits[index] = site;
+        else City.HighwayExits.Add(site);
+        CommitEdit();
+        HighwayNotice(remove ? "Highway exit removed." : "Highway ramps saved. Click the exit to edit or remove.");
+        return true;
+    }
+
     public bool TryJunction(int x, int y, out HighwayJunctionKind kind)
     {
         foreach (var junction in City.HighwayJunctions)
@@ -632,18 +748,36 @@ public sealed class EditorSession
 
     public bool SetHighwayJunction(int x, int y, HighwayJunctionKind kind)
     {
-        var legs = HighwayJunctions.Legs(City.Infrastructure, x, y);
-        if (!HighwayJunctions.IsIntersection(legs))
-            return false;
-        if (TryJunction(x, y, out var existing) && existing == kind)
-            return true;
+        var arms = HighwayTurn.Arms(City.Infrastructure, x, y);
+        return SetHighwayTurns(x, y, kind == HighwayJunctionKind.Connected
+            ? (from a in arms from b in arms where HighwayTurn.IsTurn(a,b) select new HighwayTurn(a,b,1)).ToArray()
+            : []);
+    }
+
+    public bool SetHighwayTurns(int x, int y, HighwayTurn[] turns)
+    {
+        var arms = HighwayTurn.Arms(City.Infrastructure, x, y);
+        if (arms.Length < 3 || turns.Any(t => !t.Valid || !arms.Contains(t.From) || !arms.Contains(t.To))
+            || turns.DistinctBy(t => (t.From,t.To)).Count() != turns.Length) return false;
+        var kind = turns.Length == 0 ? HighwayJunctionKind.GradeSeparated : HighwayJunctionKind.Connected;
+        var current = City.HighwayJunctions.FindIndex(j => j.X == x && j.Y == y);
+        if (current >= 0 && City.HighwayJunctions[current] is var old && old.Kind == kind &&
+            (old.Turns ?? []).SequenceEqual(turns)) return true;
 
         NoteEdit();
-        City.HighwayJunctions.RemoveAll(junction => junction.X == x && junction.Y == y);
-        City.HighwayJunctions.Add(new HighwayJunction(x, y, kind));
+        var junction = new HighwayJunction(x, y, kind, turns.Length == 0 ? null : turns.ToArray());
+        if (current < 0) City.HighwayJunctions.Add(junction);
+        else City.HighwayJunctions[current] = junction;
+        if (RejectExitConflict()) return false;
         CommitEdit();
-        Status = $"{HighwayJunctions.Label(kind)} intersection.";
-        Changed?.Invoke(new SessionNotice(false, false, true, true));
+        HighwayNotice(turns.Length == 0 ? "Grade-separated highways." : $"Interchange saved with {turns.Length} connectors.");
+        return true;
+    }
+
+    private bool RejectExitConflict()
+    {
+        if (!_history.RejectExitConflict(City,Library)) return false;
+        SetStatus("This connection would put exits less than 800 m apart. Remove an exit first.");
         return true;
     }
 
@@ -664,6 +798,8 @@ public sealed class EditorSession
     private string InfrastructurePrompt() =>
         PlacingInfrastructure switch
         {
+            InfrastructureKind.SurfaceRoad => "Surface road · Click half-block points. Double-click to finish. Shift-click a road to change lanes.",
+            InfrastructureKind.Highway => "Highway • Double-click to finish. Click a junction to configure turns. Shift-click a highway to edit lanes.",
             InfrastructureKind.Dam => "Dam. Click a point on the terrain.",
             InfrastructureKind.Aqueduct => "Aqueduct. Click a dam or a point on the half-block grid. The line can run from one dam to another.",
             InfrastructureKind.Conduit => "Hydro powerplant. Click a block a river runs through. Click a plant to run a conduit. Click a conduit to extend it.",
@@ -750,6 +886,7 @@ public sealed class EditorSession
         foreach (var stroke in _waterTrace)
             City.Infrastructure.TryConnectWater(stroke.X0, stroke.Y0, stroke.X1, stroke.Y1);
         ClearTrace();
+        if (PlacingInfrastructure == InfrastructureKind.Highway && RejectExitConflict()) return false;
         CommitEdit();
         Status = $"Finished the {CityPlan.Label(PlacingInfrastructure).ToLowerInvariant()}.";
         Changed?.Invoke(new SessionNotice(false, false, true, true));
@@ -1220,6 +1357,24 @@ public sealed class EditorSession
         damTo = -1;
         damName = null;
         var meters = MathF.Sqrt(MathF.Pow(stroke.X1 - stroke.X0, 2) + MathF.Pow(stroke.Y1 - stroke.Y0, 2)) * SimConstants.CellSizeMeters;
+        if (stroke.Kind == InfrastructureKind.SurfaceRoad && TryEdge(stroke, out var street))
+        {
+            int lanes=(street.Lanes ?? SurfaceRoad.Default).Forward;
+            lines=[$"{FormatLength(meters)}  ·  {City.Traffic.BoulevardSpeedKmh} km/h",
+                $"{lanes} lanes each way  ·  {lanes*IntersectionModel.SaturationFlowPerLane:N0} veh/h before signals"];
+            return true;
+        }
+        if (stroke.Kind == InfrastructureKind.Highway && TryEdge(stroke, out var highway))
+        {
+            var profile = highway.Lanes ?? HighwayLanes.Standard;
+            int arm = HighwayTurn.Arm(stroke.X1-stroke.X0,stroke.Y1-stroke.Y0);
+            string Capacity(int heading,int n) =>
+                $"{HighwayTurn.Arrow(heading)}  {n} lanes  ·  {n*IntersectionModel.SaturationFlowPerLane:N0} veh/h";
+            lines = [$"{FormatLength(meters)}  ·  {HighwayPlan.SpeedKmh} km/h",
+                Capacity(arm,profile.Forward),Capacity(HighwayTurn.Opposite(arm),profile.Reverse)];
+            return true;
+        }
+
         if (stroke.Kind == InfrastructureKind.Dam && TryEdge(stroke, out var named))
         {
             damFrom = named.From;
@@ -1342,7 +1497,7 @@ public sealed class EditorSession
             var backward = NearPoint(start.PlaceX, stroke.X1) && NearPoint(start.PlaceY, stroke.Y1) && NearPoint(end.PlaceX, stroke.X0) && NearPoint(end.PlaceY, stroke.Y0);
             if (!forward && !backward)
                 continue;
-            edge = candidate;
+            edge = forward ? candidate : candidate with { Lanes = candidate.Lanes?.Reversed() };
             return true;
         }
 
@@ -1447,6 +1602,13 @@ public sealed class EditorSession
         return true;
     }
 
+    private HighwayLanes? TraceLanes => PlacingInfrastructure switch
+    {
+        InfrastructureKind.SurfaceRoad => new(DrawingStreetLanes,DrawingStreetLanes),
+        InfrastructureKind.Highway => DrawingLanes.Override,
+        _ => null
+    };
+
     public bool TryPreviewTrace(int x, int y, out InfrastructureSpan span)
     {
         span = default;
@@ -1459,7 +1621,8 @@ public sealed class EditorSession
         var (endX, endY) = ProjectBlocks(originX, originY, cornerX, cornerY);
         if (endX == originX && endY == originY)
             return false;
-        span = new InfrastructureSpan(PlacingInfrastructure, originX, originY, endX, endY);
+        span = new InfrastructureSpan(PlacingInfrastructure, originX, originY, endX, endY,
+            TraceLanes);
         return true;
     }
 
@@ -1489,7 +1652,20 @@ public sealed class EditorSession
             return false;
         }
 
-        var span = new InfrastructureSpan(PlacingInfrastructure, originX, originY, endX, endY);
+        var span = new InfrastructureSpan(PlacingInfrastructure, originX, originY, endX, endY,
+            TraceLanes);
+        if (PlacingInfrastructure==InfrastructureKind.SurfaceRoad)
+        {
+            var road=new InfrastructureLink(span.Kind,originX,originY,endX,endY);
+            var error=SurfaceRoad.Check(road,City,Library);
+            if (error!=null) { SetStatus(error); return false; }
+            if (City.Infrastructure.Links().Any(r=>SurfaceRoad.Overlaps(road,r)) ||
+                _openTrace.Any(t=>SurfaceRoad.Overlaps(road,new(t.Kind,t.X0,t.Y0,t.X1,t.Y1))))
+            {
+                SetStatus("A road already covers part of that stretch.");
+                return false;
+            }
+        }
         if (City.Infrastructure.HasStretch(span) || _openTrace.Any(existing => existing.SameStretch(span)))
         {
             Status = "That stretch is already there.";
@@ -1743,7 +1919,7 @@ public sealed class EditorSession
     /// <summary>Selects a saved zone and switches to filling regions on the block with it.</summary>
     public void UseBlockZone(SavedZone zone)
     {
-        Library.HouseholdSizes[zone.Id] = zone.Design.PeoplePerHousehold;
+        Library.ZoneDesigns[zone.Id] = zone.Design;
         PlacingBlockZoneId = zone.Id;
         PlacingBlockZoneName = zone.Name;
         PlacingBlockPeoplePerSquareMeter = zone.Design.PeoplePerSquareMeter;
@@ -1772,6 +1948,7 @@ public sealed class EditorSession
     /// <summary>Selects a saved road design and switches to the road tool.</summary>
     public void UseRoad(SavedRoad road)
     {
+        Library.RoadDesigns[road.Id]=road;
         PlacingRoadId = road.Id;
         PlacingRoadName = road.Name;
         PlacingThickness = road.Lanes.Sum(lane => lane.WidthMeters);
@@ -2786,6 +2963,10 @@ public sealed class EditorSession
         City.Infrastructure.Restore(memento.InfrastructureNodes, memento.InfrastructureEdges);
         City.HighwayJunctions.Clear();
         City.HighwayJunctions.AddRange(memento.Junctions);
+        City.HighwayExits.Clear();
+        City.HighwayExits.AddRange(memento.Exits);
+        City.PerimeterRoads.Clear();
+        City.PerimeterRoads.AddRange(memento.PerimeterRoads);
         City.HydroPlants.Clear();
         City.HydroPlants.AddRange(memento.HydroPlants);
         City.HydroConduits.Clear();
@@ -3091,7 +3272,7 @@ public sealed class EditorSession
     private bool StampOntoCity(int x, int y)
     {
         NoteEdit();
-        if (!StampRules.TryPlaceIntoCity(City, Library, StampTemplateId!, x, y, out var error))
+        if (!StampRules.TryPlaceIntoCity(City, Library, StampTemplateId!, x, y, out var error,ZoneNewBlocks))
         {
             CommitEdit();
             SetStatus(error ?? "Can't place that block there.");
@@ -3109,16 +3290,17 @@ public sealed class EditorSession
         NoteEdit();
         StampBrush.Collect(originX, originY, City.Width, City.Height, Brush, BrushSize, _brushCells);
         var placed = 0;
+        string? error = null;
         foreach (var cell in _brushCells)
         {
-            if (StampRules.TryPlaceIntoCity(City, Library, StampTemplateId!, cell.X, cell.Y, out _))
+            if (StampRules.TryPlaceIntoCity(City, Library, StampTemplateId!, cell.X, cell.Y, out error,ZoneNewBlocks))
                 placed++;
         }
 
         CommitEdit();
         if (placed == 0)
         {
-            SetStatus("Can't place that block there.");
+            SetStatus(error ?? "Can't place that block there.");
             return false;
         }
 
@@ -3147,6 +3329,11 @@ public sealed class EditorSession
             removed = 1;
         }
 
+        if (removed > 0)
+        {
+            City.PruneHighwayExits(Library);
+            City.PrunePerimeterRoads(Library);
+        }
         CommitEdit();
         Status = removed switch
         {
@@ -3162,6 +3349,11 @@ public sealed class EditorSession
     private bool TryRemoveCityPlacement(int x, int y)
     {
         var removed = City.RemoveAt(Library, x, y);
+        if (removed)
+        {
+            City.PruneHighwayExits(Library);
+            City.PrunePerimeterRoads(Library);
+        }
         CommitEdit();
         if (!removed)
             return false;

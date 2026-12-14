@@ -87,6 +87,13 @@ public class DocumentTests
         Assert.Equal(pitch * 0.5f, Math.Abs(roadSide), 2);
         Assert.True(railSide * roadSide < 0f);
 
+        // Doubling zoom halves both the world-space separation and the return distance.
+        var layout = InfrastructureOffset.Prepare(railway, links);
+        var closer = InfrastructureOffset.Stroke(layout, pitch / 2, 10f);
+        Assert.Equal(Math.Abs(railSide) / 2, Math.Abs(Side(closer, 500f)), 2);
+        Assert.Contains(closer, point => point.Y == 10f && Math.Abs(point.X) == pitch / 4);
+        Assert.Equal(rail, InfrastructureOffset.Stroke(layout, pitch, 20f));
+
         var water = new InfrastructureLink(InfrastructureKind.Aqueduct, 0, 0, 400, 0);
         var alone = InfrastructureOffset.Stroke(water, [water, railway], pitch, 20f);
         Assert.All(alone, point => Assert.Equal(0f, point.Y, 2));
@@ -161,16 +168,16 @@ public class DocumentTests
     }
 
     [Fact]
-    public void City_year_starts_in_1866_and_roundtrips()
+    public void New_cities_start_in_1950_and_legacy_saves_keep_their_year()
     {
         var directory = Path.Combine(Path.GetTempPath(), "megablock-tests", Guid.NewGuid().ToString("N"));
         try
         {
             var session = new EditorSession(new CityDocument(8, 8));
-            Assert.Equal(CityDocument.StartYear, session.City.Year);
+            Assert.Equal(1950, session.City.Year);
             session.City.Year += 2;
             ProjectStore.Save(session, directory);
-            Assert.Equal(1868, ProjectStore.Load(directory).Session.City.Year);
+            Assert.Equal(1952, ProjectStore.Load(directory).Session.City.Year);
 
             File.WriteAllText(Path.Combine(directory, "city.json"), """{"version":1,"width":8,"height":8,"placements":[]}""");
             Assert.Equal(1866, ProjectStore.Load(directory).Session.City.Year);
@@ -635,6 +642,18 @@ public class DocumentTests
             Assert.True(session.TryStamp(1, 1));
             ProjectStore.Save(session, directory);
 
+            var file = Path.Combine(directory, "templates", child.Id + ".json");
+            var lines = File.ReadAllLines(file);
+            var cells = Assert.Single(lines, line => line.Contains("\"cells\":"));
+            Assert.StartsWith("  \"cells\": [", cells);
+            Assert.EndsWith("],", cells);
+            Assert.Contains(lines, line => line.StartsWith("  \"name\":"));
+            var compact = ProjectStore.Load(directory);
+            Assert.Empty(compact.Warnings);
+            Assert.Equal(child.Cells.ToArray(), compact.Session.Library.Find(child.Id)!.Cells.ToArray());
+
+            // Legacy indented arrays must still load through the same reader.
+            File.WriteAllText(file, File.ReadAllText(file).Replace(cells, cells.Replace(",", ",\n    ")));
             var loaded = ProjectStore.Load(directory);
             Assert.Empty(loaded.Warnings);
             Assert.Equal(2, loaded.Session.Library.Count);
@@ -685,6 +704,15 @@ public class DocumentTests
 
             File.WriteAllText(Path.Combine(directory, "view.json"), """{"tab":0,"mapX":1200,"mapY":-40,"mapZoom":0.25}""");
             Assert.Equal(MapLayers.All, ProjectStore.Load(directory).View.ShownLayers);
+
+            // City simulation keeps its original save ID even though it is now the second tab.
+            ProjectStore.SaveView(directory, new EditorView(EditorTab.CitySimulation, 3600f, 720f, 0.5f));
+            var simulation = ProjectStore.Load(directory).View;
+            Assert.Equal(4, simulation.Tab);
+            Assert.True(simulation.HasMapCamera);
+            Assert.Equal(3600f, simulation.MapX);
+            Assert.Equal(720f, simulation.MapY);
+            Assert.Equal(0.5f, simulation.MapZoom);
 
             ProjectStore.SaveView(directory, new EditorView(1, 1200f, -40f, 0.25f));
             var block = ProjectStore.Load(directory);
@@ -3162,7 +3190,7 @@ public class DocumentTests
         session.SetTool(PaintTool.Survey);
         Assert.True(session.TrySurveyClick(30, 40));
         Assert.True(session.TrySurveyClick(30, 20));
-        var design = new ZoneDesign(BuildingUse.Residential, 3, 0.6f, 4, 2f, 30f);
+        var design = new ZoneDesign(BuildingUse.Residential, 3, 0.6f, 4, 60f);
         session.UseBlockZone(new SavedZone("houses", "Houses", design));
         Assert.True(session.TryFillZone(25, 30));
         Assert.True(session.TryFillZone(35, 30));

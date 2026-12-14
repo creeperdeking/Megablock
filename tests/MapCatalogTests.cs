@@ -13,7 +13,7 @@ public class MapCatalogTests
             var width = SimConstants.BlockCells * 2;
             ProjectStore.WriteEmptyCity(Path.Combine(root, "city.json"), width, width);
             var original = File.ReadAllText(Path.Combine(root, "city.json"));
-            original = original.Replace("\"year\": 1866", "\"year\": 1902", StringComparison.Ordinal);
+            original = original.Replace($"\"year\": {CityDocument.StartYear}", "\"year\": 1902", StringComparison.Ordinal);
             original = original.Replace("\"placements\": null", "\"placements\": [ { \"templateId\": \"kept\", \"x\": 0, \"y\": 0 } ]", StringComparison.Ordinal);
             if (!original.Contains("\"placements\"", StringComparison.Ordinal))
             {
@@ -38,6 +38,7 @@ public class MapCatalogTests
             Assert.DoesNotContain("kept", File.ReadAllText(Path.Combine(root, "city.json")), StringComparison.Ordinal);
             var opened = ProjectStore.ReadOpenCity(root, new TemplateLibrary());
             Assert.Empty(opened.City.Placements);
+            Assert.Equal(1950, opened.City.Year);
             Assert.Equal(width, opened.City.Width);
             Assert.Equal(width, opened.City.Height);
             Assert.Contains("kept", File.ReadAllText(Path.Combine(root, "maps", losAngeles, "city.json")), StringComparison.Ordinal);
@@ -55,6 +56,7 @@ public class MapCatalogTests
 
             Assert.True(catalog.Remove(root, second.Id, width, width));
             Assert.Equal(losAngeles, catalog.CurrentId);
+            Assert.Equal(1902, ProjectStore.ReadOpenCity(root, new TemplateLibrary()).City.Year);
             Assert.Contains("kept", File.ReadAllText(Path.Combine(root, "city.json")), StringComparison.Ordinal);
             Assert.False(Directory.Exists(Path.Combine(root, "maps", second.Id)));
 

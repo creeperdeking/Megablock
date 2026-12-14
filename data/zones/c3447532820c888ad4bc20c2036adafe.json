@@ -1,0 +1,14 @@
+{
+  "id": "c3447532820c888ad4bc20c2036adafe",
+  "name": "LA City Shops",
+  "use": 4,
+  "floors": 2,
+  "lotWidth": 0,
+  "coverage": 0.55,
+  "dwellings": 8,
+  "dwellingM2": 90,
+  "perJob": 45,
+  "parkingPerHousehold": 1,
+  "parkingPerJob": 0.45,
+  "commercialM2PerParkingSpace": 80
+}

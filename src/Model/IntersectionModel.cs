@@ -1,3 +1,4 @@
+using P = Megablock.SimulationParameters;
 namespace Megablock;
 
 public enum TurnKind
@@ -20,53 +21,26 @@ public sealed class Junction
 public sealed class Approach
 {
     public int IncomingLink { get; init; }
+    public int ThroughLanes { get; init; } = IntersectionModel.ThroughLanes;
     public double Heading { get; init; }
-    public Movement[] Movements { get; set; } = Array.Empty<Movement>();
-}
-
-public sealed class Movement
-{
-    public int ToLink { get; init; }
-    public TurnKind Kind { get; init; }
-    public EdgeVolume Daily;
-}
-
-public readonly struct ApproachResult
-{
-    public int IncomingLink { get; init; }
-    public double Heading { get; init; }
-    public double LeftPerHour { get; init; }
-    public double ThroughPerHour { get; init; }
-    public double RightPerHour { get; init; }
-    public double LeftSaturation { get; init; }
-    public double ThroughSaturation { get; init; }
-}
-
-public sealed class JunctionResult
-{
-    public double Saturation { get; init; }
-    public double CriticalRatio { get; init; }
-    public double CycleSeconds { get; init; }
-    public int Phases { get; init; }
-    public ApproachResult[] Approaches { get; init; } = Array.Empty<ApproachResult>();
 }
 
 /// <summary>
-/// Signal timing for a 4-lane boulevard (two through lanes each way) with a dedicated left-turn lane.
+/// Signal timing for variable-width approaches with a dedicated left-turn lane.
 /// Opposing through movements share a phase, and opposing lefts share another. Green follows the
 /// busiest lane in each phase, so every branch changes the crossing's saturation.
 /// </summary>
 public static class IntersectionModel
 {
-    public const int ThroughLanes = 2;
-    public const int LeftTurnLanes = 1;
-    public const double SaturationFlowPerLane = 1800d;
+    public const int ThroughLanes = P.Roads.ThroughLanes;
+    public const int LeftTurnLanes = P.Roads.LeftTurnLanes;
+    public const double SaturationFlowPerLane = P.Roads.SaturationFlowPerLane;
     public const double RunningCapacityPerHour = ThroughLanes * SaturationFlowPerLane;
-    public const double LostSecondsPerPhase = 4d;
-    public const double MinimumCycleSeconds = 60d;
-    public const double MaximumCycleSeconds = 150d;
-    private const double WebsterStartupSeconds = 5d;
-    private const double OppositeTolerance = 0.6d;
+    public const double LostSecondsPerPhase = P.Roads.LostSecondsPerPhase;
+    public const double MinimumCycleSeconds = P.Roads.MinimumCycleSeconds;
+    public const double MaximumCycleSeconds = P.Roads.MaximumCycleSeconds;
+    private const double WebsterStartupSeconds = P.Roads.WebsterStartupSeconds;
+    private const double OppositeTolerance = P.Roads.OppositeTolerance;
 
     public static Junction[] Build(BoulevardGraph graph)
     {
@@ -79,6 +53,7 @@ public static class IntersectionModel
             foreach (var link in graph.Incoming[node])
             {
                 var edge = graph.Links[link];
+                if (edge.Kind != RoadKind.Boulevard) continue;
                 var from = graph.Nodes[edge.From];
                 var at = graph.Nodes[node];
                 var dx = at.XCells - from.XCells;
@@ -88,6 +63,7 @@ public static class IntersectionModel
                 approaches.Add(new Approach
                 {
                     IncomingLink = link,
+                    ThroughLanes = edge.Lanes,
                     Heading = Math.Atan2(dy, dx),
                 });
             }
@@ -95,8 +71,6 @@ public static class IntersectionModel
             if (approaches.Count < 3)
                 continue;
             approaches.Sort((left, right) => left.Heading.CompareTo(right.Heading));
-            foreach (var approach in approaches)
-                approach.Movements = MovementsFrom(graph, node, approach, approaches);
             junctions.Add(new Junction { Node = node, Approaches = approaches.ToArray() });
         }
 
@@ -118,193 +92,31 @@ public static class IntersectionModel
         return angle > 0d ? TurnKind.Right : TurnKind.Left;
     }
 
-    public static JunctionResult Evaluate(Junction junction, Func<Movement, double> vehiclesPerHour)
-    {
-        var count = junction.Approaches.Length;
-        var left = new double[count];
-        var through = new double[count];
-        var right = new double[count];
-        var yLeft = new double[count];
-        var yThrough = new double[count];
-        for (var index = 0; index < count; index++)
-        {
-            foreach (var movement in junction.Approaches[index].Movements)
-            {
-                var volume = Math.Max(0d, vehiclesPerHour(movement));
-                switch (movement.Kind)
-                {
-                    case TurnKind.Left:
-                    case TurnKind.UTurn:
-                        left[index] += volume;
-                        break;
-                    case TurnKind.Through:
-                        through[index] += volume;
-                        break;
-                    default:
-                        right[index] += volume;
-                        break;
-                }
-            }
-
-            yLeft[index] = left[index] / (LeftTurnLanes * SaturationFlowPerLane);
-            yThrough[index] = (through[index] + right[index]) / (ThroughLanes * SaturationFlowPerLane);
-        }
-
-        var used = new bool[count];
-        var leftPhase = new int[count];
-        var throughPhase = new int[count];
-        Array.Fill(leftPhase, -1);
-        Array.Fill(throughPhase, -1);
-        var phaseFlow = new List<double>();
-        for (var index = 0; index < count; index++)
-        {
-            if (used[index])
-                continue;
-            var pair = -1;
-            var best = OppositeTolerance;
-            for (var other = index + 1; other < count; other++)
-            {
-                if (used[other])
-                    continue;
-                var deviation = Math.Abs(Separation(junction.Approaches[index].Heading, junction.Approaches[other].Heading) - Math.PI);
-                if (deviation >= best)
-                    continue;
-                best = deviation;
-                pair = other;
-            }
-
-            used[index] = true;
-            if (pair >= 0)
-                used[pair] = true;
-            var criticalLeft = yLeft[index];
-            var criticalThrough = yThrough[index];
-            if (pair >= 0)
-            {
-                criticalLeft = Math.Max(criticalLeft, yLeft[pair]);
-                criticalThrough = Math.Max(criticalThrough, yThrough[pair]);
-            }
-
-            if (criticalLeft > 1e-8)
-            {
-                leftPhase[index] = phaseFlow.Count;
-                if (pair >= 0)
-                    leftPhase[pair] = phaseFlow.Count;
-                phaseFlow.Add(criticalLeft);
-            }
-
-            if (criticalThrough > 1e-8)
-            {
-                throughPhase[index] = phaseFlow.Count;
-                if (pair >= 0)
-                    throughPhase[pair] = phaseFlow.Count;
-                phaseFlow.Add(criticalThrough);
-            }
-        }
-
-        var critical = 0d;
-        foreach (var flow in phaseFlow)
-            critical += flow;
-        var phases = phaseFlow.Count;
-        double saturation;
-        double cycle;
-        double available;
-        if (phases == 0 || critical <= 1e-12)
-        {
-            saturation = 0d;
-            cycle = 0d;
-            available = 1d;
-        }
-        else if (critical >= 1d)
-        {
-            saturation = double.PositiveInfinity;
-            cycle = MaximumCycleSeconds;
-            available = 0d;
-        }
-        else
-        {
-            var lost = phases * LostSecondsPerPhase;
-            var unconstrained = (1.5d * lost + WebsterStartupSeconds) / (1d - critical);
-            cycle = Math.Clamp(unconstrained, MinimumCycleSeconds, MaximumCycleSeconds);
-            if (lost >= cycle - 1e-6)
-            {
-                saturation = double.PositiveInfinity;
-                available = 0d;
-            }
-            else
-            {
-                available = 1d - lost / cycle;
-                saturation = critical / available;
-            }
-        }
-
-        var approaches = new ApproachResult[count];
-        for (var index = 0; index < count; index++)
-        {
-            var approach = junction.Approaches[index];
-            approaches[index] = new ApproachResult
-            {
-                IncomingLink = approach.IncomingLink,
-                Heading = approach.Heading,
-                LeftPerHour = left[index],
-                ThroughPerHour = through[index],
-                RightPerHour = right[index],
-                LeftSaturation = Ratio(left[index], LeftTurnLanes, Green(leftPhase[index], phaseFlow, critical, available), saturation),
-                ThroughSaturation = Ratio(through[index] + right[index], ThroughLanes, Green(throughPhase[index], phaseFlow, critical, available), saturation),
-            };
-        }
-
-        return new JunctionResult
-        {
-            Saturation = saturation,
-            CriticalRatio = critical,
-            CycleSeconds = cycle,
-            Phases = phases,
-            Approaches = approaches,
-        };
-    }
-
     /// <summary>
-    /// Green fractions for stop-line discharge. When the static degree of saturation is infinite,
-    /// the dots stay infinite and this still hands out the green that fits in a 150 s cycle.
+    /// Allocate green time within the cycle limit, including at oversaturated junctions.
     /// </summary>
     public readonly struct ApproachService
     {
         public int IncomingLink { get; init; }
+        public int ThroughLanes { get; init; }
+        public double CycleSeconds { get; init; }
         public double LeftGreen { get; init; }
         public double ThroughGreen { get; init; }
+        public double ThroughCapacity(double perLane) => ThroughGreen * perLane * ThroughLanes;
         public bool Infeasible { get; init; }
     }
 
-    public static ApproachService[] PhysicalService(Junction junction, Func<Movement, double> vehiclesPerHour,
-        Func<int, (double Left, double Through)>? extraPerHour = null)
+    public static ApproachService[] SignalService(Junction junction,
+        Func<int, (double Left, double Through)> demandPerHour)
     {
         var count = junction.Approaches.Length;
         var yLeft = new double[count];
         var yThrough = new double[count];
         for (var index = 0; index < count; index++)
         {
-            var left = 0d;
-            var moving = 0d;
-            foreach (var movement in junction.Approaches[index].Movements)
-            {
-                var volume = Math.Max(0d, vehiclesPerHour(movement));
-                if (movement.Kind is TurnKind.Left or TurnKind.UTurn)
-                    left += volume;
-                else
-                    moving += volume;
-            }
-
-            // Fallback demand is already grouped by incoming link and signal phase.
-            // Add it once even if several movements share the same phase.
-            if (extraPerHour != null)
-            {
-                var extra = extraPerHour(junction.Approaches[index].IncomingLink);
-                left += extra.Left;
-                moving += extra.Through;
-            }
-
+            var (left, moving) = demandPerHour(junction.Approaches[index].IncomingLink);
             yLeft[index] = left / (LeftTurnLanes * SaturationFlowPerLane);
-            yThrough[index] = moving / (ThroughLanes * SaturationFlowPerLane);
+            yThrough[index] = moving / (junction.Approaches[index].ThroughLanes * SaturationFlowPerLane);
         }
 
         var used = new bool[count];
@@ -357,7 +169,7 @@ public static class IntersectionModel
             critical += flow;
         var phases = phaseFlow.Count;
         var lost = phases * LostSecondsPerPhase;
-        double available;
+        double available, cycle = MaximumCycleSeconds;
         var infeasible = false;
         if (phases == 0 || critical <= 1e-12)
         {
@@ -375,7 +187,7 @@ public static class IntersectionModel
         else
         {
             var unconstrained = (1.5d * lost + WebsterStartupSeconds) / (1d - critical);
-            var cycle = Math.Clamp(unconstrained, MinimumCycleSeconds, MaximumCycleSeconds);
+            cycle = Math.Clamp(unconstrained, MinimumCycleSeconds, MaximumCycleSeconds);
             if (lost >= cycle - 1e-6)
                 cycle = MaximumCycleSeconds;
             available = lost >= cycle - 1e-6 ? 0d : 1d - lost / cycle;
@@ -389,6 +201,8 @@ public static class IntersectionModel
             service[index] = new ApproachService
             {
                 IncomingLink = junction.Approaches[index].IncomingLink,
+                ThroughLanes = junction.Approaches[index].ThroughLanes,
+                CycleSeconds = phases > 0 ? cycle : 0,
                 LeftGreen = Share(leftPhase[index], phaseFlow, critical, available),
                 ThroughGreen = Share(throughPhase[index], phaseFlow, critical, available),
                 Infeasible = infeasible,
@@ -403,69 +217,6 @@ public static class IntersectionModel
         if (phase < 0 || critical <= 1e-12 || available <= 0d)
             return 0d;
         return available * phaseFlow[phase] / critical;
-    }
-
-    private static Movement[] MovementsFrom(BoulevardGraph graph, int node, Approach approach, List<Approach> approaches)
-    {
-        var inbound = graph.Links[approach.IncomingLink];
-        var movements = new List<Movement>();
-        foreach (var other in approaches)
-        {
-            if (other.IncomingLink == approach.IncomingLink)
-                continue;
-            var destination = graph.Links[other.IncomingLink].From;
-            var outgoing = LinkTo(graph, node, destination);
-            if (outgoing < 0)
-                continue;
-            var edge = graph.Links[outgoing];
-            var from = graph.Nodes[edge.From];
-            var to = graph.Nodes[edge.To];
-            var heading = Math.Atan2(to.YCells - from.YCells, to.XCells - from.XCells);
-            movements.Add(new Movement
-            {
-                ToLink = outgoing,
-                Kind = Classify(approach.Heading, heading),
-            });
-        }
-
-        if (inbound.Opposite >= 0)
-        {
-            movements.Add(new Movement
-            {
-                ToLink = inbound.Opposite,
-                Kind = TurnKind.UTurn,
-            });
-        }
-
-        return movements.ToArray();
-    }
-
-    private static int LinkTo(BoulevardGraph graph, int from, int to)
-    {
-        foreach (var index in graph.Outgoing[from])
-        {
-            if (graph.Links[index].To == to)
-                return index;
-        }
-
-        return -1;
-    }
-
-    private static double Green(int phase, List<double> phaseFlow, double critical, double available)
-    {
-        if (phase < 0 || critical <= 1e-12 || available <= 0d)
-            return 0d;
-        return available * phaseFlow[phase] / critical;
-    }
-
-    private static double Ratio(double volume, int lanes, double green, double saturation)
-    {
-        if (volume <= 1e-8)
-            return 0d;
-        if (double.IsPositiveInfinity(saturation) || green <= 1e-12)
-            return double.PositiveInfinity;
-        var capacity = lanes * SaturationFlowPerLane * green;
-        return capacity <= 1e-9 ? double.PositiveInfinity : volume / capacity;
     }
 
     private static double Separation(double left, double right)

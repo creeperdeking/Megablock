@@ -187,6 +187,14 @@ public static class StampRules
             return false;
         }
 
+        if (city.Infrastructure.Edges.Any(e=>e.Kind==InfrastructureKind.SurfaceRoad) &&
+            city.Infrastructure.Links().Any(r=>r.Kind==InfrastructureKind.SurfaceRoad &&
+                SurfaceRoad.CutsBlock(r,x,y,stamp.Width,stamp.Height)))
+        {
+            error = "Move or remove the surface road before building over it.";
+            return false;
+        }
+
         error = null;
         return true;
     }
@@ -197,15 +205,19 @@ public static class StampRules
         string stampId,
         int x,
         int y,
-        out string? error)
+        out string? error,
+        bool zoned = false)
     {
         if (!CanPlaceIntoCity(city, library, stampId, x, y, out error))
             return false;
 
         var stamp = library.Find(stampId)!;
         if (city.Placements.Any(p => p.X == x && p.Y == y && p.TemplateId == stampId)) return true;
+        int before = city.Placements.Count;
         RemoveOverlapping(city, library, x, y, stamp.Width, stamp.Height);
-        city.Placements.Add(new Placement(stampId, x, y) { Stock = BlockStock.Full(stamp.Stats, city.Year) });
+        var stock = BlockStock.Full(stamp.Stats,city.Year);
+        city.Placements.Add(new Placement(stampId,x,y) { Stock = zoned ? stock.SetShares(0,0,0,0) : stock });
+        if (city.Placements.Count <= before) city.PrunePerimeterRoads(library);
         return true;
     }
 

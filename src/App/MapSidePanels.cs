@@ -11,6 +11,13 @@ public partial class InfrastructurePanel : PanelContainer
     private ToolButton _select = null!;
     private ToolButton _railway = null!;
     private ToolButton _highway = null!;
+    private ToolButton _exit = null!;
+    private ToolButton _streets = null!;
+    private HBoxContainer _streetOptions = null!;
+    private Button _drawStreet = null!;
+    private Button _blockEdges = null!;
+    private Button _lanes = null!;
+    public event Action? ChooseLanes;
     private ToolButton _water = null!;
     private ToolButton _power = null!;
     private ToolButton _deleteArea = null!;
@@ -43,7 +50,11 @@ public partial class InfrastructurePanel : PanelContainer
 
         var row = new HBoxContainer();
         row.AddThemeConstantOverride("separation", 8);
-        AddChild(row);
+        var stack = new VBoxContainer();
+        AddChild(stack);
+        _streetOptions = StreetOptions();
+        stack.AddChild(_streetOptions);
+        stack.AddChild(row);
 
         var group = new ButtonGroup();
         _select = Tool("Select", "Drag to pan the map. Click a dam to see its length, maximum height, the water it holds, and the river flow through it.", ToolGlyph.Select, group);
@@ -54,8 +65,23 @@ public partial class InfrastructurePanel : PanelContainer
             CloseMenus();
             _session.UseSelect();
         };
+        _streets = Tool("Streets", "Draw surface roads between blocks or change the lanes on a block edge.", ToolGlyph.Streets, group);
+        _streets.Toggled += pressed =>
+        {
+            if (_syncing || !pressed) return;
+            CloseMenus();
+            _session.SetTool(PaintTool.Perimeter);
+        };
         _railway = KindTool("Railway", InfrastructureKind.Railway, ToolGlyph.Railway, group);
         _highway = KindTool("Highway", InfrastructureKind.Highway, ToolGlyph.Highway, group);
+        _highway.TooltipText = "Draw at 110 km/h. Shift-click a section to change lanes. Click a junction to configure connectors.";
+        _exit = Tool("Exit", "Click a white crossing to build ramps. Click a green exit to edit or remove it. Exits must be at least 800 m apart along the highway.", ToolGlyph.Exit, group);
+        _exit.Toggled += pressed =>
+        {
+            if (_syncing || !pressed) return;
+            CloseMenus();
+            _session.SetTool(PaintTool.HighwayExit);
+        };
         _water = Tool("Water", "Choose an aqueduct or a dam.", ToolGlyph.Water, null);
         _water.Pressed += OnWaterPressed;
         _power = Tool("Power", "Choose a power line or a hydro plant.", ToolGlyph.Power, null);
@@ -77,8 +103,21 @@ public partial class InfrastructurePanel : PanelContainer
             _session.UseMeasure();
         };
         row.AddChild(_select);
+        row.AddChild(_streets);
         row.AddChild(_railway);
         row.AddChild(_highway);
+        _lanes = UiKit.MakeButton("");
+        _lanes.CustomMinimumSize = new Vector2(68, IconSize);
+        _lanes.TooltipText = "Choose lanes for the next highway section. Shift-click an existing highway with the Highway tool to edit it.";
+        _lanes.Pressed += () =>
+        {
+            CloseMenus();
+            if (_session.Tool != PaintTool.Infrastructure || _session.PlacingInfrastructure != InfrastructureKind.Highway)
+                _session.UseInfrastructure(InfrastructureKind.Highway);
+            ChooseLanes?.Invoke();
+        };
+        row.AddChild(_lanes);
+        row.AddChild(_exit);
         row.AddChild(_water);
         row.AddChild(_power);
         row.AddChild(_deleteArea);
@@ -96,6 +135,50 @@ public partial class InfrastructurePanel : PanelContainer
                 PlaceMenu(_powerMenu, _power);
         };
         SyncSelection();
+    }
+
+    internal static Color StreetColor(int lanes) => lanes switch
+    {
+        1 => new Color("9bffda"),
+        3 => new Color("ffbf69"),
+        _ => new Color("86caff")
+    };
+
+    private HBoxContainer StreetOptions()
+    {
+        var row = new HBoxContainer();
+        row.AddThemeConstantOverride("separation", 8);
+        var group = new ButtonGroup();
+        var modes = new ButtonGroup();
+        _blockEdges = UiKit.MakeButton("Block edges",true,modes);
+        _drawStreet = UiKit.MakeButton("Draw road",true,modes);
+        _blockEdges.TooltipText="Click an edge to set its lanes. Right-click to restore the default.";
+        _drawStreet.TooltipText="Draw between blocks on the half-block grid. Double-click to finish. Shift-click a road to set its lanes.";
+        _blockEdges.Pressed += () => _session.SetTool(PaintTool.Perimeter);
+        _drawStreet.Pressed += () => _session.UseInfrastructure(InfrastructureKind.SurfaceRoad);
+        _drawStreet.CustomMinimumSize = _blockEdges.CustomMinimumSize = new Vector2(122,32);
+        var tools = new VBoxContainer();
+        tools.AddChild(_blockEdges);
+        tools.AddChild(_drawStreet);
+        row.AddChild(tools);
+        foreach (int lanes in new[] { 1, 2, 3 })
+        {
+            string name = lanes switch { 1 => "Local", 2 => "Standard", _ => "Major" };
+            string count = lanes == 1 ? "1 lane" : $"{lanes} lanes";
+            double capacity = lanes * IntersectionModel.SaturationFlowPerLane;
+            var option = UiKit.MakeButton($"{name}  ·  {count}\n{capacity:N0} veh/h each way", true, group);
+            option.TooltipText = $"{PerimeterRoad.Name(lanes)} · {count} each way. Capacity per direction before signal delays.";
+            option.CustomMinimumSize = new Vector2(0, 52);
+            option.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+            option.FocusMode = FocusModeEnum.None;
+            option.AddThemeFontSizeOverride("font_size", 15);
+            option.AddThemeColorOverride("font_color", StreetColor(lanes));
+            option.AddThemeColorOverride("font_pressed_color", StreetColor(lanes));
+            option.ButtonPressed = _session.DrawingStreetLanes == lanes;
+            option.Pressed += () => _session.DrawingStreetLanes = lanes;
+            row.AddChild(option);
+        }
+        return row;
     }
 
     private void OnWaterPressed()
@@ -327,6 +410,13 @@ public partial class InfrastructurePanel : PanelContainer
         _select.SetPressedNoSignal(_session.Tool == PaintTool.Select);
         _railway.SetPressedNoSignal(tracing && _session.PlacingInfrastructure == InfrastructureKind.Railway);
         _highway.SetPressedNoSignal(tracing && _session.PlacingInfrastructure == InfrastructureKind.Highway);
+        _lanes.Text = $"Lanes\n{_session.DrawingLanes.Forward} / {_session.DrawingLanes.Reverse}";
+        var drawing = tracing && _session.PlacingInfrastructure == InfrastructureKind.SurfaceRoad;
+        _streetOptions.Visible = _session.Tool == PaintTool.Perimeter || drawing;
+        _blockEdges.SetPressedNoSignal(_session.Tool == PaintTool.Perimeter);
+        _drawStreet.SetPressedNoSignal(drawing);
+        _streets.SetPressedNoSignal(_streetOptions.Visible);
+        _exit.SetPressedNoSignal(_session.Tool == PaintTool.HighwayExit);
         _water.SetPressedNoSignal(waterLine || dam || (_waterMenu != null && _waterMenu.Visible));
         _power.SetPressedNoSignal(powerLine || hydro || (_powerMenu != null && _powerMenu.Visible));
         _deleteArea.SetPressedNoSignal(_session.Tool == PaintTool.AreaDelete);
@@ -347,7 +437,7 @@ public partial class InfrastructurePanel : PanelContainer
         }
         _syncing = false;
         SyncRiverWidth();
-        foreach (var button in new[] { _select, _railway, _highway, _water, _power, _deleteArea, _measure })
+        foreach (var button in new[] { _select, _streets, _railway, _highway, _exit, _water, _power, _deleteArea, _measure })
             button.QueueRedraw();
     }
 
@@ -364,8 +454,10 @@ public partial class InfrastructurePanel : PanelContainer
     private enum ToolGlyph
     {
         Select,
+        Streets,
         Railway,
         Highway,
+        Exit,
         Water,
         Power,
         Dam,
@@ -423,11 +515,25 @@ public partial class InfrastructurePanel : PanelContainer
                 case ToolGlyph.Select:
                     DrawSelect(area, ink);
                     break;
+                case ToolGlyph.Streets:
+                    foreach (float t in new[] { .27f, .73f })
+                    {
+                        DrawLine(At(area,t,.08f), At(area,t,.92f), ink, 3, true);
+                        DrawLine(At(area,.1f,t), At(area,.9f,t), ink, 3, true);
+                    }
+                    break;
                 case ToolGlyph.Railway:
                     DrawRailway(area);
                     break;
                 case ToolGlyph.Highway:
                     DrawHighway(area);
+                    break;
+                case ToolGlyph.Exit:
+                    DrawLine(At(area,.3f,.9f), At(area,.3f,.1f),ink,3,true);
+                    var tip = At(area,.82f,.16f);
+                    DrawLine(At(area,.3f,.76f),tip,ink,3,true);
+                    DrawLine(At(area,.55f,.16f),tip,ink,3,true);
+                    DrawLine(At(area,.82f,.47f),tip,ink,3,true);
                     break;
                 case ToolGlyph.Water:
                     DrawWater(area);
@@ -656,6 +762,7 @@ public partial class MapLayersPanel : PanelContainer
 
 public partial class BlockPalette : PanelContainer
 {
+    public event Action? FitRequested;
     private EditorSession _session = null!;
     private readonly TemplateTextureCache _textures;
     private GridContainer _grid = null!;
@@ -695,8 +802,28 @@ public partial class BlockPalette : PanelContainer
         box.SizeFlagsVertical = SizeFlags.ExpandFill;
         box.AddThemeConstantOverride("separation", 8);
         AddChild(box);
-        box.AddChild(UiKit.Body("Blocks"));
-        box.AddChild(UiKit.Body("Click the map to place the block. Right-click clears the brush.", muted: true));
+        var title = new HBoxContainer();
+        var caption = UiKit.Body("Blocks");
+        caption.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        title.AddChild(caption);
+        var fit = UiKit.MakeButton("Fit blocks");
+        fit.ClipText = false;
+        fit.Pressed += () => FitRequested?.Invoke();
+        title.AddChild(fit);
+        box.AddChild(title);
+        var placing = new OptionButton();
+        placing.AddItem("Zone for growth");
+        placing.AddItem("Place fully built");
+        _session.ZoneNewBlocks = true;
+        var help = UiKit.Body("Faded blocks fill as demand grows. Right-click clears the brush.",true);
+        placing.ItemSelected += index =>
+        {
+            _session.ZoneNewBlocks = index==0;
+            help.Text = index==0 ? "Faded blocks fill as demand grows. Right-click clears the brush." :
+                "Place all homes and jobs immediately. Right-click clears the brush.";
+        };
+        box.AddChild(placing);
+        box.AddChild(help);
 
         var brushRow = new HBoxContainer
         {

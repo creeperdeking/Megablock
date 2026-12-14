@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Los Angeles 2019 · Megablock</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#172c37;background:#f9f8f3;font:14px/1.45 'Segoe UI',sans-serif}main{display:grid;grid-template-columns:1fr 365px;height:100dvh}section{display:flex;flex-direction:column;min-width:0;min-height:0}header,footer,.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}header,footer{padding:10px 16px}footer{justify-content:space-between;font-size:12px;color:#49626b}button,select{font:inherit;background:#fff;color:inherit;border:1px solid #ced6d4;border-radius:6px;cursor:pointer;padding:6px 10px}button:hover,select:hover{border-color:#107663}input{accent-color:#107663;vertical-align:middle}#frame{position:relative;flex:1;background:#e2e8e8;min-height:0}canvas{width:100%;height:100%;position:absolute;touch-action:none;cursor:crosshair}aside{padding:21px 23px;border-left:1px solid #cdd7d3;overflow:auto}h1{font-size:30px;line-height:1.13;margin:6px 0 16px}h2{font-size:15px;margin:17px 0 6px}small,.muted{color:#49626b;font-size:12px}strong{font-size:19px}b{color:#107663}.kicker{letter-spacing:2px;font-weight:700;font-size:11px;color:#107663}.row{justify-content:space-between}#stats{margin-top:12px}table{width:100%;text-align:right;font-size:13px;border-collapse:collapse;font-variant-numeric:tabular-nums}th,td{padding:3px 0}th:first-child,td:first-child{text-align:left}th{font-size:12px;color:#49626b;font-weight:500}#legend button{display:flex;align-items:center;gap:10px;width:100%;margin:0;padding:4px 5px;border:0;background:transparent;font-size:13px}#legend button:hover,#legend button.on{background:#dcebe5}i{display:inline-block;width:15px;height:15px;border-radius:3px}em{font-style:normal;margin-left:auto;font-variant-numeric:tabular-nums}#detail{padding:12px 14px;background:#fff;border:1px solid #dfe4df;border-radius:10px;margin-top:14px;min-height:146px}#tip{position:absolute;background:#152d38ee;color:white;border-radius:7px;padding:8px 12px;pointer-events:none;max-width:238px}#key{display:flex;gap:12px;align-items:center;flex-wrap:wrap;font-size:12px}#key i{vertical-align:middle;margin-right:4px}.fill{flex:1}hr{border:none;border-top:1px solid #d9e0db;margin:15px 0}p{margin:6px 0}#detail b{font-size:15px}a{color:#107663}
+@media(max-width:850px){main{grid-template-columns:1fr;height:auto}section{height:72dvh}aside{border-left:0}header{font-size:12px;padding:7px;gap:4px}footer{padding:5px 10px}#tip{font-size:12px}}
+</style>
+<main><section><header>
+<select aria-label="Map layer" id="mode"><option>Block designs</option><option>Residents</option><option>Primary jobs</option><option>Missing homes</option><option>Missing jobs</option><option>Design fit</option><option>Jobs gained</option></select>
+<label><input id="roads" type="checkbox" checked>Highways</label><label><input id="labels" type="checkbox" checked>Places</label>
+<div class="fill"></div><button id="minus" aria-label="Zoom out">−</button><button id="plus" aria-label="Zoom in">+</button><button id="reset">Reset</button></header>
+<div id="frame"><canvas aria-label="Map of 256 by 256 game tiles"></canvas><div hidden id="tip"></div></div>
+<footer><span id="key"></span><span>Scroll to zoom · Drag to move · Click to inspect</span></footer></section>
+<aside><div class="kicker">MEGABLOCK &nbsp; / &nbsp; PLACEMENT STUDY</div>
+<h1>Los Angeles 2019</h1>
+<label for="pass" class="muted">Compare placement rules</label>
+<select id="pass" style="width:100%;margin:5px 0 10px"><option>Revised · 17 designs</option><option>Revised · original 14 designs</option><option>First pass · original 14 designs</option></select>
+<label for="cut" class="muted">Keep a tile if either minimum is met</label>
+<select id="cut" style="width:100%;margin-top:5px"></select>
+<div id="stats"></div><p class="muted" id="help"></p>
+<div id="detail"></div>
+<div class="row"><h2>Highlight a design</h2><button id="all" style="font-size:12px;padding:2px 9px">Show all</button></div>
+<div id="legend"></div><hr>
+<small>Each square spans 768 m. North points toward the upper right. X and Y start at zero at the top left. Counts are rounded estimates. Selected totals precede template limits. Fit caps homes and jobs separately and scales residents with the homes that fit. Jobs can differ in sector.<br><br>
+<a href="https://www2.census.gov/geo/tiger/TIGER2024/TABBLOCK20/">2020 Census</a> · <a href="https://lehd.ces.census.gov/data/lodes/LODES8/ca/wac/">2019 LODES primary jobs</a> · <a href="https://hub.scag.ca.gov/datasets/ea9fda878c1947d2afac5142fd5cb658_0/about">SCAG 2019 land use</a><br>Motorway guides © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a></small>
+</aside></main>
+<script>
+const d=/*DATA*/;
+const el=id=>document.getElementById(id), canvas=document.querySelector('canvas'), ctx=canvas.getContext('2d'),img=new Image(),layer=document.createElement('canvas'),fmt=n=>Math.round(n).toLocaleString('en-US'),pct=(n,s)=>(100*n/s).toFixed(1)+'%';
+layer.width=layer.height=256;
+let zoom=1,cx=128,cy=128,scale,mapLeft,mapTop,w,h,drag,selected=-1,highlight=-1,m=0;
+const cut=el('cut'),tip=el('tip'),filters=d.trials.map(t=>t[0]),palette=['#e3cf83','#ec9954','#d4583d','#912d52','#401f33'];
+cut.innerHTML=filters.map(n=>'<option value="'+n+'">'+(n?n+' residents or '+n/2+' jobs':'Any residents or jobs')+(n===d.choice?'   ·   recommended':'')+'</option>').join('');
+cut.value=d.choice;
+const keep=(r)=>r[11]>=+cut.value;
+const pass=el('pass'), design=r=>keep(r)?r[[0,12,13][pass.selectedIndex]]:0;
+const added=(r,i)=>Math.min(d.J[i],r[3])-Math.min(d.J[r[13]],r[3]);
+const br=[[],[1,200,1000,2500,5000],[1,100,500,1500,5000],[1,25,100,250,500],[1,50,200,500,1500],[],[1,50,200,500,1500]];
+function update(){
+ m=el('mode').selectedIndex;
+ const variant=pass.selectedIndex,trial=filters.indexOf(+cut.value),first=d.previous[1][trial];
+ let t=[d.trials,...d.previous][variant][trial],counts=d.names.map(()=>0);
+ el('stats').innerHTML='<div class="row"><strong>'+fmt(t[2])+' blocks</strong><span>'+fmt(65536-t[2])+' empty</span></div><table><tr><th>Measure</th><th>Selected</th><th>Fit</th><th>Fit / all</th></tr>'+['Residents','Homes','Jobs'].map((s,i)=>'<tr><td>'+s+'</td><td>'+fmt(t[i+3])+'</td><td>'+fmt(t[i+6])+'</td><td>'+pct(t[i+6],d.total[i])+'</td></tr>').join('')+'</table>';
+ if(variant!==2)el('stats').innerHTML+='<p><b>+'+fmt(t[8]-first[8])+' jobs</b> vs first pass</p>';
+ let c=layer.getContext('2d');c.clearRect(0,0,256,256);
+ d.rows.forEach((r,k)=>{
+  let i=design(r);counts[i]++;
+  if(!i)return;
+  let col=d.colors[i];
+  if(m>0&&m!==5){
+   const value=[0,r[1],r[3],r[2]-d.H[i],r[3]-d.J[i],0,added(r,i)][m];
+   col=palette[br[m].filter(z=>value>=z).length-1]||'#c6d4cf';
+  }
+  if(m===5)col=r[variant?14:9]?'#8f2450':r[variant?15:10]?'#df8139':r[[8,16,17][variant]]?'#ddbb54':'#47998c';
+  c.globalAlpha=highlight<0||highlight===i?1:.13;
+  c.fillStyle=col;c.fillRect(k%256,k>>8,1,1);
+ });
+ const tag=(col,s)=>'<span><i style="background:'+col+'"></i>'+s+'</span>';
+ el('key').innerHTML=m===0?'768 m tiles   /   North ↗':m===5?['Close','Chosen shortfall','No close size','All too small'].map((s,i)=>tag(['#47998c','#ddbb54','#df8139','#8f2450'][i],s)).join(''):tag('#c6d4cf','<1')+br[m].map((v,i)=>tag(palette[i],fmt(v)+'+')).join('');
+ el('legend').innerHTML=d.names.slice(0,variant?15:d.names.length).map((s,i)=>i?'<button data-i="'+i+'" class="'+(highlight===i?'on':'')+'"><i style="background:'+d.colors[i]+'"></i>'+s+'<em>'+fmt(counts[i])+'</em></button>':'').join('');
+ el('help').textContent=m===5?'A shortfall exceeds both 20% and 50 homes or 100 jobs. No close size means every design falls short or leaves excessive spare capacity. All too small means every design falls short.':m===3||m===4?'Gap on selected tiles only. This compares local totals with the chosen design at full build.':m===1||m===2?'Estimated counts per selected tile before applying design limits.':'';
+ if(m===6)el('help').textContent='Additional primary jobs that fit on each tile compared with the first pass at the same cutoff.';
+ detail();draw()
+}
+function draw(){
+ if(!img.naturalWidth)return;
+ const q=window.devicePixelRatio||1;w=canvas.clientWidth;h=canvas.clientHeight;
+ canvas.width=w*q;canvas.height=h*q;ctx.scale(q,q);
+ scale=Math.min(w,h)*zoom/256;mapLeft=w/2-cx*scale;mapTop=h/2-cy*scale;
+ ctx.translate(mapLeft,mapTop);ctx.beginPath();ctx.rect(0,0,scale*256,scale*256);ctx.clip();
+ ctx.drawImage(img,0,0,scale*256,scale*256);ctx.imageSmoothingEnabled=false;
+ ctx.drawImage(layer,0,0,scale*256,scale*256);
+ if(scale>17){ctx.strokeStyle='#14344126';ctx.lineWidth=1;ctx.beginPath();for(let i=0;i<=256;i++){
+ ctx.moveTo(i*scale,0);ctx.lineTo(i*scale,256*scale);ctx.moveTo(0,i*scale);ctx.lineTo(256*scale,i*scale)}ctx.stroke()}
+ if(el('roads').checked){
+ ctx.beginPath();for(let [a,b] of d.roads){ctx.moveTo(a[0]*scale,a[1]*scale);ctx.lineTo(b[0]*scale,b[1]*scale)}
+ ctx.strokeStyle='#ffffffaa';ctx.lineWidth=1.6+zoom*.17;ctx.stroke();ctx.strokeStyle='#122f40bb';ctx.lineWidth=.85+zoom*.09;ctx.stroke()}
+ if(el('labels').checked){
+ ctx.lineJoin='round';ctx.textBaseline='middle';
+ for(let [s,x,y,side] of d.places){
+ if(zoom<1.6&&w<680&&['Burbank','San Fernando','Malibu','Pasadena','Oxnard','Ontario'].includes(s))continue;
+ ctx.font='bold '+(s==='Los Angeles'?15:12)+'px Segoe UI,sans-serif';ctx.textAlign=side===1?'left':'right';
+ ctx.strokeStyle='#faf9f4';ctx.lineWidth=3;ctx.fillStyle='#172c37';
+ ctx.beginPath();ctx.arc(x*scale,y*scale,2.4,0,7);ctx.stroke();ctx.fill();
+ ctx.strokeText(s,x*scale+side*6,y*scale);ctx.fillText(s,x*scale+side*6,y*scale)}}
+ if(selected>=0){for(let [width,col] of [[4,'white'],[2,'#0f2430']]){ctx.lineWidth=width;ctx.strokeStyle=col;ctx.strokeRect(selected%256*scale,(selected>>8)*scale,scale,scale)}}
+}
+function detail(){
+ const r=d.rows[selected],box=el('detail');
+ if(!r){box.innerHTML='<b>Inspect a tile</b><p>Click a square to compare local estimates with the proposed design. Use the layer menu to find housing and job gaps.</p><small>Changing the cutoff only updates this preview.</small>';return}
+ let i=design(r);
+ box.innerHTML='<div class="row"><b>'+d.names[i]+'</b><small>X '+selected%256+' · Y '+(selected>>8)+'</small></div><p>'+fmt(r[1])+' residents</p><table><tr><th></th><th>Local</th><th>Capacity</th><th>Gap</th></tr>'+['Homes','Jobs'].map((s,j)=>{let cap=j?d.J[i]:d.H[i];return '<tr><td>'+s+'</td><td>'+fmt(r[j+2])+'</td><td>'+fmt(cap)+'</td><td>'+fmt(Math.max(0,r[j+2]-cap))+'</td></tr>'}).join('')+'</table><small>'+['Office','Retail','Industry','Services'].map((s,k)=>s+' '+fmt(r[4+k])).join(' · ')+'</small>';
+ if(i&&i!==r[13])box.innerHTML+='<p>From '+d.names[r[13]]+' · <b>+'+fmt(added(r,i))+' jobs</b></p>';
+}
+function changeZoom(f,x=w/2,y=h/2){
+ const z=Math.max(1,Math.min(32,zoom*f));
+ cx+=(x-w/2)/scale*(1-zoom/z);cy+=(y-h/2)/scale*(1-zoom/z);
+ zoom=z;if(zoom===1)cx=cy=128;clamp();draw()
+}
+function clamp(){cx=Math.max(0,Math.min(256,cx));cy=Math.max(0,Math.min(256,cy))}
+function index(e){let x=Math.floor((e.offsetX-mapLeft)/scale),y=Math.floor((e.offsetY-mapTop)/scale);return x<0||x>=256||y<0||y>=256?-1:y*256+x}
+canvas.onwheel=e=>{e.preventDefault();tip.hidden=true;changeZoom(Math.exp(-e.deltaY*.0016),e.offsetX,e.offsetY)};
+canvas.onpointerdown=e=>{tip.hidden=true;drag=[e.offsetX,e.offsetY,cx,cy];canvas.setPointerCapture(e.pointerId)};
+canvas.onpointermove=e=>{
+ const x=e.offsetX,y=e.offsetY;
+ if(drag){cx=drag[2]+(drag[0]-x)/scale;cy=drag[3]+(drag[1]-y)/scale;clamp();draw();return}
+ const k=index(e),r=d.rows[k];tip.hidden=!r;if(!r)return;
+ tip.innerHTML='<strong style="font-size:14px">'+d.names[design(r)]+'</strong> · '+k%256+', '+(k>>8)+'<br>'+fmt(r[1])+' residents · '+fmt(r[3])+' jobs';
+ tip.style.left=Math.max(0,Math.min(w-tip.offsetWidth-5,x+15))+'px';tip.style.top=Math.max(0,Math.min(h-tip.offsetHeight-5,y+16))+'px'
+};
+canvas.onpointerup=e=>{if(drag&&Math.hypot(e.offsetX-drag[0],e.offsetY-drag[1])<4){selected=index(e);detail();draw()}drag=null};
+canvas.onpointercancel=()=>drag=null;canvas.onpointerleave=()=>tip.hidden=true;
+el('plus').onclick=()=>changeZoom(1.7);el('minus').onclick=()=>changeZoom(1/1.7);
+el('reset').onclick=()=>{zoom=1;cx=cy=128;selected=highlight=-1;pass.selectedIndex=el('mode').selectedIndex=0;cut.value=d.choice;el('roads').checked=el('labels').checked=true;update()};
+pass.onchange=()=>{highlight=-1;update()};
+el('legend').onclick=e=>{let b=e.target.closest('button');if(b){highlight=highlight===+b.dataset.i?-1:+b.dataset.i;update()}};
+el('all').onclick=()=>{highlight=-1;update()};
+el('roads').onchange=el('labels').onchange=draw;cut.onchange=el('mode').onchange=update;
+img.onload=update;img.src='data:image/png;base64,'+d.base;new ResizeObserver(draw).observe(el('frame'));
+</script></html>

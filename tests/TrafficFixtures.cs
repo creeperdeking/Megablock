@@ -2,33 +2,6 @@ namespace Megablock.Tests;
 
 internal static class TrafficFixtures
 {
-    internal static TrafficDemandResult Quiet(BoulevardGraph graph, int blocks)
-    {
-        var parcels = new TrafficParcel[blocks];
-        for (var index = 0; index < blocks; index++)
-            parcels[index] = new TrafficParcel(index, 0, 1, 1, 0, 0, 0);
-        return Solve(graph, parcels, Open());
-    }
-
-    private static TrafficDemandResult Solve(BoulevardGraph graph, TrafficParcel[] parcels, TrafficSettings settings) =>
-        TrafficDemand.Solve(graph, parcels, settings);
-
-    private static TrafficSettings Open() => new()
-    {
-        EmployedResidentPercent = 100,
-        WorkplaceAttendancePercent = 100,
-        ShoppingVisitsPercent = 0,
-        WorkCarModePercent = 100,
-        ShoppingCarModePercent = 100,
-        WorkOccupantsPerVehicle = 1,
-        ShoppingOccupantsPerVehicle = 1,
-        TauWorkSeconds = 100000,
-        TauShopSeconds = 100000,
-    };
-
-    private static TrafficParcel Parcel(int x, double population, double jobs) =>
-        new(x, 0, 1, 1, population, jobs, 0);
-
     internal static BoulevardGraph Diamond(bool equal, bool blockFirst = false)
     {
         var edges = new List<(int, int, double, double, double)>();

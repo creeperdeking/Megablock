@@ -1,3 +1,4 @@
+using P = Megablock.SimulationParameters;
 namespace Megablock;
 
 /// <summary>
@@ -6,6 +7,7 @@ namespace Megablock;
 /// </summary>
 internal sealed class AccessRoutes
 {
+    private const double TieSeconds = P.Solver.TieSeconds;
     private sealed record Policy(int[] Order, int[] Offset, int[] Edge, double[] Share);
     private readonly Policy[] _policies;
     private readonly int _nodes;
@@ -78,8 +80,10 @@ internal sealed class AccessRoutes
                 var edge = graph.Links[outgoing[t]];
                 var a = graph.Nodes[edge.From];
                 var b = graph.Nodes[edge.To];
-                var kind = IntersectionModel.Classify(approach.Heading,
-                    Math.Atan2(b.YCells - a.YCells, b.XCells - a.XCells));
+                // A virtual ramp has no map heading. Use the existing through/right
+                // phase on the boulevard rather than inferring a turn from (0,0).
+                var kind = edge.Kind == RoadKind.Ramp ? TurnKind.Right :
+                    IntersectionModel.Classify(approach.Heading, Math.Atan2(b.YCells - a.YCells, b.XCells - a.XCells));
                 gates[t] = kind is TurnKind.Left or TurnKind.UTurn ? Left(link) : Through(link);
             }
         }
@@ -94,7 +98,7 @@ internal sealed class AccessRoutes
     private Policy Compile(int destination, double[][]? outward, double[][]? homeward)
     {
         var g = Graph;
-        var search = g.Route(destination, towardOrigin: true, openOnly: true);
+        var search = g.Route(destination, towardOrigin: true);
         var distance = search.Distance;
         if (outward != null && homeward != null)
             for (int h = 0; h < g.Gates.Length; h++)
@@ -112,7 +116,7 @@ internal sealed class AccessRoutes
         {
             var edge = g.Links[l];
             return edge.CapacityPerHour > 0 && distance[edge.To] < distance[i] &&
-                Math.Abs(distance[i] - (edge.TimeSeconds + distance[edge.To])) <= DestinationRouting.TieSeconds;
+                Math.Abs(distance[i] - (edge.TimeSeconds + distance[edge.To])) <= TieSeconds;
         }
 
         // Counts of equal shortest suffixes also give the probabilities for
@@ -136,7 +140,7 @@ internal sealed class AccessRoutes
             foreach (int i in g.Gates[h].AccessNodes) best[h] = Math.Min(best[h], distance[i]);
             if (!double.IsFinite(best[h])) continue;
             foreach (int i in g.Gates[h].AccessNodes)
-                if (distance[i] <= best[h] + DestinationRouting.TieSeconds)
+                if (distance[i] <= best[h] + TieSeconds)
                 {
                     offset[_nodes+h+1]++;
                     ways[_nodes+h] += ways[i];
@@ -161,7 +165,7 @@ internal sealed class AccessRoutes
             int p = offset[_nodes+h];
             foreach (int i in g.Gates[h].AccessNodes)
             {
-                if (distance[i] > best[h] + DestinationRouting.TieSeconds) continue;
+                if (distance[i] > best[h] + TieSeconds) continue;
                 edge[p] = i;
                 share[p++] = ways[i] / ways[_nodes+h];
             }
@@ -180,7 +184,7 @@ internal sealed class AccessRoutes
     {
         matches ??= free.Limited;
         int count = _policies.Length;
-        var shopping = retail?.ByOrigin;
+        var shopping = retail?.RoadTrips ?? retail?.ByOrigin;
         double unmet = retail?.Unserved ?? 0;
         if (shopping == null)
         {
@@ -267,22 +271,86 @@ internal sealed class AccessRoutes
         a.ShopBack += b.ShopBack * fraction;
     }
 
+    // A shop visit uses both directions. The estimator splits demand over
+    // equal shortest paths, so the common OD grant must fit every used suffix.
+    internal void ShoppingGrants(double[] grants,(int Destination,double Visits)[][] trips,
+        double[][] ratios,CancellationToken token)
+    {
+        var incoming=new List<(int Home,int Slot)>?[_policies.Length];
+        for (int h=0;h<trips.Length;h++)
+        for (int k=0;k<trips[h].Length;k++)
+        {
+            int j=trips[h][k].Destination;
+            if (j!=h) (incoming[j]??=new()).Add((h,k));
+            ratios[h][k]=1;
+        }
+        var room=new double[_nodes];
+        for (int d=0;d<_policies.Length;d++)
+        {
+            token.ThrowIfCancellationRequested();
+            if (incoming[d]==null && trips[d].Length==0) continue;
+            var (order,offset,edges,_) = _policies[d];
+            foreach (int i in order)
+            {
+                double share=1;
+                for (int p=offset[i];p<offset[i+1];p++)
+                {
+                    int l=edges[p], next=Graph.Links[l].To;
+                    share=Math.Min(share,Math.Min(grants[l],room[next]));
+                    if (_turnGate[l] is { } gates)
+                        for (int q=offset[next];q<offset[next+1];q++)
+                            share=Math.Min(share,grants[gates[_turnSlot[edges[q]]]]);
+                }
+                room[i]=share;
+            }
+            double Grant(int origin)
+            {
+                int row=_nodes+origin;
+                double available=1;
+                for (int p=offset[row];p<offset[row+1];p++)
+                    available=Math.Min(available,room[edges[p]]);
+                return available;
+            }
+            if (incoming[d] is {} arrivals)
+                foreach (var (h,k) in arrivals) ratios[h][k]=Math.Min(ratios[h][k],Grant(h));
+            for (int k=0;k<trips[d].Length;k++)
+                ratios[d][k]=Math.Min(ratios[d][k],Grant(trips[d][k].Destination));
+        }
+    }
+
+    // Preserve the free-flow lower bounds for departure screening and route reuse.
+    internal static (double[][] Out,double[][] Back) InitialCosts(WorkAccess free,bool shopping,CancellationToken token)
+    {
+        int n=free.Parcels.Length;
+        var a=new double[n][];
+        var b=new double[n][];
+        for (int h=0;h<n;h++)
+        {
+            token.ThrowIfCancellationRequested();
+            a[h]=(double[])free.Outward[h].Clone();
+            b[h]=(double[])free.Homeward[h].Clone();
+            if (free.Parcels[h].Parking==null) continue;
+            for (int j=0;j<n;j++)
+            {
+                var price=BlockParking.Costs(free.Parcels[h].Parking,free.Parcels[j].Parking,shopping);
+                a[h][j]+=price.Out;
+                b[h][j]+=price.Back;
+            }
+        }
+        return (a,b);
+    }
+
     // Opposite sweep to the flow assignment. Average over all legal shortest
     // paths including empty OD pairs. Retain the incoming link for turn costs.
     public (double[][] Out, double[][] Back) Costs(WorkAccess free, GateDelay[] delays, CancellationToken token,
-        CongestionPrices? prices = null)
+        CongestionPrices? prices = null,bool shopping=false)
     {
         int n = _policies.Length;
-        var outTime = new double[n][];
-        var backTime = new double[n][];
+        var (outTime,backTime)=InitialCosts(free,shopping,token);
         var sums = new GateDelay[_nodes];
         var charges = prices == null ? null : new GateDelay[_nodes];
-        for (int h = 0; h < n; h++)
-        {
-            outTime[h] = (double[])free.Outward[h].Clone();
-            backTime[h] = (double[])free.Homeward[h].Clone();
-            if (prices != null) Array.Clear(prices.ByHome[h]);
-        }
+        if (prices!=null)
+            for (int h=0;h<n;h++) Array.Clear(prices.ByHome[h]);
         for (int d = 0; d < n; d++)
         {
             token.ThrowIfCancellationRequested();

@@ -159,7 +159,7 @@ public class TurnTests
         TemplateMath.RecomputeAll(s.Library);
         var full = BlockStock.Full(block.Stats,1866);
         Assert.True(full.ZonedHomes > 0);
-        Assert.Equal(full.Residents / 2.5,full.ZonedHomes!.Value,3);
+        Assert.Equal(HouseholdMix.Estimate(PopulationStructure.Seed(1866)!,full.Residents).Homes,full.ZonedHomes!.Value,6);
         var part = full.SetShares(.5,.4,0,0);
         Assert.Equal(.5*full.ZonedHomes.Value,part.BuiltHomes!.Value,6);
         Assert.Equal(.2*full.ZonedHomes.Value,part.OccupiedHomes!.Value,6);
@@ -221,7 +221,7 @@ public class TurnTests
             double total = clock.Elapsed.TotalSeconds;
             long bytes = GC.GetAllocatedBytesForCurrentThread()-start;
             var c = result.Plan.Congestion!;
-            var summary = new { hash, name, run, blocks = city.Placements.Count, solve, total, bytes,
+            var summary = new { hash, name, run, Parameters=(object?)result.Parameters ?? TrafficStudy.Inputs(city.Traffic), blocks = city.Placements.Count, solve, total, bytes,
                 peak = Process.GetCurrentProcess().PeakWorkingSet64, result.PreparationSeconds, result.Settled,
                 result.ReusedRoutes, result.Warm, c.Periods, c.SpillbackRisks, c.Deferred, c.UnmetShopping,
                 result.Rounds };

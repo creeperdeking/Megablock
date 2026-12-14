@@ -26,6 +26,16 @@ public static class Program
         Save(output, "10-cross-vertical", ppc, Stroke(size, (8, 1, 8, 14, 2), (1, 1, 14, 14, 2)));
         SaveZoom(output, "10-zoom", ppc, Stroke(size, (8, 1, 8, 14, 2), (1, 1, 14, 14, 2)), 6, 5, 13, 12);
         Save(output, "11-cross-vertical-one", ppc, Stroke(size, (8, 1, 8, 14, 1), (1, 1, 14, 14, 1)));
+        SaveDressed(output, "13-elbow-sidewalk", ppc, Stroke(size, (2, 2, 10, 10, 2), (10, 10, 10, 15, 2)));
+        SaveDressed(output, "14-tee-sidewalk", ppc, Stroke(size, (8, 1, 8, 15, 2), (1, 1, 8, 8, 2)));
+        SaveDressed(output, "15-cross-sidewalk", ppc, Stroke(size, (1, 8, 15, 8, 2), (1, 1, 15, 15, 2)));
+        SaveDressed(output, "16-other-diagonal", ppc, Stroke(size, (1, 8, 15, 8, 2), (1, 15, 15, 1, 2)));
+        SaveDressed(output, "17-wide-stem", ppc, Stroke(size, (1, 8, 15, 8, 1), (2, 2, 8, 8, 2)));
+        SaveDressed(output, "18-square", ppc, Stroke(size, (1, 8, 15, 8, 2), (8, 1, 8, 15, 2)));
+        SaveDressed(output, "19-stub-elbow", ppc, Stroke(size, (1, 2, 15, 2, 2), (6, 2, 6, 8, 2), (6, 8, 2, 12, 2), (10, 2, 10, 8, 2), (10, 8, 14, 12, 2)));
+        SaveDressed(output, "20-elbow-gap", 28, Stroke(14, (5, 1, 5, 7, 2), (5, 7, 12, 13, 2)));
+        SaveDressed(output, "21-fork", ppc, Stroke(size, (8, 8, 8, 15, 2), (8, 8, 1, 1, 2), (8, 8, 15, 1, 2)));
+        Save(output, "22-fork-wide", 24, Stroke(20, (10, 10, 10, 19, 2), (10, 10, 1, 1, 2), (10, 10, 19, 1, 2)));
         var zoned = ZonedDiagonal(size);
         Save(output, "12-zone-edge", ppc, zoned);
         SavePixels(output, "12-zone-pixels", 4, zoned, 2, 0, 10, 8);
@@ -120,6 +130,21 @@ public static class Program
         }
 
         File.WriteAllText(Path.Combine(directory, name + ".txt"), string.Join(Environment.NewLine, lines));
+    }
+
+    private static void SaveDressed(string directory, string name, int pixelsPerCell, BlockTemplate block)
+    {
+        var dressed = new BlockTemplate(block.Id, block.Name, block.Width, block.Height);
+        foreach (var road in block.Roads)
+            dressed.AddRoad(road with { DesignId = "walk" });
+        var library = new TemplateLibrary();
+        library.Add(dressed);
+        var sidewalks = new Dictionary<string, SidewalkDepth> { ["walk"] = new(0.55f, 0.55f) };
+        var pixels = TemplateImage.Bake(dressed, library, pixelsPerCell, sidewalks: sidewalks);
+        DrawGrid(pixels, dressed.Width * pixelsPerCell, dressed.Height * pixelsPerCell, pixelsPerCell);
+        var path = Path.Combine(directory, name + ".png");
+        Png.Write(path, pixels, dressed.Width * pixelsPerCell, dressed.Height * pixelsPerCell);
+        Console.WriteLine(path);
     }
 
     private static void Save(string directory, string name, int pixelsPerCell, BlockTemplate block)

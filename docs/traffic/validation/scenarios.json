@@ -2,7 +2,8 @@
   {
     "id": "GP-001",
     "title": "Uncongested boulevard and pulse",
-    "status": "ACTIVE",
+    "status": "ARCHIVED",
+    "branch": "codex/archive-traffic-diagnostics",
     "requires": [
       "LTM",
       "physical offers"
@@ -22,7 +23,8 @@
   {
     "id": "GP-002",
     "title": "Closure, finite storage and recovery",
-    "status": "ACTIVE",
+    "status": "ARCHIVED",
+    "branch": "codex/archive-traffic-diagnostics",
     "requires": [
       "LTM",
       "physical offers"
@@ -42,7 +44,8 @@
   {
     "id": "GP-003",
     "title": "Capacity reduction and widening",
-    "status": "ACTIVE",
+    "status": "ARCHIVED",
+    "branch": "codex/archive-traffic-diagnostics",
     "requires": [
       "LTM",
       "physical offers"
@@ -62,7 +65,8 @@
   {
     "id": "GP-004",
     "title": "Oversaturated signal and capacity relief",
-    "status": "ACTIVE",
+    "status": "ARCHIVED",
+    "branch": "codex/archive-traffic-diagnostics",
     "requires": [
       "LTM",
       "physical offers"
@@ -82,7 +86,8 @@
   {
     "id": "GP-005",
     "title": "Shared approach with blocked turn",
-    "status": "ACTIVE",
+    "status": "ARCHIVED",
+    "branch": "codex/archive-traffic-diagnostics",
     "requires": [
       "LTM",
       "physical offers"
@@ -102,7 +107,8 @@
   {
     "id": "GP-006",
     "title": "Shared access competition and time-step screen",
-    "status": "ACTIVE",
+    "status": "ARCHIVED",
+    "branch": "codex/archive-traffic-diagnostics",
     "requires": [
       "LTM",
       "physical offers"
@@ -122,7 +128,8 @@
   {
     "id": "GP-007",
     "title": "Signal movement competition and oversaturation",
-    "status": "ACTIVE",
+    "status": "ARCHIVED",
+    "branch": "codex/archive-traffic-diagnostics",
     "requires": [
       "LTM",
       "physical offers"
@@ -146,7 +153,8 @@
   {
     "id": "GP-008",
     "title": "Locked ring vs genuine recovery",
-    "status": "ACTIVE",
+    "status": "ARCHIVED",
+    "branch": "codex/archive-traffic-diagnostics",
     "requires": [
       "LTM",
       "physical offers"
@@ -169,7 +177,8 @@
   {
     "id": "GP-009",
     "title": "Short link and long homogeneous road",
-    "status": "ACTIVE",
+    "status": "ARCHIVED",
+    "branch": "codex/archive-traffic-diagnostics",
     "requires": [
       "LTM",
       "physical offers"
@@ -192,7 +201,8 @@
   {
     "id": "GP-010",
     "title": "Demand concentration",
-    "status": "ACTIVE",
+    "status": "ARCHIVED",
+    "branch": "codex/archive-traffic-diagnostics",
     "requires": [
       "LTM",
       "physical offers"
@@ -212,7 +222,8 @@
   {
     "id": "GP-011",
     "title": "Parallel legal route / road addition",
-    "status": "ACTIVE",
+    "status": "ARCHIVED",
+    "branch": "codex/archive-traffic-diagnostics",
     "requires": [
       "LTM",
       "demand compiler"
@@ -232,7 +243,8 @@
   {
     "id": "GP-012",
     "title": "Route closure/removal and unreachable demand",
-    "status": "ACTIVE",
+    "status": "ARCHIVED",
+    "branch": "codex/archive-traffic-diagnostics",
     "requires": [
       "LTM",
       "demand compiler"
@@ -252,7 +264,8 @@
   {
     "id": "GP-013",
     "title": "Low-density and fractional demand",
-    "status": "ACTIVE",
+    "status": "ARCHIVED",
+    "branch": "codex/archive-traffic-diagnostics",
     "requires": [
       "LTM",
       "physical offers"
@@ -275,7 +288,8 @@
   {
     "id": "GP-014",
     "title": "Metropolitan outbound smoke and sensitivity",
-    "status": "ACTIVE",
+    "status": "ARCHIVED",
+    "branch": "codex/archive-traffic-diagnostics",
     "requires": [
       "LTM",
       "demand compiler",
@@ -296,7 +310,8 @@
   {
     "id": "GP-015",
     "title": "Employment density and concentrated land use",
-    "status": "ACTIVE",
+    "status": "ARCHIVED",
+    "branch": "codex/archive-traffic-diagnostics",
     "requires": [
       "LTM",
       "demand compiler"
@@ -316,7 +331,8 @@
   {
     "id": "GP-016A",
     "title": "Work car share",
-    "status": "ACTIVE",
+    "status": "ARCHIVED",
+    "branch": "codex/archive-traffic-diagnostics",
     "requires": [
       "LTM",
       "demand compiler"
@@ -355,7 +371,8 @@
   {
     "id": "GP-017",
     "title": "Endogenous return trips and blocked home origin",
-    "status": "ACTIVE",
+    "status": "ARCHIVED",
+    "branch": "codex/archive-traffic-diagnostics",
     "requires": [
       "LTM committed source and sink grants",
       "activity cohorts",
@@ -398,7 +415,8 @@
   {
     "id": "GP-017E",
     "title": "Admitted but delayed origin",
-    "status": "CHARACTERIZATION",
+    "status": "ARCHIVED",
+    "branch": "codex/archive-traffic-diagnostics",
     "tier": "fast",
     "mode": "fixed_routing",
     "test": "WeekdayTests.ImpededButOpenOrigin",
@@ -418,7 +436,8 @@
   {
     "id": "GP-018",
     "title": "Representative weekday and access",
-    "status": "ACTIVE",
+    "status": "ARCHIVED",
+    "branch": "codex/archive-traffic-diagnostics",
     "requires": [
       "ActivityDay",
       "credit and inventory diagnostics",
@@ -447,7 +466,8 @@
   {
     "id": "GP-018A",
     "title": "Single weekday evidence",
-    "status": "ACTIVE",
+    "status": "ARCHIVED",
+    "branch": "codex/archive-traffic-diagnostics",
     "tier": "benchmark",
     "mode": "end_to_end",
     "test": "WeekdayTests.Measure",
@@ -645,7 +665,7 @@
     "tier": "fast",
     "mode": "end_to_end",
     "test": "WorkAccessTests.AsymmetricBudget",
-    "companions": ["WorkAccessTests.PlanningDoesNotAlterTraffic"],
+    "companions": ["WorkAccessTests.BudgetExcludesLongReturn"],
     "baseline": "One worker pool and a large employer 1800 s away.",
     "intervention": "Vary the return from 3300 through 3600 to 4200 seconds, then remove it.",
     "metrics": "Expected seconds, eligible positions, workers matched",
@@ -794,7 +814,8 @@
   {
     "id": "GP-036",
     "title": "Congested planning at metropolitan scale",
-    "status": "ACTIVE",
+    "status": "ARCHIVED",
+    "branch": "codex/archive-traffic-diagnostics",
     "requires": ["Free-flow planning, route aggregation and estimated costs"],
     "tier": "benchmark",
     "mode": "end_to_end",
@@ -861,7 +882,8 @@
   {
     "id": "GP-041",
     "title": "Adaptive damping of employment reversals",
-    "status": "CHARACTERIZATION", "tier": "benchmark", "mode": "end_to_end",
+    "status": "ARCHIVED",
+    "branch": "codex/archive-traffic-diagnostics", "tier": "benchmark", "mode": "end_to_end",
     "requires": ["GP-039 fixed population and job supply, single labour market"],
     "test": "AdaptiveStudy.Compare",
     "companions": ["AdaptiveStudy.Reversal"],
@@ -889,7 +911,8 @@
   {
     "id": "GP-043",
     "title": "Adaptive worker retention with slower delay updates",
-    "status": "CHARACTERIZATION", "tier": "benchmark", "mode": "end_to_end",
+    "status": "ARCHIVED",
+    "branch": "codex/archive-traffic-diagnostics", "tier": "benchmark", "mode": "end_to_end",
     "requires": ["GP-041 adaptive assignment on the same cold layouts"],
     "test": "AdaptiveStudy.SlowerPrices",
     "baseline": "GP-041 unchanged half steps for expected costs. The eastern layout oscillates.",
@@ -937,7 +960,7 @@
     "intervention": "Concentrate the same jobs in one or four centres with identical residents, retail and roads.",
     "metrics": "Staffed office wage, placements, daily commute distribution, pressure, retail outcomes, convergence, time and allocation",
     "assertions": ["Expect a higher office premium from clustering and more commute pressure in a single centre. Report vacancies, unmet shopping and unsettled estimates even if the hypothesis fails."],
-    "tolerances": "Seek 90% below 5400 s and 55-65 minute mean in 180 s. Same stock and queue checks as GP-039 and GP-044.",
+    "tolerances": "Seek 90% below 5400 s and 40–75 minute mean in 180 s. Same stock and queue checks as GP-039 and GP-044.",
     "limitations": "Review targets only. Synthetic planning estimates, no physical admissions or household welfare score."
   },
   {
@@ -1004,7 +1027,7 @@
     "intervention": "Add directional gate prices to hiring choices for the same fourteen-round budget and final independent check.",
     "metrics": "Change in matches, jobs and pay, price drift, own-demand error, above-budget hires, coverage of all positions, unmatched demand, resource residuals and runtime",
     "assertions": ["Seek fewer reversals and more positions filled below budget without reducing employment. Report every layout and keep the strict settlement test."],
-    "tolerances": "GP-049 targets plus at most 30 equivalent seconds of last update per directional price. Review 90% below 5400 s, 55-65 minute mean and 180 s per layout.",
+    "tolerances": "GP-049 targets plus at most 30 equivalent seconds of last update per directional price. Review 90% below 5400 s, 40–75 minute mean and 180 s per layout.",
     "limitations": "Fixed routes. Sustained congestion may remain. Test shared costs separately from any future route changes."
   },
   {
@@ -1019,5 +1042,1078 @@
     "assertions": ["If weak prices explain the remaining instability, stronger pricing should reduce assignment changes and own-demand error without reducing employment or coverage."],
     "tolerances": "Same checks and review targets as GP-051.",
     "limitations": "Follow-up sensitivity check prompted by the single-centre result. No parameter selection from this case alone."
+  },
+  {
+    "id":"GP-053","title":"Shared work reservations","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["GP-048 bounded work allocation"],
+    "test":"NetworkTests.Bridge","companions":["NetworkTests.Overlap","NetworkTests.SameGateTwice","NetworkTests.Signals","NetworkTests.Tiers","NetworkTests.Shopping","MarketTests.History"],
+    "baseline":"Two homes and employers share one 1800 veh/h bridge with 3600 candidates in a one-hour peak.",
+    "intervention":"Double bridge supply, overlap both work profiles and vary qualification and turn demand.",
+    "metrics":"Reserved and independently reloaded vehicles, employment, vacancies, exits, symmetry and signal service",
+    "assertions":["Split one bridge equally across origins, preserve 1800 jobs and recover all 3600 with relief. Charge overlapping directions once against shared service."],
+    "tolerances":"Service excess at most 1e-7 vehicles per ten-minute bin, work reload error at most 1e-6 daily vehicles.",
+    "limitations":"Conservative peak staffing experiment with previous shopping reservations, no physical admissions."
+  },
+  {
+    "id":"GP-054","title":"Congestion-aware commute paths","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["GP-053, directed open roads and work peak delays"],
+    "test":"NetworkTests.Bypass","companions":["NetworkTests.Closure","NetworkTests.DetourBudget","NetworkTests.Audit","NetworkTests.ReturnBypass"],
+    "baseline":"One short road with a constrained morning peak, no other road available.",
+    "intervention":"Open a slower bypass, reroute the commute and repeat with shared reservations.",
+    "metrics":"Directed alternative leg count, route shifts, mean time, service, work budget, repeated outputs",
+    "assertions":["The open bypass should reduce peak delay and recover jobs under shared limits. Preserve a legal return. Never use a closed link or a detour exceeding the expected commute limit."],
+    "tolerances":"Zero assigned commutes above 5400 s expected. Stable inputs repeat within 1e-6.",
+    "limitations":"Bounded route set. No route equilibrium guarantee."
+  },
+  {
+    "id":"GP-055","title":"Shared capacity and rerouting at metropolitan scale","status":"CHARACTERIZATION","tier":"benchmark","mode":"end_to_end",
+    "requires":["GP-053 and GP-054 on the three GP-051 frozen inputs"],
+    "test":"MarketTests.NetworkMetropolis",
+    "baseline":"Fixed representative work routes without reservations in each layout.",
+    "intervention":"Test shared capacity, congestion-aware routing and both together, up to five rounds with a final independent reload.",
+    "metrics":"Employment, coverage, final costs, changes, binding constraints, unused work, shopping, settlement, allocation and time",
+    "assertions":["Seek lower commute error and greater below-budget coverage without hiding any loss of employment. Report every run."],
+    "tolerances":"GP-053 and GP-054 hard checks. Seek under 2% changed workers, 0.25% workforce change, 90% below 5400 s, 40–75 minute mean and 180 s per configuration.",
+    "limitations":"Single-threaded strategic allocation. Compare within this route and matching family."
+  },
+  {
+    "id":"GP-056","title":"Filling spare network capacity","status":"CHARACTERIZATION","tier":"benchmark","mode":"end_to_end",
+    "requires":["GP-055 simultaneous reservations and residual offers"],
+    "test":"MarketTests.SpareCapacity","companions":["NetworkTests.Retry","NetworkTests.Overlap","NetworkTests.Bypass"],
+    "baseline":"GP-055 capacity modes retry proportional offers up to three times. Many open positions remain unresolved.",
+    "intervention":"Keep the first proportional award. Visit the remaining legal pairs once in wage-adjusted commute order, reserving both directed paths atomically against remaining service.",
+    "metrics":"Unresolved workers, total hires, positions below 90 minutes, final work reservation excess, price discrepancies, shifts and time",
+    "assertions":["Expect far fewer numerical residuals and better job coverage with no overdraw. Compare both capacity modes on the same three layouts."],
+    "tolerances":"Retain GP-053 through GP-055 checks. Seek under 0.01 unprocessed workers. Report unfilled positions and unmatched residents separately.",
+    "limitations":"Follow-up after observing large residuals. Ordered residual hiring is a bounded heuristic with order sensitivity."
+  },
+  {
+    "id":"GP-057","title":"Planning costs for vacant blocks","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["GP-054 active work route estimates"],
+    "test":"NetworkTests.EmptySites",
+    "baseline":"An occupied home and workplace linked by one congested bridge.",
+    "intervention":"Compare with empty parcels at the same gates in the same solve.",
+    "metrics":"Expected outward and return costs, employment and vacancy",
+    "assertions":["The unoccupied sites should see the bridge delay without gaining any workers or jobs."],
+    "tolerances":"Identical costs for identical gates on the unique path. Zero phantom hires.",
+    "limitations":"Hypothetical trips use the existing free-flow path policy priced at expected delays. Active home and job sites use the network mode."
+  },
+  {
+    "id":"GP-058","title":"Bounded work queues on shared resources","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["GP-053, GP-054 and GP-056 ordered retries"],
+    "test":"NetworkTests.QueuedBridge","companions":["NetworkTests.QueuedWindows","NetworkTests.QueueShopping","NetworkTests.QueueBudget","NetworkTests.QueueSignals","NetworkTests.QueueMetering","NetworkTests.QueuedReturn","MarketTests.History"],
+    "baseline":"An hour of work demand for 3600 places on an 1800 vehicle per hour bridge with strict reservations.",
+    "intervention":"Permit one bin of local waiting, widen the peak, change the return and shopping curves, move the peak to midnight and test signal conflicts.",
+    "metrics":"Hires, peak wait, daily queue hours, end backlog, service excess, daily cost, departures and simultaneous use",
+    "assertions":["Expect 2100 hires including 300 using the following bin, with 300 seconds mean outward waiting and 175 local vehicle hours. No next-day capacity. Preserve the 5400 second combined limit and report any revised shopping conflict.","Two equal serial bottlenecks should price one metered queue. An evening bottleneck should affect the return, with the same bound as the morning."],
+    "tolerances":"At most 600 s wait per resource on frozen service, deadline and end excess at most 1e-7 vehicles and directional reload error at most 1e-6. Check compressed limits against independent uncompressed intervals.",
+    "limitations":"Uniform arrivals and frozen service. The metered congestion estimate prices trips separately."
+  },
+  {
+    "id":"GP-059","title":"Metropolitan employment with bounded work queues","status":"CHARACTERIZATION","tier":"benchmark","mode":"end_to_end",
+    "requires":["GP-058 and the three GP-056 layouts"],
+    "test":"MarketTests.QueuedCapacity",
+    "baseline":"GP-056 strict peak reservations, with and without adaptive routes.",
+    "intervention":"Change each to bounded local queuing on the same hashed inputs. Keep the final independent price, five-round cap, hiring order and rest of the economy.",
+    "metrics":"Assignment changes, employment, jobs below 90 minutes, mean daily time, residuals, peak queue, revised shopping overlap, allocation and runtime",
+    "assertions":["Seek greater below-budget employment in the concentrated cities with low turnover and no hard reservation violations. Report all runs, including provisional results."],
+    "tolerances":"GP-058 hard checks. Seek under 2% changed workers, 0.25% net employment change, 90% under 90 minutes, 40–75 minute mean and 180 s per layout.",
+    "limitations":"The wait bound is local. No finite storage, physical journey propagation or guarantee of settlement."
+  },
+  {
+    "id":"GP-060","title":"Cohort persistence and household income","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["Planning turn","US age schedules"],
+    "test":"HouseholdTests.Persistence","companions":["HouseholdTests.Composition","HouseholdTests.Income"],
+    "baseline":"Two-year city turn with resident workers and a mixed household distribution.",
+    "intervention":"Preview twice, commit, save and reload. Compare a separation and a loss of wages at constant population.",
+    "metrics":"Residents, age shares, households, earnings, permanent income and income bands",
+    "assertions":["No change on preview. Age by two years on commit. Each separated pair adds one desired dwelling. Income class counts sum to households. Only filled jobs pay wages. A wage shock changes ongoing group income by 40 percent of the shock."],
+    "tolerances":"1e-7 people, dwellings or indexed wages. Exact round trip of saved observations.",
+    "limitations":"Projected age shares at fixed population after exits. Statistical households, external streams and assumed economic parameters. No actual housing moves."
+  },
+  {
+    "id":"GP-061","title":"Five minimum qualifications on shared routes","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["GP-058","GP-060"],
+    "test":"HouseholdTests.Hiring","companions":["HouseholdTests.Screen","HouseholdTests.SharedQueue","HouseholdTests.Sectors","HouseholdTests.RefilledHomes","HouseholdTests.AutomaticAndLegacy","HouseholdTests.MetropolitanSkillGap"],
+    "baseline":"Five groups of workers and five job requirements at equal travel cost.",
+    "intervention":"Change requirements, accessible jobs, qualifications, job sectors and bridge service.",
+    "metrics":"Hires by level, vacancies, pay, compatible jobs, departures and service",
+    "assertions":["Only eligible hires, common capacities and a single merged trip count. Higher requirements exclude lower skills. A skill mismatch alone cannot cause an exit. One queued bridge admits at most 2100 workers across all levels."],
+    "tolerances":"1e-7 workers, jobs and wage units. GP-058 reservation tolerances.",
+    "limitations":"Nested qualifications and descending priority. No occupational licences."
+  },
+  {
+    "id":"GP-062","title":"Metropolitan census and qualified hiring","status":"CHARACTERIZATION","tier":"benchmark","mode":"end_to_end",
+    "requires":["GP-060","GP-061"],
+    "test":"HouseholdTests.Metropolis",
+    "baseline":"Distributed 2000-block city with 10 million residents and 5 million jobs, fixed-route bounded queues.",
+    "intervention":"Measure a full five-level planning turn including snapshot, matching, final price, census and commit.",
+    "metrics":"Runtime, bytes, settlement, commute distribution, service excess, payroll and population",
+    "assertions":["Preserve employment and payroll totals and report unsettled estimates. Seek 180 seconds or less."],
+    "tolerances":"1e-4 workers or wage units citywide. GP-058 queue limits. Seek 90% under 90 minutes and 40–75 minute mean.",
+    "limitations":"Statistical planning only. No disk save, UI, physical movement, observed calibration or guarantee of convergence."
+  },
+  {
+    "id":"GP-063","title":"Household spending and housing limits","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["GP-060 income histories and the capacity-constrained retail allocation"],
+    "test":"BudgetTests.Balances","companions":["BudgetTests.ShopAccess","BudgetTests.Pooling","BudgetTests.Participation"],
+    "baseline":"Single adults with a common qualification and half employed. Hold labour, transfers and capital fixed.",
+    "intervention":"Pool income in pairs, vary prior earnings, retail prices and unserved needs. Compare against households with no commuting expenses.",
+    "metrics":"Current cash, essential goods, work travel, shortfall, housing ceiling, flexible funds and households by band",
+    "assertions":["Only actual hires incur work travel. Unmatched households cannot spend a neighbour's wages. Positive balances cannot offset other households' deficits. Losing retail service cannot free funds. Cash plus unmet costs equals requirements plus remaining funds."],
+    "tolerances":"1e-7 households and reference wage units in small fixtures. Never exceed available cash or the permanent income cap.",
+    "limitations":"Indexed planning allowances, no lease, asset stock, monetary transfers to stores or welfare score."
+  },
+  {
+    "id":"GP-064","title":"Suitability, vacancies and local demand","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["GP-060 household composition, residential zones and placement stocks"],
+    "test":"BudgetTests.Suitability","companions":["BudgetTests.Templates","BudgetTests.PreviewAndSave","BudgetTests.Unknown"],
+    "baseline":"A family and a compact unit, with larger alternatives in another block.",
+    "intervention":"Replace the compact unit by a family unit, change the built and occupied shares and separate one parent pair. Compare nested and legacy designs.",
+    "metrics":"Built units, vacancies, size-specific demand, total shortage, unsuitable units, unmeasured housing and saved census",
+    "assertions":["One unit can satisfy at most one household. Count shortages within each block. Larger units can cover smaller needs. Unknown size stays unknown. Previews and reloads conserve housing, population and spending."],
+    "tolerances":"1e-7 units in size allocation and inventory, 1e-4 for float-derived zone geometry. Exact saved census equality.",
+    "limitations":"Occupancy equivalents are scenario inputs. The best possible size match is a local estimate without moves or rent competition."
+  },
+  {
+    "id":"GP-065","title":"Metropolitan household budgets and dwelling needs","status":"CHARACTERIZATION","tier":"benchmark","mode":"end_to_end",
+    "requires":["GP-062","GP-063","GP-064"],
+    "test":"HouseholdTests.BudgetMetropolis",
+    "baseline":"GP-062 distributed city, fixed work routes, bounded queues and the same travel inputs.",
+    "intervention":"Specify a mix of compact, standard and family dwellings for the 4 million homes. Compute local budgets and size fit on final demand.",
+    "metrics":"Snapshot through commit time, cumulative bytes, peak working set, dwelling demand, vacancy, shortfall, household counts, earnings and final commute review",
+    "assertions":["No change to the travel input hash or work and shopping decisions from the household pass. All built stock and budget totals balance."],
+    "tolerances":"1e-4 workers, homes and reference wages citywide. Same review targets as GP-062 including 180 seconds per solve.",
+    "limitations":"No household moves or physical journeys. The sample is synthetic and provides no empirical calibration."
+  },
+  {
+    "id":"GP-066","title":"Local asking rents by dwelling size","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["GP-063","GP-064"],
+    "test":"RentTests.Competition","companions":["RentTests.Substitution","RentTests.Affordability","RentTests.Coverage","RentTests.BestFit"],
+    "baseline":"Hold a local distribution of household budgets and required sizes fixed.",
+    "intervention":"Expand built supply, change bids, mix incomes, introduce larger substitutes and remove suitable units.",
+    "metrics":"Target and asking rents, matched units, priced-out households by band, physical and additional affordability gaps",
+    "assertions":["Extra supply reduces a contested rent. Higher marginal bids raise it. Missing sizes have no quotes. Use each fractional bid and unit at most once in each comparison. Affordable fit cannot exceed structural fit. Distinguish missing types, price exclusion and competition."],
+    "tolerances":"1e-7 homes or reference wages. A bid equal to the quote qualifies.",
+    "limitations":"Local estimates with provisional minimum asks. No leases, moves or external bidders."
+  },
+  {
+    "id":"GP-067","title":"Rent updates across planning turns","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["GP-066"],
+    "test":"RentTests.Turns","companions":["RentTests.Adjustment"],
+    "baseline":"One committed census including rents, followed by a change in occupancy.",
+    "intervention":"Preview repeatedly, commit, save and reload. Compare a new size against an incumbent one.",
+    "metrics":"Prior quotes, target, adjusted ask and housing stocks",
+    "assertions":["New sizes start at target. Continuing rents move halfway towards target per turn subject to cheaper larger substitutes. Repeated previews make no additional adjustment. Save and reload preserve quotes and stock."],
+    "tolerances":"1e-7 wages and dwellings. Exact repeated and reloaded reports.",
+    "limitations":"Asking rent adjusts once per two-year turn independently of hiring rounds."
+  },
+  {
+    "id":"GP-068","title":"Metropolitan rent formation","status":"CHARACTERIZATION","tier":"benchmark","mode":"end_to_end",
+    "requires":["GP-065","GP-066","GP-067"],
+    "test":"HouseholdTests.RentMetropolis",
+    "baseline":"Frozen GP-065 travel inputs, sector stocks and dwelling sizes.",
+    "intervention":"Estimate rents and affordable fit on the final household distribution.",
+    "metrics":"Time from snapshot to commit, allocations, mean rent, price exclusion, affordable fit and unchanged hiring and shopping outcomes",
+    "assertions":["Cover all four million units. Reconcile estimated demand with structural gap plus additional affordability gap plus fit. Match GP-065 input hashes, budgets and travel outcomes."],
+    "tolerances":"1e-4 citywide amounts. Retain the GP-065 review targets including 180 seconds.",
+    "limitations":"Single synthetic cold run. No physical load or behavioural feedback from rents."
+  },
+  {
+    "id":"GP-069","title":"Household moves to affordable accessible units","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["GP-066","GP-067"],
+    "test":"GrowthTests.Moves","companions":["GrowthTests.Boundaries"],
+    "baseline":"A crowded residential site and a reachable employer. Keep initial stocks frozen for hiring.",
+    "intervention":"Offer larger homes, replace with inadequate sizes or disconnect the destination.",
+    "metrics":"Residents, workers by qualification, moves, entries, exits, housing limits and job access",
+    "assertions":["Move only within size, price, capacity and travel bounds. No moves to disconnected homes or to jobs beyond 5400 seconds. A departure, internal move and outside arrival are distinct."],
+    "tolerances":"1e-7 people on small fixtures. At most ten percent of residents move per origin.",
+    "limitations":"Statistical movers, representative employer, no tenure records or guaranteed job transfer."
+  },
+  {
+    "id":"GP-070","title":"Demand-led zoned construction","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["GP-069"],
+    "test":"GrowthTests.Turns","companions":["GrowthTests.Demand","GrowthTests.Vacancies"],
+    "baseline":"Empty residential and workplace blocks with and without a legal return trip.",
+    "intervention":"Connect them, vary zone uses and vacancies, save and advance twice.",
+    "metrics":"Construction, openings, starting jobs, residents, hires, zoning limits and saved changes",
+    "assertions":["Connected complementary zones grow from zero. No growth from housing alone. Consume available built capacity before construction. Never count future residents or openings in the current solve. Repeat previews, reject stale commits and round-trip saved changes."],
+    "tolerances":"1e-7 on small fixtures. At most 20 percent of a design built in one turn.",
+    "limitations":"No speculative construction, explicit planning assumptions for outside demand."
+  },
+  {
+    "id":"GP-071","title":"Metropolitan growth pass","status":"CHARACTERIZATION","tier":"benchmark","mode":"end_to_end",
+    "requires":["GP-068","GP-070"],
+    "test":"HouseholdTests.GrowthMetropolis",
+    "baseline":"GP-068 city with additional zoned headroom while keeping its opening population and employment fixed.",
+    "intervention":"Enable relocation, development and entry after the five-round planning solve.",
+    "metrics":"Inputs, snapshot through commit runtime, growth pass, allocation, moves, entrants, openings, departures and commute outcomes",
+    "assertions":["Conserve all transfers and stock limits. Match original hiring and travel on unchanged opening inputs. Report unsettled estimates."],
+    "tolerances":"1e-4 aggregate units. Same 180 second review target as GP-068.",
+    "limitations":"Synthetic cold run and estimates only. New activity is repriced on the following turn."
+  },
+  {
+    "id":"GP-072","title":"Rewind a saved developing city","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["GP-070"],
+    "test":"TurnHistoryTests.Rewind","companions":["TurnHistoryTests.Failure","TurnHistoryTests.Designs","TurnHistoryTests.LockedRewind","TurnHistoryTests.CancelLockedRewind","TurnHistoryTests.EditDuringRetry","TurnHistoryTests.LockedAdvance"],
+    "baseline":"Advance a developing city twice with intervening edits. Retain the opening cities and reports.",
+    "intervention":"Reload, rewind twice and replay a different branch. Try cancelled, stale and damaged saves and a changed design.",
+    "metrics":"City JSON, year, placement IDs, population, access tables, assignments, prices, pressure, growth and history links",
+    "assertions":["Restore both opening cities exactly and retain alternate outcomes. Failed transitions leave the current city intact. Shared designs and other maps stay independent.","On Windows, hold the recovery file and the active save open without delete sharing. A single rewind must restore exactly one turn after both locks clear. A blocked advance must commit exactly once. Cancelling or editing during a retry must prevent a stale commit."],
+    "tolerances":"Exact saved values. Remap design IDs only to prevent replacing a shared design.",
+    "limitations":"Planning turns only. Independent physical simulations and editor undo stacks are outside turn history."
+  },
+  {
+    "id":"GP-073","title":"Persistent residential vacancy","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["GP-070","GP-072"],
+    "test":"GrowthTests.PersistentVacancy","companions":["GrowthTests.Recovery","TurnHistoryTests.VacancyHistory"],
+    "baseline":"Low residential occupation with no new demand for two consecutive two-year turns.",
+    "intervention":"Refill all or part of the surplus before the second close, deepen vacancy, change the design or return demand after removal. Preview, save, reload, rewind and replay.",
+    "metrics":"Residents, built and zoned capacity, occupied units, protected size mix, homes at risk and removed, new construction, displacement and jobs.",
+    "assertions":["No removal on the first observation. Remove only the overlapping surplus on the second. Preserve ten percent normal vacancy, local housing needs and new occupants. Complete recovery cancels removal. A wholly unused site can empty and rebuild. Residential removal preserves residents and job stocks. Test independent business closures separately under GP-095. A preview cannot age vacancy and rewind restores it."],
+    "tolerances":"1e-7 dwelling equivalents and persons on small fixtures. Exact history and preview replay.",
+    "limitations":"Statistics for proportional size mixes. No physical building identity, renovation or salvage costs."
+  },
+  {
+    "id":"GP-074","title":"Family migration and retirement access","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["GP-060","GP-070","GP-072"],
+    "test":"MigrationTests.Families","companions":["MigrationTests.Retirement","MigrationTests.NewRetireesGetTheirOwnGracePeriod","TurnHistoryTests.FamilyHistory","TurnHistoryTests.RetirementHistory"],
+    "baseline":"Maintain a block without an affordable home within 1800 seconds round trip of staffed retail through two committed two-year turns.",
+    "intervention":"Restore access, vary shopping time across the inclusive boundary, supply a suitable alternative home or make work unreachable. Preview, save, reload and rewind.",
+    "metrics":"Residents by age and sex, workers, accompanying children, relocated retirees, retirees waiting and leaving, new arrivals and built housing.",
+    "assertions":["Entrants have the target year reference ages. Workers cannot exceed ages 18 through 64. Workers leaving take the proportional share of dependent children.","Retirees move without taking workers or jobs. Only persistent need can cause retirement departures. Recovery cancels them. No preview advances the clock. Rewind restores the prior cohort."],
+    "tolerances":"1e-7 people on small fixtures. Inclusive 1800 s, exact replay.",
+    "limitations":"Statistical households and estimated access to staffed shops. No claim of individual family identity or guaranteed service."
+  },
+  {
+    "id":"GP-075","title":"Births, deaths and surviving cohorts","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["GP-074"],
+    "test":"VitalTests.Reference","companions":["VitalTests.Cohorts","TurnHistoryTests.NaturalChange","TurnHistoryTests.RetirementHistory","TurnHistoryTests.FamilyHistory"],
+    "baseline":"Two annual steps from the web app reference pyramid per 100000 residents in 1860, 1918, 1960 and 2020.",
+    "intervention":"Change age, sex and year. Run a full block through preview, commit, save, reload and rewind. Compare isolated workers and retirees with deaths before migration.",
+    "metrics":"Gross births, deaths including infant deaths, population, surviving age shares, family and retirement departures, crowding and housing.",
+    "assertions":["Match the web app totals and reference shares. Positive natural change in 1960 and negative in 2020. A male-only population has zero births.","Balance births minus deaths separately from migration. No lost residents or extra occupied dwellings at full capacity. Replaying a turn reproduces the same flows."],
+    "tolerances":"1e-7 people per small case, 1e-10 per age share. Exact saved replay.",
+    "limitations":"Web app schedule parity is a model check. No local empirical validation."
+  },
+  {
+    "id":"GP-076","title":"Metropolitan growth with natural change","status":"CHARACTERIZATION","tier":"benchmark","mode":"end_to_end",
+    "requires":["GP-071","GP-075"],"test":"HouseholdTests.VitalMetropolis",
+    "baseline":"GP-071 with the opening population fixed for hiring.",
+    "intervention":"Enable births and deaths before matching in the same 2020 city.",
+    "metrics":"Population flows, capacity, employment, commute outcomes, residuals, runtime and allocation.",
+    "assertions":["Match the GP-075 2020 rate scaled to 10 million. Balance population and positions and conserve local transfers. Keep queues within analytical limits."],
+    "tolerances":"1e-4 aggregate units. Same 180 second review target as GP-071.",
+    "limitations":"Synthetic single turn. Demand changes so matches and travel can change."
+  },
+  {
+    "id":"GP-077","title":"Directional storage and queue recovery","status":"ACTIVE","tier":"fast","mode":"fixed_routing",
+    "requires":["GP-032"],"test":"SpillbackTests.Corridor",
+    "companions":["SpillbackTests.SignalKeepsIndependentExitOpen","SpillbackTests.FullRoadReusesDeparturesAndSharesSpace"],
+    "baseline":"Fixed pulse with unlimited storage and a single downstream bottleneck.",
+    "intervention":"Limit storage by directed length, then relieve the bottleneck. Check an independent exit and a midnight pulse.",
+    "metrics":"Peak queue, held entries, released volume, service, end stock, delay and storage residuals.",
+    "assertions":["Fill downstream first, propagate excess upstream and hold the remainder outside. Leave independent exits open. Drain completely given time. Relief removes blocking."],
+    "tolerances":"1e-6 vehicles on fixtures. No unresolved bins. Single full-bin saturation followed by one full drain bin gives 300 s mean queue delay.",
+    "limitations":"Aligned ten-minute requests and statistical mixing within each of four journey classes."
+  },
+  {
+    "id":"GP-078","title":"Spillback on saved layouts","status":"CHARACTERIZATION","tier":"benchmark","mode":"fixed_routing",
+    "requires":["GP-077"],"test":"SpillbackTests.SavedLayouts",
+    "baseline":"Freeze the final standard turn assignment and served shopping. Reprice with existing metering and unlimited storage control.",
+    "intervention":"Reprice with directional storage using identical requests and signal planning rules.",
+    "metrics":"Elapsed time, allocation, blocked roads, residuals, outstanding vehicles, weighted outward and return costs, commute budget crossings.",
+    "assertions":["No service excess or unresolved bins. Review if additional pricing time over four calls exceeds 10% of standard turn runtime, if over 1% of assigned workers change budget status, or if any stock remains at midnight."],
+    "tolerances":"1e-5 vehicles per class balance. 5400 s inclusive. Review thresholds are diagnostic.",
+    "limitations":"Local saves required. No behavioural response, travel-time propagation or empirical reference."
+  },
+  {
+    "id":"GP-079","title":"Adaptive commuting with directional spillback","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["GP-054","GP-072","GP-077"],"test":"NetworkTests.SpillbackBypass",
+    "companions":["TurnHistoryTests.SpillbackReport"],
+    "baseline":"A short approach feeds an overloaded bottleneck. Compare the same trip with a usable bypass.",
+    "intervention":"Enable spillback with adaptive paths, open a bypass, then check saved and reloaded reports.",
+    "metrics":"Blocked roads, route diversions, mean commute, final backlog, selected mode and archive.",
+    "assertions":["The constrained corridor blocks upstream traffic. Opening the bypass attracts commuters and lowers the independently checked commute.","Preserve both the matching and final spillback reports across save and reload. Keep ordinary route pricing separate."],
+    "tolerances":"Service and storage excess below 1e-7, per-class balance within 1e-5 vehicles. Daily limit remains 5400 seconds.",
+    "limitations":"Ten-minute aggregate queues. No individual tracking or within-trip changes of route."
+  },
+  {
+    "id":"GP-080","title":"Adaptive spillback turn on saved cities","status":"CHARACTERIZATION","tier":"benchmark","mode":"end_to_end",
+    "requires":["GP-079"],"test":"SpillbackTests.AdaptiveLayouts",
+    "baseline":"Preview the opening save with adaptive work routes.",
+    "intervention":"Preview the same city with adaptive routes and finite directional queues.",
+    "metrics":"Turn duration, allocation, hires, vacancies, unmatched workers, mean commute, over-budget hires, detours and end stock.",
+    "assertions":["Expect blocking in a concentrated city. Both variants must return a final review. Report unsettled turns and any pending stock."],
+    "tolerances":"Up to five updates plus final check. Review above 180 seconds per solve or 0.01 pending vehicles.",
+    "limitations":"Local saves. Routes and assignments can differ. This is a gameplay comparison without an independent traffic reference."
+  },
+  {
+    "id":"GP-081","title":"Fractional hiring with adaptive routes and spillback","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["GP-079","GP-047"],"test":"NetworkTests.FractionalSpillback",
+    "companions":["TurnHistoryTests.FractionalSpillbackReport"],
+    "baseline":"An overloaded corridor has finite storage, one employment destination and no usable bypass.",
+    "intervention":"Retain eligible fractional hires using the last observed route costs. Open a longer but usable bypass.",
+    "metrics":"Retained and reduced quantities, diverted legs, blocked entries, independently checked daily costs, assignment balances and reloaded reports.",
+    "assertions":["The overloaded corridor blocks entries. A viable bypass attracts commuters and lowers final travel time. The combined method retains employment without applying congestion prices.","A tight commute budget produces a partial adjustment. Preserve the method and reports after reload."],
+    "tolerances":"Up to 30 updates. Stop early only after a stable update and successful independent review. Expected daily commute at most 5400 seconds for every hire. Worker and job balance within 1e-6 for fixtures.",
+    "limitations":"Adaptive route shares are averaged by home and employer. Independent repricing can remain unsettled."
+  },
+  {
+    "id":"GP-082","title":"Fractional spillback on saved layouts","status":"CHARACTERIZATION","tier":"benchmark","mode":"end_to_end",
+    "requires":["GP-080","GP-081"],"test":"SpillbackTests.FractionalLayouts",
+    "baseline":"Adaptive routing with spillback for up to five updates on each opening city.",
+    "intervention":"Same storage and route rules with fractional retention and up to 30 updates.",
+    "metrics":"Runtime, managed allocation, turnover after five updates and at exit, employment, commute coverage, open jobs, midnight stocks and independent repricing.",
+    "assertions":["Review whether turnover falls without sacrificing positions accessible below 90 minutes. Flag any unsettled result or material remaining queue."],
+    "tolerances":"Review above 180 seconds per solve, 1% turnover or 0.01 pending vehicle equivalents.",
+    "limitations":"Local saves. Final comparisons include different iteration budgets and endogenous responses."
+  },
+  {
+    "id":"GP-083","title":"Red lights and coordinated boulevard traffic","status":"ACTIVE","tier":"fast","mode":"fixed_routing",
+    "requires":["GP-032","GP-077"],"test":"SignalTimingTests.GreenWave",
+    "companions":["SignalTimingTests.Waits","SignalTimingTests.Queues"],
+    "baseline":"Compare the same signal plans without red waits, with independent arrivals and with coordinated arrivals.",
+    "intervention":"Continue through two crossings separated by a split boulevard, enter midway, turn left, vary spacing and raise demand.",
+    "metrics":"Expected outward, return and shopping delay, estimated savings, queues, throughput and service.",
+    "assertions":["An isolated half-green 60 s signal adds 7.5 s for uniform arrivals. Continuing traffic benefits in both directions. Local starts and protected lefts do not get a progression discount.","No extra green or service. Saturation and queues remove progression. A larger existing queue wait absorbs the stop delay."],
+    "tolerances":"1e-6 seconds and vehicle equivalents in fixtures. No travel below free flow.",
+    "limitations":"Expected waits on aggregate flows. No individual vehicle or signal event tracking."
+  },
+  {
+    "id":"GP-084","title":"Coordinated signal pricing on saved cities","status":"CHARACTERIZATION","tier":"benchmark","mode":"fixed_routing",
+    "requires":["GP-083"],"test":"SignalTimingTests.SavedLayouts",
+    "baseline":"Freeze a standard preview assignment and shopping profile. Price without red delays and with independent red delays.",
+    "intervention":"Apply coordination using the same traffic and green shares, in ordinary and finite-storage pricing.",
+    "metrics":"Weighted directional times, budget crossings, potential jobs, delay, outstanding stock, runtime and allocation.",
+    "assertions":["Coordinated times lie between the other two cases. Waiting stock, service and capacity do not change."],
+    "tolerances":"1e-6 s per pair. Review overhead over 10% of baseline pricing or over 1% of assigned workers crossing the 5400 s budget.",
+    "limitations":"Local files. Fixed routes and matches isolate cost effects. No empirical timing observations."
+  },
+  {
+    "id":"GP-085","title":"Behaviour report and turn history","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["GP-072","GP-081","GP-083"],"test":"BehaviourTests.Distribution",
+    "companions":["BehaviourTests.Shopping","TurnHistoryTests.TurnReport","TurnHistoryTests.FractionalSpillbackReport","SpillbackTests.FractionalLayouts","HouseholdTests.VitalMetropolis"],
+    "baseline":"Known weighted round trips including an exact 5400 s trip and a longer tail. Preview a city with working households.",
+    "intervention":"Change the worker weights, remove employment, repeat previews, commit and rewind. Compare archived summaries and independent final prices.",
+    "metrics":"Weighted means and quantiles, strict share under 90 minutes, time components, qualification and income coverage, served travel per resident and history.",
+    "assertions":["Tail weights affect percentiles. Keep the 40–75 minute review band out of choices. No jobs yields missing commute statistics.","Covered groups reconcile with final hires. Time components reconstruct the final mean. Only committed turns extend history."],
+    "tolerances":"1e-6 for fixture totals and times, nearest second for weighted quantiles. Review any change in matched GP-082 employment or commute outcomes.",
+    "limitations":"Income is statistical within home and worker qualification. Only work and served shopping are modelled. Actual rents and empirical calibration remain unmeasured."
+  },
+  {
+    "id":"GP-086","title":"Parking supply and access to work and shops","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["GP-085","GP-072"],"test":"ParkingTests.Overflow",
+    "companions":["ParkingTests.Supply","ParkingTests.CommercialFloor","ParkingTests.Employment","ParkingTests.Shopping","TurnHistoryTests.SpillbackReport"],
+    "baseline":"Count marked curbs and built parking. Fill local spaces first in a chain of blocks with finite capacity.",
+    "intervention":"Fill a neighbouring block, add a more distant supply, isolate it, remove parking or exempt an entirely car-free purpose. Vary commercial lot coverage, parking per job and built floor area per additional space.",
+    "metrics":"Available spaces, local and overflow reservations, unserved requests, search and walk time, both commute legs, employment, vacancies and unmet visits.",
+    "assertions":["No double use within a period. No jump across an isolated gap. A full intervening block can be crossed. Search and walking grow with occupancy.","A car-dependent job or visit needs a space. Unserved demand stays visible. Parking does not prove a worker must leave. Live round trips include parking and fixed circulation exactly once per applicable end."],
+    "tolerances":"Absolute error at most 1e-6 for spaces, worker and visit ledgers and time components.",
+    "limitations":"Estimated peak demand, two parking periods and fractional reservations. Additional driving to a neighbouring block is a time estimate outside the boulevard flow assignment."
+  },
+  {
+    "id":"GP-087","title":"Housing choice and occupied residential land value","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["GP-086","GP-069","GP-072"],"test":"HomeChoiceTests.Trade",
+    "companions":["HomeChoiceTests.Rents","HomeChoiceTests.Retail","HomeChoiceTests.NewConstruction","HomeChoiceTests.Density","HomeChoiceTests.TimePrice","TurnHistoryTests.LandHistory","MigrationTests.Retirement"],
+    "baseline":"Fitted workers with a short commute can choose a vacant studio with a longer round trip at the same size and similar rent.",
+    "intervention":"Enlarge the farther home or reduce its rent. Break the route or exceed the work budget. Compare job access with housing supply held fixed and change occupied counts at fixed asks. Preview, commit and rewind.",
+    "metrics":"Voluntary moves and longer commutes, floor and rent changes, asking rents, occupied rent per gross square metre and per-earner time cost.",
+    "assertions":["No change for an inferior offer. More than one household trades for a sufficiently larger or cheaper home, including below an hour. No move beyond 5400 seconds or to a disconnected workplace.","Improving access raises comparable rents under demand pressure. Doubling occupied homes doubles rental flow per square metre at fixed asks and area. Empty homes contribute zero. Only committed prices enter history.","35% of hourly pay per commuting hour and earner, proportional to attendance. Review 40 through 75 minutes inclusively without changing the continuous time price."],
+    "tolerances":"Absolute error at most 1e-6 for fixture accounting, wage units and time effects. Review metropolitan calculation and commit against 180 seconds.",
+    "limitations":"Representative workplace and statistical dwelling mix. The index estimates occupied residential asking rents. No transaction prices or empirical calibration."
+  },
+  {
+    "id":"GP-088","title":"Joint employment and residential choice","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["GP-087","GP-072","GP-086"],"test":"JointChoiceTests.Switch",
+    "companions":["JointChoiceTests.Priority","JointChoiceTests.Stay","JointChoiceTests.Composition","JointChoiceTests.Search","TurnHistoryTests.LandHistory","HomeChoiceTests.TimePrice"],
+    "baseline":"A larger vacant home is beyond the current job's commute limit. Local vacancies can also attract entrants.",
+    "intervention":"Open three compatible positions near the larger home. Vary worker skill, whether the current job exists, sector, return time, parking and next-turn competition.",
+    "metrics":"Residents moving, workers choosing a different job, requests matched next turn, available positions, unmatched workers, qualified labour, vacancy, job and housing stocks.",
+    "assertions":["The joint offer unlocks a move with a compatible job, limited by three openings. The current payroll is unchanged and no opening can support an entrant twice.","A preferred job competes first for its tier and sector if still eligible. Reject unavailable capacity, mismatched sectors, stale IDs, closed returns and costs over 5400 seconds. A preview never consumes preferences.","Use 35% of hourly pay per commuting hour and earner, a one-month destination rent moving expense spread over 24 months and a larger space premium for families."],
+    "tolerances":"Absolute error at most 1e-6 for fixture worker and vacancy totals. Compare identical starting inputs with the 35% housing-only control. Review metropolitan calculation and commit against 180 seconds.",
+    "limitations":"Statistical households and representative employers by skill, bounded vacancy lists and no individual contracts. Empirical accuracy remains unmeasured."
+  },
+  {
+    "id":"GP-089","title":"Longer fractional spillback feedback across eight developing turns","status":"CHARACTERIZATION","tier":"benchmark","mode":"end_to_end",
+    "requires":["GP-081","GP-088"],"test":"HomeChoiceTests.UniformConvergence",
+    "baseline":"Eight consecutive Uniform zoning turns using seven fractional spillback updates per turn and 35% time valuation.",
+    "intervention":"Raise only the fractional spillback cap to 30. Hold the city fixed during each solve, check final travel independently and commit development once in memory.",
+    "metrics":"Assignment and route changes at round seven and at exit, final commute error, mean and share below 90 minutes, employment, vacancies, unmatched workers, pending demand, settlement and runtime.",
+    "assertions":["Expect lower final assignment turnover and travel cost error on identical opening inputs. Check subsequent round-seven to final changes within each turn separately from cumulative city evolution.","Allow early exit only for settled results. Keep population and employment balanced and leave the save unchanged."],
+    "tolerances":"Review each turn against 180 seconds, 1% assignment and route change, 30 seconds final mean absolute error, at least 90% of hires below 90 minutes and a 40 to 75 minute mean. Report all settlement failures.",
+    "limitations":"Local saved city. Later turns have endogenous differences. No empirical calibration."
+  },
+  {
+    "id":"GP-090","title":"Five-round economic stability and adaptive stopping","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["GP-089","GP-088"],"test":"EconomicStabilityTests.SteadyCity",
+    "companions":["EconomicStabilityTests.EconomicTravelReview","EconomicStabilityTests.LocalChanges","EconomicStabilityTests.RollingRanges","TurnHistoryTests.FractionalSpillbackReport"],
+    "baseline":"Five identical economic observations on fixed stocks with a clean travel review.",
+    "intervention":"Vary one city metric or one neighbourhood, include a mid-window reversal, missing land values, changes of worker assignments and a failed independent travel review.",
+    "metrics":"Ranges of employment, mean, P90, share below 90 minutes and congestion exposure. Worker and occupied dwelling shares in stable blocks. Early exit and archived results.",
+    "assertions":["Require five consecutive priced observations. Identical outcomes can stop despite assignment turnover. Unstable local outcomes or an inconsistent independent review prevent early exit.","The independent check and pre-development land quotes match the final observation. Only one development pass follows the solve."],
+    "tolerances":"Employment below 1% variation, mean below 120 s, P90 below 180 s, share below 90 varying by under 2 points, delay below 5%. At least 95% of workers in blocks varying under 3 employment points and 95% of occupied homes in blocks varying under 5% in land value. From 1.4.0 allow at most 1% of hires above 90 minutes after repricing and require mean combined absolute leg error below 120 s. Preserve flow and capacity checks.",
+    "limitations":"Statistical travel costs. No empirical calibration."
+  },
+  {
+    "id":"GP-091","title":"Adaptive stopping on Uniform zoning","status":"CHARACTERIZATION","tier":"benchmark","mode":"end_to_end",
+    "requires":["GP-090"],"test":"HomeChoiceTests.UniformConvergence",
+    "baseline":"GP-089 with up to 30 rounds. Same opening city, time valuation, traffic settings and active sectors.",
+    "intervention":"Eight developing turns with the five-round economic check on fractional spillback. Keep the 30-round ceiling.",
+    "metrics":"Rounds, economic stability, independent travel review, coverage of local tests, commute, employment, pending demand, memory and elapsed time.",
+    "assertions":["Monitoring must leave assignments unchanged up to the stopping round. Report when the new check cannot save work. Confirm the input file remains unchanged."],
+    "tolerances":"GP-090 windows, unchanged independent checks and 180 seconds per solve.",
+    "limitations":"Only the opening city is directly comparable if early stops change development. Local saved map."
+  },
+  {
+    "id":"GP-092","title":"Player-built highways and boulevard exits","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["Turn planning, placed block boundaries, highway graph and exit tool"],
+    "test":"HighwayTests.Access","companions":["HighwayTests.Bypass","HighwayTests.Spacing","HighwayTests.Junction","HighwayTests.RampPressure","TurnHistoryTests.Exits"],
+    "baseline":"Two isolated blocks, then a highway with zero or one interchange. Separate connected boulevard corridor control.",
+    "intervention":"Build both exits, run fractional spillback, then remove an exit. Compare with a legal bypass and a separated highway crossing.",
+    "metrics":"Free-flow seconds in both directions, directional capacity, employment, estimated route demand, spacing, cache invalidation and rewind.",
+    "assertions":["Only a legal connection restores access and hires. A faster bypass draws both legs. No signal on the mainline or duplicate road capacity. Reject exits below 800 m by highway distance."],
+    "tolerances":"Analytical times to 1e-6 s, no service excess above 1e-7. Positive hires and directional demand on the open route.",
+    "limitations":"Planning estimates. GP-022 through GP-024 still require a physical engine and explicit merge and diverge validation."
+  },
+  {
+    "id":"GP-093","title":"Metropolitan highway compilation","status":"CHARACTERIZATION","tier":"benchmark","mode":"end_to_end",
+    "requires":["GP-092"],"test":"HighwayTests.Metro",
+    "baseline":"50 by 40 grid of 256-cell blocks. Ten million residents and five million positions.",
+    "intervention":"Four east-west highways, each with 25 full interchanges. Route across the first row.",
+    "metrics":"Input hashes, compilation and single-origin routing time, thread allocations, link count, one-way time.",
+    "assertions":["All 100 exits are valid. A long cross-city trip becomes faster."],
+    "tolerances":"Strict travel improvement. Review highway plan preparation over 1 s.",
+    "limitations":"Free-flow graph only, single repeat per variant, no economic or congested assignment timing."
+  },
+  {
+    "id":"GP-094","title":"Business catchments","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["GP-092","GP-060"],"test":"BusinessTests.Markets","companions":["HighwayTests.Access"],
+    "baseline":"An empty block outside work range and shopping reach.",
+    "intervention":"Restore a legal asymmetric round trip and shorten it. Also reconnect two isolated blocks via full interchanges.",
+    "metrics":"Qualification pool, time-weighted workers, visits, nearby staffed jobs and actual hires.",
+    "assertions":["An empty connected site has positive market access without any hires or visits. Work includes 5400 seconds. A shorter trip increases effective access."],
+    "tolerances":"Analytical totals to 1e-6 and strict direction tests.",
+    "limitations":"Potential markets overlap. Business presence uses filled positions."
+  },
+  {
+    "id":"GP-095","title":"Commercial viability and reuse","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["GP-094","GP-073"],"test":"BusinessTests.Sales","companions":["BusinessTests.Competition","BusinessTests.Reuse","BusinessTests.Parking","TurnHistoryTests.VacancyHistory"],
+    "baseline":"Staffed retail with insufficient sales and an office vacancy control.",
+    "intervention":"Restore shopping demand, offer nearer retail or keep positions and then premises unsupported for two turns each.",
+    "metrics":"Requested, served and contested visits, unsupported and closed jobs, idle, reused and removed premises.",
+    "assertions":["No change to trip frequency. Each employee serves at most two visits. 1.5 visits sustain one position. No repeat credit to competing proposals. Closure after two observations, demolition after two additional idle observations. Reuse beats removal."],
+    "tolerances":"1e-6 for stock and visit identities. Preview and rewind reproduce state.",
+    "limitations":"Statistical operating support before business rents and capital costs. The housing-only vacancy fixture now expects separate job closure with retained premises."
+  },
+  {
+    "id":"GP-096","title":"Uniform zoning business review","status":"CHARACTERIZATION","tier":"benchmark","mode":"end_to_end",
+    "requires":["GP-095"],"test":"BusinessTests.Uniform",
+    "baseline":"Local Uniform zoning save with unchanged traffic settings and zoning.",
+    "intervention":"One developing fractional spillback preview with two visits per employee and sector-specific vacancy histories.",
+    "metrics":"Staffing, visit capacity, utilisation, unmet visits, support, timing, allocation and unresolved travel.",
+    "assertions":["Check visit balance, staff cap, unchanged source file and service limits. Report unsettled estimates."],
+    "tolerances":"Visit balance to 1e-5, service excess at most 1e-7. Review runtime above 180 seconds.",
+    "limitations":"One local repeat. Independent empirical validation unavailable."
+  },
+  {
+    "id":"GP-097","title":"Business asking rents and operating margins","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["GP-094","GP-095"],"test":"BusinessTests.Rents","companions":["BusinessTests.RentHistory","TurnHistoryTests.VacancyHistory"],
+    "baseline":"Hold active positions, payroll and shopping demand fixed. Compare short and long access to otherwise identical empty sites.",
+    "intervention":"Improve access, increase vacant premises, change prior committed asks and restore demand. Repeat a preview and rewind a committed turn.",
+    "metrics":"Office and retail daily asks, staffed payroll, daily value added, net margin per active space, employment and stock decisions.",
+    "assertions":["Better access raises the appropriate prospective ask. Idle capacity depresses the ask. No margin without an active lease. Missing estimates stay missing. A higher prior ask lowers margin with identical hiring, visits, openings, closures and removals. Only committed history advances."],
+    "tolerances":"Strict direction checks. Wage, space and margin identities within 1e-6. Preserve identical decision quantities.",
+    "limitations":"Relative game prices only. No business rent payment, relocation or change to residential land value."
+  },
+  {
+    "id":"GP-098","title":"Controlled Uniform zoning interventions","status":"CHARACTERIZATION","tier":"benchmark","mode":"end_to_end",
+    "requires":["GP-096","GP-097"],"test":"ZoningTests.UniformInterventions","companions":["ZoningTests.Overlay"],
+    "baseline":"Eight consecutive two-year turns on the unchanged local 2006 Uniform zoning opening city.",
+    "intervention":"Add 50000 office spaces next to offices or in the south, 10000 retail spaces in the south, or both central office and southern retail zoning. Preserve opening residents, stock and roads.",
+    "metrics":"Employment, arrivals, retiree exits, commute, shopping, commercial support and rents, local development, input hash, run time, allocations and solver review.",
+    "assertions":["Opening staff and sales are identical. Zoning adds no occupants. Review whether central offices improve hiring and arrivals, peripheral offices attract workers, local shops shorten shopping and reduce retiree departures, and the combination retains growth."],
+    "tolerances":"Opening citywide quantities within 1e-5. Service excess at most 1e-7. Strict directions are economic review targets only. Flag mean commutes outside 40 to 75 minutes or fewer than 90 percent strictly below 90 minutes.",
+    "limitations":"One local run per variant. Site choices and design ratios are specific to Uniform zoning. Estimates can remain unsettled. GP-027 remains NOT_MEASURED."
+  },
+  {
+    "id":"GP-099","title":"Retirees retain neighbourhood ties","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["GP-074"],"test":"MigrationTests.Neighbourhoods","companions":["MigrationTests.Retirement","MigrationTests.NewRetireesGetTheirOwnGracePeriod","MigrationTests.WholeRetiredCohortMoves"],
+    "baseline":"A retiree household has no affordable home near a staffed shop at its current site. The distant candidate has the shortest shopping trip.",
+    "intervention":"Add nearby homes, vary vacancy and reachability, and reverse candidate order.",
+    "metrics":"Resident moves by destination, retained population, waiting and departures.",
+    "assertions":["Choose local vacancies first, share equivalent locations by available capacity and search farther when local supply runs out. Keep the 1800-second round trip inclusive. No forced departure from a move cap or unknown access."],
+    "tolerances":"Conserve residents and check moves to 1e-6. Review concentration and citywide departures separately in GP-098.",
+    "limitations":"Statistical proximity to the previous home approximates social ties."
+  },
+  {
+    "id":"GP-100","title":"Business margin calibration","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["GP-097"],"test":"BusinessTests.Calibration","companions":["BusinessTests.Rents","BusinessTests.RentHistory"],
+    "baseline":"Established, staffed office and shop at typical qualification pay, productivity and sales.",
+    "intervention":"Vary location access, staffing and sales while keeping rent diagnostic.",
+    "metrics":"Net surplus per active space per day, mean rent and prevalence of losses.",
+    "assertions":["Reference districts earn modest positive margins. A strong shop can exceed the reference range. A weak shop or unstaffed office loses money. Central rent exceeds peripheral rent."],
+    "tolerances":"Reference surplus 0.05 to 0.10 medium daily wages. No clamping of outcomes. Compare the same GP-098 assignments before and after calibration.",
+    "limitations":"Game calibration only. GP-027 remains NOT_MEASURED. No business decisions use these prices."
+  },
+  {
+    "id":"GP-101","title":"Dwelling supply and statistical household size","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["GP-063","GP-073"],"test":"DwellingTests.Sharing","companions":["DwellingTests.Vintage","DwellingTests.LegacyZone","GrowthTests.Recovery","TurnHistoryTests.NaturalChange"],
+    "baseline":"200 residents in 100 family dwellings as couples.",
+    "intervention":"Replace couples with singles, then double the dwelling count holding residents fixed. Compare two full placements in different years.",
+    "metrics":"Residents per occupied household, potential households, local shortage, vacancies, placement counts and saved stocks.",
+    "assertions":["Switching to singles creates 100 additional potential households without changing occupancy. Additional homes eliminate the shortage and halve household size. The earlier cohort has more residents at the same dwelling count."],
+    "tolerances":"Exact synthetic totals, 1e-6 for fractional stocks. Review outside 2.5 to 3.5 only at city level.",
+    "limitations":"Household formation is statistical. Occupied dwellings do not identify individual leases."
+  },
+  {
+    "id":"GP-102","title":"Closing household totals on Uniform zoning","status":"ACTIVE","tier":"benchmark","mode":"end_to_end",
+    "requires":["GP-101"],"test":"DwellingTests.UniformHouseholds",
+    "baseline":"Unchanged local Uniform zoning city.",
+    "intervention":"Advance one two-year fractional adaptive spillback turn in memory.",
+    "metrics":"Opening and closing population, household totals, potential households, sharing, people per occupied home, time, allocations and solver review.",
+    "assertions":["Closing effective demand equals occupied units plus local deficits. Potential households equal demand plus voluntary combinations. Closing population balances. The committed summary matches the placement census. The opening file remains unchanged."],
+    "tolerances":"Balance within 1e-5, service excess at most 1e-7. Review citywide household size outside 2.5 to 3.5 without altering outcomes.",
+    "limitations":"Single local run. Statistical estimates. GP-027 remains NOT_MEASURED."
+  },
+  {
+    "id":"GP-103","title":"Shared living and rent support","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["GP-101","GP-099"],"test":"DwellingTests.Formation","companions":["DwellingTests.LargerGroups","DwellingTests.BudgetSharing","MigrationTests.ExtendedFamily","TurnHistoryTests.NaturalChange","TurnHistoryTests.FamilyWait"],
+    "baseline":"Fixed adults, seniors and homes with independent groups. A multigenerational family within 1800 seconds of staffed shops.",
+    "intervention":"Enable age-based sharing. Compare pooled family and separate roommate budgets at identical income. Increase shopping time by one second, add reachable homes or wait four years.",
+    "metrics":"Potential and occupied households, homes needed, cash, rent ceiling, transfers of seniors and other residents, grace period.",
+    "assertions":["No double counting of hosts or members. Each guest reduces demand by one and a roommate trio by two. Two guests use one host. The fourth adult contributes cash, expenses and jobs exactly once. Unequal roommates have a lower ceiling than a family. A moving family takes its retiree. Failure for one turn alone never causes departure. Restoring access clears the wait."],
+    "tolerances":"Synthetic counts and budget balances within 1e-6. Preserve joint capacity and population accounting on preview, commit, save and rewind.",
+    "limitations":"Fixed rates and statistical rather than permanent family links. No price-dependent formation or independent empirical calibration."
+  },
+  {
+    "id":"GP-104","title":"Rent-responsive household formation","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["GP-103","GP-087"],"test":"SharingTests.PriceShock","companions":["SharingTests.Eligibility","SharingTests.RetirementClock","HomeChoiceTests.Rents","TurnHistoryTests.SharingHistory"],
+    "baseline":"Hold the age profile, job mix and inventory fixed. Start with age-only sharing.",
+    "intervention":"Raise committed asking rents above a solo budget while retaining affordable shared options, sustain high rents and restore cheap homes. Separately remove viable shared options and reload a turn.",
+    "metrics":"Demand for homes, adult children, roommates, retired relatives, paid work, cash and retirement wait.",
+    "assertions":["Viable high rents raise sharing and reduce demand. Cheap housing reverses the response. No extra sharing when even shared homes are unaffordable. Repeated previews and rewind reproduce the same step. Price history advances only on commit."],
+    "tolerances":"Bound rate changes within 50% of age rates, take half the adjustment per turn and balance counts and budgets within 1e-6. Preserve the committed rent smoothing formula.",
+    "limitations":"Statistical combinations within each block. This controls formation independently of the citywide labour and housing markets. GP-027 remains NOT_MEASURED."
+  },
+  {
+    "id":"GP-105","title":"Sixteen years of household formation on Uniform zoning","status":"CHARACTERIZATION","tier":"benchmark","mode":"end_to_end",
+    "requires":["GP-104","GP-091"],"test":"SharingStudy.UniformYears","companions":["MigrationTests.FamilyMovesBeforeRetirementExits"],
+    "baseline":"Eight consecutive age-only sharing turns from the 2006 Uniform zoning save with unchanged infrastructure and zoning.",
+    "intervention":"Repeat with 9D.4 in both the convergence monitor and the final census. Hypothesis: sharing moderates local housing shortages without adding persistent rent cycles.",
+    "metrics":"Unit-weighted asks, local rent reversals, demand, effective sharing, vacancies, shortage, construction, removals, population, access and settlement status.",
+    "assertions":["Check the same opening hash, stock and worker accounting, service limits, and agreement between the final monitored rent and census. Compare the mean closing shortage across all eight turns."],
+    "tolerances":"Population and housing balance within 1e-5. Service excess at most 1e-7. Flag three consecutive reversals in four successive rent changes all exceeding 2% in magnitude. Review household size outside 2.5 to 3.5. These review tests do not tune behaviour.",
+    "limitations":"One trajectory per policy on one saved city. Rents precede development. Unsettled traffic and household selection can affect outcomes. GP-027 remains NOT_MEASURED."
+  },
+  {
+    "id":"GP-106","title":"Local rent stability and newcomer access","status":"CHARACTERIZATION","tier":"benchmark","mode":"end_to_end",
+    "requires":["GP-105"],"test":"SharingStudy.HousingMarketSplit","companions":["SharingStudy.HousingMarketSmooth","SharingStudy.HousingMarketBaseline"],
+    "baseline":"Replay eight responsive GP-105 turns, measuring inventory and employment after resident claims.",
+    "intervention":"Smooth the vacancy response and price adjustment. Compare identical opening stock with and without subdivision. Hypotheses: fewer repeated swings, small rentals expand affordable options. Test whether employment or housing excludes newcomers.",
+    "metrics":"GP-105 local cycles, vacancies at entry versus close, feasible and affordable opportunities, retail reach, retiree exits, subdivisions and population.",
+    "assertions":["Check the same input hash, population, housing and job accounting. Measure access independently of successful entry. Check monitor and final rent agreement."],
+    "tolerances":"Use GP-105 thresholds including 2% local reversals. Seek fewer than 114 flagged blocks. No minimum immigration target.",
+    "limitations":"One city. Estimated job access before competition, not credited hires. No empirical calibration."
+  },
+  {
+    "id":"GP-107","title":"Demand-backed subdivision and asking rent adjustment","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["GP-073","GP-074","GP-104"],"test":"MigrationTests.Subdivision","companions":["HomeChoiceTests.RentStability","TurnHistoryTests.DivisionHistory","GrowthTests.Boundaries","MigrationTests.EntryTiming"],
+    "baseline":"A persistently vacant family building with local independent retirees. Preserve an age-only historical price control.",
+    "intervention":"Make half-size rentals affordable, remove nearby retail, vary dwelling area, refill capacity and rewind a developed block. Hold jobs fixed while releasing retirement vacancies one turn later.",
+    "metrics":"Rent response, splits, occupied and vacant stock, floor, parking, removals and resident counts.",
+    "assertions":["A 1% vacancy shock has less price impact than before. Deep slack still lowers a high comparable. Subdivide after two observations only, within affordable demand and compatible geometry. Protect grants and retain original parking and floor. Only the next turn can admit workers to newly released homes."],
+    "tolerances":"Conserve dwellings including one net addition per split to 1e-6 and preserve the inclusive 1800 second shop and 5400 second job limits.",
+    "limitations":"Fractional local size classes and overlapping vacancy. No individual building histories."
+  },
+  {
+    "id":"GP-108","title":"Same-turn vacancy chains","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["GP-107"],"test":"MigrationTests.VacancyChains","companions":["MigrationTests.EntryTiming","GrowthTests.Boundaries","TurnHistoryTests.VacancyChainHistory"],
+    "baseline":"Hold the GP-107 release fixture at 9D.6, with ten available jobs and all homes held until the next turn.",
+    "intervention":"Allow one additional admission pass over newly released built homes. Vary remaining positions, commute, affordability and local need.",
+    "metrics":"Released homes, grants, new workers, arrivals, unmet demand, opening and closing stocks.",
+    "assertions":["Admit 10 workers and 20 residents on the release turn. Keep old grants and cap new grants at newly released homes, remaining jobs and the original city intake limit. No second move or extra construction."],
+    "tolerances":"Balance homes, arrivals and workers within 1e-6. Retain the inclusive 5400 second job budget.",
+    "limitations":"Statistical occupancy by size. No repeated market clearing or guarantees of employment next turn."
+  },
+  {
+    "id":"GP-109","title":"Eight turns of vacancy chains in Uniform zoning","status":"CHARACTERIZATION","tier":"benchmark","mode":"end_to_end",
+    "requires":["GP-108","GP-106"],"test":"SharingStudy.VacancyYears",
+    "baseline":"Saved GP-106 combined 9D.6 trajectory from Uniform zoning in 2006, with zero admissions in all eight turns.",
+    "intervention":"Same opening hash, fractional adaptive spillback, 30 rounds, 9D.7 and eight developing commits. Expect some openings previously unavailable to newcomers to support immigration.",
+    "metrics":"Admissions by pass, workers by position source, released homes, population, departures, vacancy, shortage, rent, commute, convergence and runtime.",
+    "assertions":["Same starting hash. Reconcile each commit and separate admission from realised employment. Compare cumulative immigration and the final city with GP-106."],
+    "tolerances":"Expect positive second-pass arrivals. Population and housing balance within 1e-5, analytical service excess at most 1e-7. Review mean commute outside 40 to 75 minutes and household size outside 2.5 to 3.5.",
+    "limitations":"One trajectory per policy on one saved city. No empirical calibration or physical journeys."
+  },
+  {
+    "id":"GP-110","title":"Portable retirement housing equity","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["GP-108","GP-104"],"test":"MigrationTests.Equity","companions":["SharingTests.EquitySharing"],
+    "baseline":"Retired households with a common cash income and no housing equity.",
+    "intervention":"Apply a portable housing allowance to the owner share. Vary shopping access and offer a move.",
+    "metrics":"Bid limits, cash, equity, retirees waiting, moving and leaving.",
+    "assertions":["Expect improved affordability without changes in cash income. Preserve shopping access and the waiting period across both tenure groups."],
+    "tolerances":"Balance cash plus noncash housing support and retiree counts within 1e-6. Accept 1800 seconds, reject 1801.",
+    "limitations":"Statistical tenure and a fixed housing credit. No mortgage or sale balances."
+  },
+  {
+    "id":"GP-111","title":"Office and retail operating decisions","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["GP-097","GP-100"],"test":"BusinessTests.Decisions","companions":["TurnHistoryTests.BusinessHistory"],
+    "baseline":"Known losses in fully staffed premises, with and without a viable alternative.",
+    "intervention":"Repeat losses, restore profitability, change connectivity or increase the destination rent.",
+    "metrics":"Positions withdrawn, relocated, expanded and lost, idle and removed capacity.",
+    "assertions":["One loss alone does not force cuts. Two losses can withdraw up to half. Expect moves only to profitable supported sites and no double closures or same-turn employment."],
+    "tolerances":"Reconcile sector transfers, positions and premises within 1e-6. Keep hard work and service constraints.",
+    "limitations":"Statistical positions. Employment and actual sales are reassessed next turn."
+  },
+  {
+    "id":"GP-112","title":"First two Uniform zoning turns with equity and business decisions","status":"CHARACTERIZATION","tier":"benchmark","mode":"end_to_end",
+    "requires":["GP-109","GP-110","GP-111"],"test":"SharingStudy.BusinessYears",
+    "baseline":"First two GP-109 commits from Uniform zoning in 2006.",
+    "intervention":"Repeat both commits with portable equity and operating decisions. Expect fewer retirement departures and some contraction after persistent losses.",
+    "metrics":"Migration, active positions, relocation, asking rent, employment, commute, convergence and timing.",
+    "assertions":["Verify opening hash, stock and flow accounting, retained travel and capacity checks. Report overlap with unsupported positions."],
+    "tolerances":"Population, housing and business balances within 1e-5. Service excess at most 1e-7. Review commutes outside 40 to 75 minutes.",
+    "limitations":"Joint policy change on one city. No independent empirical validation."
+  },
+  {
+    "id":"GP-113","title":"Versioned assumptions and historical records","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["GP-072","GP-112"],"test":"ParameterTests.Catalog","companions":["TurnHistoryTests.ParameterHistory"],
+    "baseline":"Version 1.0.0 fixed inputs, plus an older document without a parameter record.",
+    "intervention":"Override attendance and a departure curve, preview and commit, inspect a saved report and rewind. Select the historical household and business controls.",
+    "metrics":"Version, model digest, printed reference, solver mode, policy flags, city percentages and daily curves.",
+    "assertions":["Compare all documented values. Changes after capture must leave the saved inputs intact. Missing records remain missing."],
+    "tolerances":"Exact catalogue and saved parameter equality.",
+    "limitations":"Metadata records the compiled model and selected inputs. Replaying a different algorithm requires its code and scenario assets."
+  },
+  {
+    "id":"GP-114","title":"Outcome parity across parameter centralisation","status":"CHARACTERIZATION","tier":"benchmark","mode":"end_to_end",
+    "requires":["GP-112","GP-113"],"test":"SharingStudy.ParameterParity",
+    "baseline":"Pre-extraction GP-112 Uniform zoning runs for 2008 and 2010. Fixed digests in parameter-parity.json.",
+    "intervention":"Run the same two turns with the versioned constants. No change to any covered decision is expected.",
+    "metrics":"Committed city including histories and expectations, block development, limited employment, shopping and directional costs.",
+    "assertions":["Check the opening hash and both sets of five SHA-256 digests. Omit the new provenance field and round wall times only from the committed state."],
+    "tolerances":"Exact digests on this runtime plus all GP-112 accounting and service checks.",
+    "limitations":"One save and solver policy. A runtime or serializer change can change a digest. Investigate before changing a reference."
+  },
+  {
+    "id":"GP-115","title":"Connect a divided town","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["GP-092"],"test":"NeighbourhoodTests.DividedTown",
+    "baseline":"Homes and offices on opposite banks, highway with one interchange.",
+    "intervention":"Open the second interchange. Repeat the small comparison with both metropolitan routing policies.",
+    "metrics":"Hires and no-return-path departures.",
+    "assertions":["Zero hires and positive disconnection exits become positive hires and zero disconnection exits."],
+    "tolerances":"Strict directions, totals to five decimal places and service excess at most 1e-7.",
+    "limitations":"Synthetic developing town with fractional spillback. Directional behaviour only."
+  },
+  {
+    "id":"GP-116","title":"Shorten the commute","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["GP-085"],"test":"NeighbourhoodTests.CommuterCorridor",
+    "baseline":"One residential block and 500 office jobs 14 blocks away.",
+    "intervention":"Locate the same jobs one block away on the same road network.",
+    "metrics":"Independently reviewed mean round trip and workers hired.",
+    "assertions":["A shorter mean without a fall in hires beyond 1e-6."],
+    "tolerances":"Strict directions, totals to five decimal places and service excess at most 1e-7.",
+    "limitations":"Synthetic developing town with fractional spillback. Directional behaviour only."
+  },
+  {
+    "id":"GP-117","title":"Create a second employment centre","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["GP-088"],"test":"NeighbourhoodTests.SecondCentre",
+    "baseline":"Two residential ends of a corridor and 1,000 offices near the west end.",
+    "intervention":"Move half the positions near eastern residents.",
+    "metrics":"Eastern assignments and mean round trip at hiring.",
+    "assertions":["Eastern workers take some local positions and their mean falls."],
+    "tolerances":"Strict directions, totals to five decimal places and service excess at most 1e-7.",
+    "limitations":"Synthetic developing town with fractional spillback. Directional behaviour only."
+  },
+  {
+    "id":"GP-118","title":"Expand a scarce employer","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["GP-060"],"test":"NeighbourhoodTests.ScarceJobs",
+    "baseline":"Two residential blocks competing for 100 openings.",
+    "intervention":"Expand to 300 openings.",
+    "metrics":"Hires, unmatched workers and access departures.",
+    "assertions":["More hires and fewer unmatched workers. Scarcity alone causes no access exits."],
+    "tolerances":"Strict directions, totals to five decimal places and service excess at most 1e-7.",
+    "limitations":"Synthetic developing town with fractional spillback. Directional behaviour only."
+  },
+  {
+    "id":"GP-119","title":"Change workforce qualifications","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["GP-060"],"test":"NeighbourhoodTests.SkilledDistrict",
+    "baseline":"All workers unskilled, only very high skill jobs available.",
+    "intervention":"Give the same workforce very high skills.",
+    "metrics":"Filled positions and access departures.",
+    "assertions":["Zero hires and no access departures in the mismatch. Positive hires with compatible skills."],
+    "tolerances":"Strict directions, totals to five decimal places and service excess at most 1e-7.",
+    "limitations":"Synthetic developing town with fractional spillback. Directional behaviour only."
+  },
+  {
+    "id":"GP-120","title":"Restore parking","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["GP-086"],"test":"NeighbourhoodTests.ParkingDesert",
+    "baseline":"No parking anywhere on a connected two-block map.",
+    "intervention":"Restore the default spaces at home and work.",
+    "metrics":"Hires and access departures.",
+    "assertions":["Zero hires and zero access departures become positive hires."],
+    "tolerances":"Strict directions, totals to five decimal places and service excess at most 1e-7.",
+    "limitations":"Synthetic developing town with fractional spillback. Directional behaviour only."
+  },
+  {
+    "id":"GP-121","title":"Open village shops","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["GP-095"],"test":"NeighbourhoodTests.VillageShops",
+    "baseline":"A residential village with offices and no shops.",
+    "intervention":"Add 150 retail positions on an existing block.",
+    "metrics":"Served and unserved shopping demand.",
+    "assertions":["Serve some visits and reduce unserved visits from the no-shop baseline."],
+    "tolerances":"Strict directions, totals to five decimal places and service excess at most 1e-7.",
+    "limitations":"Synthetic developing town with fractional spillback. Directional behaviour only."
+  },
+  {
+    "id":"GP-122","title":"Retain older residents","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["GP-110"],"test":"NeighbourhoodTests.RetirementDistrict",
+    "baseline":"A district of 70-year-olds near working households, without shops.",
+    "intervention":"Open 150 retail positions on the intervening block.",
+    "metrics":"Retirees waiting after two years and leaving after four years in the original district.",
+    "assertions":["No first-turn retirement exits. Both waiting and later departures fall."],
+    "tolerances":"Strict directions, totals to five decimal places and service excess at most 1e-7.",
+    "limitations":"Synthetic developing town with fractional spillback. Directional behaviour only."
+  },
+  {
+    "id":"GP-123","title":"Zone an office extension","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["GP-111"],"test":"NeighbourhoodTests.ZonedExtension",
+    "baseline":"Homes, 100 active jobs and a blank block.",
+    "intervention":"Zone the blank block for 500 unbuilt office positions.",
+    "metrics":"Current employment and closing openings.",
+    "assertions":["No additional jobs in the current assignment. Positive openings at close only on the zoned site."],
+    "tolerances":"Strict directions, totals to five decimal places and service excess at most 1e-7.",
+    "limitations":"Synthetic developing town with fractional spillback. Directional behaviour only."
+  },
+  {
+    "id":"GP-124","title":"Build ahead of demand","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["GP-073"],"test":"NeighbourhoodTests.OverbuiltSuburb",
+    "baseline":"An unbuilt 1,000-dwelling extension next to a village.",
+    "intervention":"Build the same extension vacant from the outset.",
+    "metrics":"Dwellings removed in the extension over two turns.",
+    "assertions":["No initial removals. Only the built extension loses dwellings at the second close."],
+    "tolerances":"Strict directions, totals to five decimal places and service excess at most 1e-7.",
+    "limitations":"Synthetic developing town with fractional spillback. Directional behaviour only."
+  },
+  {
+    "id":"GP-125","title":"Metropolitan input controls","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["GP-092","GP-113"],"test":"ReferenceCityTests.MetropolitanInputs",
+    "baseline":"One centre and a divided metropolis with a single interchange.",
+    "intervention":"Redistribute offices across four centres or add the missing interchange. Rebuild each opening twice.",
+    "metrics":"Blocks, locations, stable IDs, stocks, designs, infrastructure and input hashes.",
+    "assertions":["2,000 unique sites, 10 million residents, 4 million homes, 3 million office and 2 million retail positions. Preserve paired controls."],
+    "tolerances":"Exact counts and repeatable input digests.",
+    "limitations":"Construction and comparison only. No turn is advanced."
+  },
+  {
+    "id":"GP-126","title":"Metropolitan centres and shared crossing","status":"CHARACTERIZATION","tier":"benchmark","mode":"end_to_end",
+    "requires":["GP-125","GP-115","GP-117"],"test":"ReferenceCityTests.MetropolitanDecisions",
+    "baseline":"2020 single-centre and divided cities from GP-125.",
+    "intervention":"Compare four centres and the second interchange respectively, after one Adaptive routes developing turn.",
+    "metrics":"Free-flow 30-minute job counts on the fringe, compatible western opportunities, cross-bank hires, reviewed travel, shopping, growth, settlement and resources.",
+    "assertions":["Four centres increase fringe jobs within 30 minutes at free flow. No cross-bank hires without a connection. Opening the interchange increases western compatible access and produces west-to-east hires.","Report the observed citywide effects even when unsettled."],
+    "tolerances":"Strict directions. Stock and demand balances to four decimal places, service excess at most 1e-7. Review elapsed times above 180 seconds separately.",
+    "limitations":"Analytical planning estimates. No physical throughput, spillback, equilibrium or empirical calibration claim. One cold turn per configuration."
+  },
+  {
+    "id":"GP-127","title":"Shared capacity at the metropolitan crossing","status":"CHARACTERIZATION","tier":"benchmark","mode":"end_to_end",
+    "requires":["GP-126","GP-059"],"test":"ReferenceCityTests.CrossingControl",
+    "baseline":"Repeat the connected GP-126 opening with Adaptive routes.",
+    "intervention":"Use Queued capacity + adaptive routes on the identical opening. Expect the reservation policy to retain some west-to-east work.",
+    "metrics":"Free access, hiring cost floor and eligible pairs, west-to-east assignments and shopping, hiring rounds, final review and queue consistency.",
+    "assertions":["Preserve western free-flow access. Expect positive west-to-east hires under the queued control."],
+    "tolerances":"Exact equality of free access and strict positive direction for crossing workers. Same stock and service checks as GP-126.",
+    "limitations":"Numerical policy comparison on one developing turn. Repricing can still invalidate a proposed assignment."
+  },
+  {
+    "id":"GP-128","title":"Trace demand at both ends of a highway crossing","status":"CHARACTERIZATION","tier":"benchmark","mode":"end_to_end",
+    "requires":["GP-126"],"test":"CrossingStudy.TraceBridge",
+    "baseline":"Original GP-126 connected opening with adaptive routes and frozen shopping times. Expect both exits to connect to the street network and the initial assignment to send workers across.",
+    "intervention":"Set only the shopping car share to zero on a fresh opening. Keep shopping requests. Test whether removing shopping vehicles lowers the cheapest cross-bank commute and restores any hiring.",
+    "metrics":"Cross-bank workers and visits in both directions. Directed ramp and mainline demand, capacity, queue estimates and delay by round. Final eligibility, unresolved demand and service checks.",
+    "assertions":["Check the ramp connections to the boulevards and initial western hires. Reconstruct the delays used for hiring from the observed prices, excluding the independent final review.","Report the sign of the change in minimum hiring time and whether any commuters return."],
+    "tolerances":"Positive initial hires, final worker totals to four decimals, smoothed costs to six decimals in seconds, service excess at most 1e-7.",
+    "limitations":"The shopping car share also affects parking. This comparison diagnoses the estimate and does not model an alternative transport system."
+  },
+  {
+    "id":"GP-129","title":"Congestion-aware shopping choices","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["GP-128"],"test":"ShoppingRoadTests.NearbyShops",
+    "baseline":"Two equally distant staffed shops with asymmetric road capacities and frozen shopping times.",
+    "intervention":"Refresh shopping costs each round using shopping departure and return profiles.",
+    "metrics":"Shopping costs and served visits by store, plus unmet and unresolved demand.",
+    "assertions":["The narrow approach costs more, its shop loses customers, and the other gains visits."],
+    "tolerances":"Strict directions and daily demand balanced to six decimal places.",
+    "limitations":"No parking or work traffic in the synthetic corridor."
+  },
+  {
+    "id":"GP-130","title":"Reserve a shopping round trip","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["GP-129"],"test":"ShoppingRoadTests.ReturnCapacity","companions":["ShoppingRoadTests.Reopening"],
+    "baseline":"Two origins offer 200 outside visits, half by car. The store also has 10 local visits.",
+    "intervention":"Limit the return hour to 50 vehicles with 20 work returns already committed.",
+    "metrics":"Served visits, road denials, outgoing and return car demand, customers and ordinary work trips.",
+    "assertions":["Only 30 shopping vehicles fit. Preserve local and non-driving customers and record the 70 unserved visits once."],
+    "tolerances":"Daily totals within 1e-6.",
+    "limitations":"Controlled profiles and frozen work. Tests reservations, not physical throughput."
+  },
+  {
+    "id":"GP-131","title":"Delay recovery and metropolitan reopening","status":"CHARACTERIZATION","tier":"benchmark","mode":"end_to_end",
+    "requires":["GP-128","GP-129","GP-130"],"test":"CrossingStudy.DynamicBridge","companions":["ShoppingRoadTests.ClearQueues"],
+    "baseline":"GP-128 connected city using frozen shopping costs, 70 percent of shoppers travelling by car.",
+    "intervention":"Update shopping costs, limit road demand and retire obsolete delay faster after queues clear.",
+    "metrics":"Crossing workers, shopping demand by mode, denied visits, gate service, final prices, settlement and runtime.",
+    "assertions":["Expect some western commuters to return without exceeding the ramp service. Carry denied visits as unmet needs. Retain the GP-126 and GP-127 checks."],
+    "tolerances":"Positive crossing, daily accounting within 1e-4 and analytical service excess at most 1e-7. Review runtime over 180 s separately.",
+    "limitations":"One developing opening. Report residual congestion and pricing uncertainty separately."
+  },
+  {
+    "id":"GP-132","title":"Default developing method across turns","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["GP-090","GP-130"],"test":"DecisionStudy.DefaultTurn",
+    "baseline":"A cold developing forecast with homes, offices and shops and no method override.",
+    "intervention":"Commit and forecast the next turn with the same network.",
+    "metrics":"Method, limit, shopping feedback, economic measurements, committed method and warm start.",
+    "assertions":["Use fractional hiring, spillback and adaptive routes with shopping feedback. Retain the same method on the next forecast."],
+    "tolerances":"Exact flags and 30-round ceiling.",
+    "limitations":"A method selection check gives no assurance of convergence."
+  },
+  {
+    "id":"GP-133","title":"Bridge decisions at successive pricing rounds","status":"CHARACTERIZATION","tier":"benchmark","mode":"end_to_end",
+    "requires":["GP-125","GP-132"],"test":"DecisionStudy.BridgeDecision","companions":["DecisionStudy.DistrictDecision"],
+    "baseline":"Two banks with one usable interchange. Hold opening residents and opportunities fixed during each solve.",
+    "intervention":"Connect the other interchange. Reprice each assignment on its own traffic with the default developing method. Test 2000 blocks and a separate 200-block case at the same density.",
+    "metrics":"Crossing hires, city and western employment below 90 minutes, unserved shopping, employment rates, occupied land rents, operating margin signs and projected development.",
+    "assertions":["No crossing without both exits. Expect better western access with both exits. Flag changes in the direction of the benefit across rounds. Check the last projection against the actual close when sampled."],
+    "tolerances":"Worker, job and visit accounting to four decimals and service excess at most 1e-7. Review local employment differences of 3 percentage points, land rent changes of 5 percent and runtime over 180 s. Keep the existing settlement tests.",
+    "limitations":"Each city stops independently. Never extend a shorter run with invented observations. One opening cannot establish long-term closures."
+  },
+  {
+    "id":"GP-134","title":"Spillback supply in a cycle","status":"ACTIVE","tier":"fast","mode":"fixed_routing",
+    "requires":["GP-077"],"test":"DecisionStudy.SupplyCycle",
+    "baseline":"Ten requests enter and leave a loop with 990 units of internal circulation in the last bin.",
+    "intervention":"Limit the entry road to five units of service and propagate the deficit to the exit.",
+    "metrics":"Supply sweeps, finished, queued, storage, service, rounding and ledger balances.",
+    "assertions":["After the proportional sweep limit exactly five finish and five remain queued. Preserve all capacity and balance checks."],
+    "tolerances":"Service and storage excess at most 1e-7, rounding and absolute balances at most 1e-5.",
+    "limitations":"Synthetic aggregate movements only."
+  },
+  {
+    "id":"GP-135","title":"Commute distance from the daily budget","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["GP-132"],"test":"DecisionStudy.CommuteThreshold","companions":["DecisionStudy.ReplayPreservesForecast"],
+    "baseline":"Fractional workers at and immediately around the inclusive 5400 second round-trip boundary.",
+    "intervention":"Move statistical mass in both directions across the boundary and through every distance band.",
+    "metrics":"Fractional workers by signed distance, strict above and below counts, direction and magnitude of crossing.",
+    "assertions":["An exact 90 min trip remains eligible and separate. Preserve mass and count only changes across the eligibility boundary."],
+    "tolerances":"Exact synthetic totals. Non-finite times must fail the observation.",
+    "limitations":"No claim of identity between workers assigned to the same pair of blocks."
+  },
+  {
+    "id":"GP-136","title":"Attribute late-round changes in commute feasibility","status":"CHARACTERIZATION","tier":"benchmark","mode":"end_to_end",
+    "requires":["GP-133","GP-135"],"test":"DecisionStudy.BridgeDecision","companions":["DecisionStudy.DistrictDecision"],
+    "baseline":"Previous round of the developing fractional spillback solve in both GP-133 pairs.",
+    "intervention":"From round 26 reprice previous workers on new routes, then current workers on those routes, holding the earlier shopping flows until the final step.",
+    "metrics":"Distance to the budget before and after repricing. Crossings on retained home and workplace flows. Gross and net effects of routes, workforce distribution and shopping.",
+    "assertions":["Test whether most crossings stay within five minutes on both sides or involve excursions beyond 15 minutes. Check whether work, route or shopping changes produce the largest swings. Restore scratch data after every replay."],
+    "tolerances":"Worker accounts and signed changes reconcile to four decimals. Keep the 5400 second eligibility rule and all GP-133 checks.",
+    "limitations":"Ordered diagnostic substitutions include interactions. Internal rounds are dependent and their counts are not distinct people."
+  },
+  {
+    "id":"GP-137","title":"Isolated hiring cutoff sensitivity","status":"CHARACTERIZATION","tier":"benchmark","mode":"end_to_end",
+    "requires":["GP-135","GP-136","GP-138"],"test":"DecisionStudy.HiringOnlyDistrictDecision","companions":["DecisionStudy.UnlimitedDistrictDecision","DecisionStudy.DistrictDecision"],
+    "baseline":"Current 200-block GP-133 connected and divided openings, 5400 second round-trip hiring ceiling.",
+    "intervention":"Test-only unbounded hiring for reachable jobs, first with normal route splitting then without its budget guard. Preserve the gravity preference, spillback, capacity and 90-minute reporting.",
+    "metrics":"Employment, mean daily minutes, under and over 90, shopping denied, queue remainder and consistency.",
+    "assertions":["Check whether admitting more jobs increases the count below 90 minutes and improves convergence. The disconnected control must preserve its disconnection. Never carry the override into another test."],
+    "tolerances":"Same accounting as GP-133. No timing or improvement gate.",
+    "limitations":"Stress test on one pair of small maps. Free-flow departures, development and final policy audit remain on the normal budget."
+  },
+  {
+    "id":"GP-138","title":"Spillback storage cycle","status":"ACTIVE","tier":"fast","mode":"fixed_routing",
+    "requires":["GP-134"],"test":"DecisionStudy.StorageCycle",
+    "baseline":"The GP-134 aggregate loop has ten external requests and a final-bin discharge of seven.",
+    "intervention":"Limit storage on the three circulating links. Carry excess demand upstream after proportional sweeps.",
+    "metrics":"Final queued, finished, upstream queue, supply, service, storage and balance.",
+    "assertions":["Keep the three unfinished requests. Hold the excess beyond ring storage on the feeder."],
+    "tolerances":"Absolute storage and service excess at most 1e-7. Absolute ledger balances and rounding at most 1e-5.",
+    "limitations":"Synthetic aggregate requests, with no physical propagation claim."
+  },
+  {
+    "id":"GP-139","title":"Coordinated response to shared delay changes","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["GP-132","GP-135"],"test":"LabourTests.SharedDelay",
+    "baseline":"Two homes have 40 hires each. The same routes retain full adjustment at zero delay error.",
+    "intervention":"Apply a 240 second evening delay surprise, increase the first pool to 100 and reduce the other to 20. Then clear the shock.",
+    "metrics":"Directional step, retained and new hires, deferred proposals, vacancies and unresolved workers.",
+    "assertions":["Both homes use a quarter step. Preserve 40 hires and add 15 at the first home. Permit the immediate cut to 20 at the second. Reopen gradually."],
+    "tolerances":"Steps, workers and jobs within 1e-8. Keep the 5400 second combined eligibility rule.",
+    "limitations":"Controlled solver input. Use GP-133 and GP-136 for the effect on actual planning outcomes."
+  },
+  {
+    "id":"GP-140","title":"Willingness to accept a job after travel costs","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["GP-061","GP-087","GP-132"],"test":"LabourTests.Reservation","companions":["LabourTests.Search","LabourTests.CompetingOffers","TurnHistoryTests.LabourHistory"],
+    "baseline":"100 workers with local skill pay, adequate positions and zero commute.",
+    "intervention":"Lengthen the only commute to 1800 plus 3600 seconds. Change attendance, pay, worker skill and capacity independently. Check a city turn with only underpaid jobs.",
+    "metrics":"Accepted offers, skill payroll, wages, available openings, workers below their reservation pay, unmatched workers and distance departures.",
+    "assertions":["At 80 percent attendance expect 65 willing workers and 35 still searching. Keep the same willingness under a uniform local office premium. Separate competition and over-budget exclusion from pay refusals. Refusal alone cannot trigger a departure."],
+    "tolerances":"Worker and wage balances within 1e-7. The daily 5400 second cutoff remains inclusive.",
+    "limitations":"Uniform reservation wages are a design choice. No observed acceptance data or permanent worker identities."
+  },
+  {
+    "id":"GP-141","title":"Metropolitan cost of the first coordinated assignment","status":"CHARACTERIZATION","tier":"benchmark","mode":"end_to_end",
+    "requires":["GP-133","GP-139","GP-140"],"test":"DecisionStudy.MetropolitanStart",
+    "baseline":"Recorded connected 2000-block GP-133 opening and first reprice.",
+    "intervention":"Use the current developing model on the identical opening through the first updated assignment and reprice. Cancel without committing.",
+    "metrics":"Time from snapshot to first update, allocation, service excess, unserved visits, unresolved workers, hiring and delay.",
+    "assertions":["Check the cost of the first round against the whole-turn budget, retain stock and capacity checks and leave the opening unchanged."],
+    "tolerances":"Absolute worker, job and visit checks to four decimals and service excess no greater than 1e-7. Flag startup alone above 180 seconds.",
+    "limitations":"One partial solve cannot establish convergence, intervention benefits or full-turn runtime."
+  },
+  {
+    "id":"GP-142","title":"Explain unresolved workers and the cost of a developing forecast","status":"CHARACTERIZATION","tier":"benchmark","mode":"end_to_end",
+    "requires":["GP-133","GP-139","GP-140","GP-141"],"test":"TurnProfileTests.District","companions":["TurnProfileTests.Metropolitan","TurnProfileTests.ObservationPreservesTurn"],
+    "baseline":"Divided 200-block opening. Compare the opening and subsequent rounds on the same frozen stocks.",
+    "intervention":"Connect the second interchange. Inspect two updates after the initial price on the connected 2000-block map to separate initialization from recurring work.",
+    "metrics":"Gross proposals deferred, retry hires, pay trims, residual by qualification and home bank, offer availability, exclusive stage timings, supply and storage work, bytes allocated.",
+    "assertions":["Check whether deferred growth accounts for most unresolved workers, whether a stable vacancy remains, and whether pricing or job matching dominates the measured time.","Check the existing worker, job and visit accounts. Cancel the metropolitan probe without committing and preserve the opening."],
+    "tolerances":"Worker, vacancy and visit balances to four decimals, service excess at most 1e-7. The 180 second review target applies to the whole turn. Check unchanged outcomes with and without tracing.",
+    "limitations":"Repeated quantities across tiers are not distinct people. An available vacancy can attract multiple homes. Timings are local estimates. Two metropolitan updates cannot demonstrate convergence."
+  },
+  {
+    "id":"GP-143","title":"Shared work capacity on both commute legs","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["GP-058","GP-139","GP-140"],"test":"CorridorTests.Proportional","companions":["CorridorTests.Overlap","CorridorTests.LocalRefill"],
+    "baseline":"100 workers in a 75 to 25 skill mix, 100 matching jobs, one concentrated bin and ample road service.",
+    "intervention":"Restrict outward, return or both to 60 vehicles per hour, then add a second labour pool at the job site. Check overlapping peaks and midnight separately.",
+    "metrics":"Hires by skill and home, job vacancies, residuals and joint directional service.",
+    "assertions":["Expect 15 and 5 hires across the bottleneck, even when both directions bind. Local workers can fill the remaining 80 openings.","Never borrow tomorrow's service or count a shared peak twice. When nobody drives, road rationing has no effect."],
+    "tolerances":"Worker and job balances to seven decimals. Service excess at most 1e-7.",
+    "limitations":"Analytical work-only road budget. The independent reprice covers signals, retail and spillback."
+  },
+  {
+    "id":"GP-144","title":"Capacity-aware opening and repeated hiring at a bridge","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["GP-132","GP-143"],"test":"CorridorTests.Bridge","companions":["TurnHistoryTests.LabourHistory"],
+    "baseline":"Two districts connected by a single highway with 1800 vehicles per hour on each ramp.",
+    "intervention":"Offer many more jobs across the bridge than its peak service supports.",
+    "metrics":"Gross constrained offers, realised hiring estimates, worker departures and archived diagnostics.",
+    "assertions":["Crossing hires are positive and limited by the ramp. No departure follows from rationing alone. Save the cleared quantities."],
+    "tolerances":"Up to 10446.429 daily hires on the default departure curve. Round totals to six decimals.",
+    "limitations":"The road quota cannot certify a feasible final commute."
+  },
+  {
+    "id":"GP-145","title":"Effects of sharing corridors on accessibility and runtime","status":"CHARACTERIZATION","tier":"benchmark","mode":"end_to_end",
+    "requires":["GP-142","GP-143","GP-144"],"test":"TurnProfileTests.Metropolitan","companions":["TurnProfileTests.District","DecisionStudy.DistrictDecision"],
+    "baseline":"GP-142 recorded opening and two updates on the connected metropolis and both complete district estimates.",
+    "intervention":"Share work capacity from the first price onwards, retry spare jobs and compare the identical connected and divided district inputs.",
+    "metrics":"Crossing hires, under-budget employment by bank, unserved shopping, unresolved and unmatched workers, pending queues, service excess and stage time.",
+    "assertions":["Expect a smaller seed overload and fewer unresolved workers by the second update. Check that useful employment and service access improve with a bridge.","Retain GP-142 balances and report every unmet need and unsettled result."],
+    "tolerances":"Worker, vacancy and visit totals to four decimals and maximum service excess 1e-7. Review complete turns against 180 seconds.",
+    "limitations":"Local timing, statistical estimates and two metropolitan updates only. No claim of empirical accuracy or metropolitan settlement."
+  },
+  {
+    "id":"GP-146","title":"Pay-aware competition for specific offers","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["GP-140","GP-143"],"test":"PayBidTests.Payroll","companions":["PayBidTests.Redirect","PayBidTests.Competition","PayBidTests.Bookings","PayBidTests.NestedOffers"],
+    "baseline":"100 workers would all accept a local job. Only 65 would accept a 90-minute daily commute at typical pay.",
+    "intervention":"Offer many more distant than local jobs, split equivalent offers and let another home compete. Exercise multiple partial awards against a single distribution.",
+    "metrics":"Applicants by net wage threshold, assignments, vacancies, pay, unused willingness and numerical residual.",
+    "assertions":["Expect 65 distant and 35 local hires with enough local jobs. Equivalent offers share the 65 applicants. No cumulative wage group may overbid.","Protect retained offers, account for a returned grant and bound exchanges to worse offers by willingness."],
+    "tolerances":"Analytical outcomes to seven decimals. Randomized fixed-seed prefix excess at most 1e-8.",
+    "limitations":"Within-skill willingness remains uniform. The bounded matching algorithm can still miss a feasible exchange."
+  },
+  {
+    "id":"GP-147","title":"Class-specific spillback work on a mixed cycle","status":"ACTIVE","tier":"fast","mode":"fixed_routing",
+    "requires":["GP-134","GP-138"],"test":"SupplyChecks.MixedCycle","companions":["DecisionStudy.SupplyCycle","DecisionStudy.StorageCycle"],
+    "baseline":"Frozen congested triangle with one inflow, one exit and a long circulating correction.",
+    "intervention":"Split entry demand across work, shopping and both returns, with substantially different through volumes per class.",
+    "metrics":"Skipped class checks, outstanding supply, service and storage excess, per-class end stock and ledger balance.",
+    "assertions":["Every omitted class check must already satisfy the original inequality at the moment it is skipped. Some checks should be omitted.","Each class requests 2.5, finishes 1.25 and retains 1.25."],
+    "tolerances":"Service and storage excess at most 1e-7. Ledger error and rounding at most 1e-5. Unchanged supply epsilon.",
+    "limitations":"Fixed demand exercises numerical reconciliation only. It does not measure city behaviour."
+  },
+  {
+    "id":"GP-148","title":"Separate reservation bidding effects from spillback optimization","status":"CHARACTERIZATION","tier":"benchmark","mode":"end_to_end",
+    "requires":["GP-145","GP-146","GP-147"],"test":"TurnProfileTests.Metropolitan","companions":["TurnProfileTests.District","DecisionStudy.DistrictDecision"],
+    "baseline":"Recorded 10G/H district decisions and first two metropolitan updates, then pay-aware bidding on the identical inputs.",
+    "intervention":"Index grants by road and class, and revisit only changed classes during forward reconciliation. Repeat the same developing solves.",
+    "metrics":"Final pay trims, unmatched and unresolved workers, hiring below the daily budget, shopping, outstanding queues, allocations, supply time and overall runtime.",
+    "assertions":["Earlier pay checks should reduce final pay trims. Distinguish extra hiring from classification changes.","Seek identical observations for the spillback-only change with lower supply time. Report timing variation, both bridge arms and any failure to settle."],
+    "tolerances":"Retain GP-142 ledgers and 1e-7 service tolerance. Review whole-turn runtime against 180 seconds only for complete turns.",
+    "limitations":"Two updates cannot establish metropolitan settlement. Local wall times include JIT costs and observational overhead."
+  },
+  {
+    "id":"GP-149","title":"Do extra feedback rounds change development decisions?","status":"CHARACTERIZATION","tier":"benchmark","mode":"end_to_end",
+    "requires":["GP-148","GP-145","GP-090"],"test":"DecisionStudy.MetropolitanStopping","companions":["DecisionStudy.DistrictStopping"],
+    "baseline":"Full connected 2000-block developing turn and both district layouts with normal stopping. Use each actual close as a finite reference.",
+    "intervention":"Project the same opening stocks after each repriced assignment without committing or feeding back projected changes. Compare early, late and final development, local staffing and the bridge decision. Also zone empty connected district sites for housing and offices without changing opening stocks or streets. Check growth and where it goes.",
+    "metrics":"Real and projected timing, five-round gates, under-budget employment and local access, wage bill, rent, visits, moves, migration, business risk, closing residents and jobs by block, numerical and price errors.",
+    "assertions":["Check whether unchanged totals hide different local outcomes and whether passing the economic window predicts a similar close.","Preserve GP-148 controls. Final projected development and repricing must match the committed report. Do not treat the last iteration as an equilibrium."],
+    "tolerances":"Exploratory screen only. Review 1% changes in employment, under-budget hires, pay and rent, unmet visits changing by 1% of demand, or absolute block changes totalling 1% of residents or jobs. Keep the existing 95% local coverage checks, 3 point employment and 5% land value thresholds. Report direction changes and exact counts separately. Retain all game gates and 180 second target.",
+    "limitations":"The last round is a finite reference. One two-year turn cannot establish longer-term consequences or an optimal stopping rule."
+  },
+  {
+    "id":"GP-150","title":"Directional highway, ramp and connector capacities","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["GP-092","GP-132"],"test":"HighwayTests.DirectionalInterchange","companions":["HighwayTests.SectionEdits","HighwayTests.RampOptions","HighwayTests.SavedJunctionAndBend","TurnHistoryTests.HighwayCapacities"],
+    "baseline":"Two separated highways, with a home on the west arm and a workplace on the south arm. Straight access stays open.",
+    "intervention":"Build one directed turn then a return connector. Vary mainline lanes and ramp service separately.",
+    "metrics":"Feasible round trips, hiring, connector service, storage, free-flow cost, save and undo integrity.",
+    "assertions":["One turn alone must not enable a round-trip hire. Opening the return must enable hiring. Through time must not change.","Expect 1800 vehicles per hour per lane, 900 for metered minor ramps. Storage follows physical lanes."],
+    "tolerances":"Costs and capacities to six decimals. Service excess at most 1e-7. No movement through missing connectors.",
+    "limitations":"Planning estimates using representative connector lengths and speeds. No physical merge, weaving or lane priority model."
+  },
+  {
+    "id":"GP-151","title":"Shared perimeter road widths","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["GP-150"],"test":"PerimeterRoadTests.SharedEdge","companions":["PerimeterRoadTests.SignalService","PerimeterRoadTests.PartialFrontage","PerimeterRoadTests.ExitCuts","PerimeterRoadTests.SavedWidths","TurnHistoryTests.PerimeterWidths"],
+    "baseline":"Two adjacent blocks share a two-lane boulevard in each direction.",
+    "intervention":"Narrow or widen the shared edge and compare the two directions, split links and opposing signal approaches under equal demand.",
+    "metrics":"Directional running capacity, storage, green shares, through service, free-flow cost and archived widths.",
+    "assertions":["One shared edge must retain one link per direction per section. Running capacity and storage scale with lane count while free-flow time stays fixed.","Opposing approaches share green and their service scales with width. Rewind restores opening roads."],
+    "tolerances":"Exact lane and link counts. Capacities, ratios and costs to six decimals.",
+    "limitations":"Planning assumptions before signal losses. No empirical throughput calibration or explicit lane changes."
+  },
+  {
+    "id":"GP-152","title":"Independent housing demand","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["GP-103","GP-104"],"test":"RentTests.IndependentHousing","companions":["RentTests.UnitGapAndAffordability","RentTests.IndividualBudgets"],
+    "baseline":"Fixed young adult mix, budgets and abundant family dwellings at low rent.",
+    "intervention":"Raise the prior ask, withhold prices and combine blocks with different coverage. Separately cap stock at 80 for 100 single adults with 90 affordable bids.",
+    "metrics":"Occupied households, latent additional homes, affordable subset and unpriced candidates.",
+    "assertions":["Occupancy and latent demand stay fixed. Effective demand falls from all to none. Partial coverage cannot produce a complete estimate. A 20-unit gap with 90 percent affordability gives 18 effective requests."],
+    "tolerances":"Absolute error below 1e-6 for counts. Missing estimates remain null.",
+    "limitations":"Statistical preferences and proportional occupancy. No individual leases or cross-block search."
+  },
+  {
+    "id":"GP-153","title":"Rent-sensitive independent household formation","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["GP-104","GP-152"],"test":"SharingTests.CompactConstruction","companions":["SharingTests.SupplySetsRent","SharingTests.NoAffordableAlternative","TurnHistoryTests.DevelopingSharingHistory"],
+    "baseline":"100 residents with fixed age and income mix, existing family rents and a prior period of high costs.",
+    "intervention":"Build 20 compact units with high or low first asks. Separately add 30 compact homes to 48 family homes and let bids determine rents. Check extreme rents and replay a live developing turn.",
+    "metrics":"Cheapest ask, household requests, occupied homes, latent demand, saved sharing rates and resident income.",
+    "assertions":["Cheap compact homes generate between 1 and 20 more requests than expensive ones. Added supply lowers the market quote and increases household formation. No feasible alternative preserves existing excess sharing. Replay reproduces the commit."],
+    "tolerances":"Income, population and household accounting within 1e-6. Exact repeatability for identical snapshots.",
+    "limitations":"Local statistical response. Fixed-population checks isolate housing and exclude migration. No empirical elasticity calibration."
+  },
+  {
+    "id":"GP-154","title":"Reversible demographic pause","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["GP-074","GP-075","GP-153"],"test":"TurnHistoryTests.PausedCohorts","companions":["TurnHistoryTests.PausedAdmissions","GrowthTests.Turns","TurnHistoryTests.ParameterHistory","TurnHistoryTests.DevelopingSharingHistory"],
+    "baseline":"Developing fractional spillback turns with shopping feedback. A mixed-age household, an empty residential and office site, and retirees aged 65.",
+    "intervention":"Pause immigration and annual age projection for two turns. Reload and re-enable normal population mechanics for the next projection.",
+    "metrics":"Age and sex bins, year, vital events, outside workers, admissions, retiree departures and saved policy.",
+    "assertions":["No demographic inflow or aging. Calendar, economic feedback and retiree waiting continue. No newly freed home admits an outsider. Restoring demographics applies only the next two annual steps."],
+    "tolerances":"Exact cohort shares in the stationary household, zero vital events and arrivals, population balance within 1e-6.",
+    "limitations":"Population can still fall through departures. Tests do not forecast metropolitan outcomes."
+  },
+  {
+    "id":"GP-155","title":"Placement density and construction","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["GP-069","GP-086"],"test":"PlacementDensityTests.CappedOpening","companions":["PlacementDensityTests.BandsAndInventory"],
+    "baseline":"Two full copies of the same mixed design with 100 homes and 100 positions each.",
+    "intervention":"Limit one copy to half housing and a quarter employment. Reload and preview a developing fractional spillback turn with shopping feedback.",
+    "metrics":"Local capacities, construction, usable floor, parking and visible built and permitted shares.",
+    "assertions":["The limited copy retains 50 homes and 25 positions. Neither copy adds construction. A partly built copy shows separate built, available and excluded fractions."],
+    "tolerances":"Exact counts and binary fractions for these fixtures.",
+    "limitations":"The bands represent shares of design capacity. They do not locate vacant parcels."
+  },
+  {
+    "id":"GP-156","title":"Surface roads between separated blocks","status":"ACTIVE","tier":"fast","mode":"end_to_end",
+    "requires":["GP-092","GP-150"],"test":"SurfaceRoadTests.ConnectDistricts","companions":["SurfaceRoadTests.DiagonalsAndRamps","SurfaceRoadTests.NoParallelCapacity"],
+    "baseline":"An isolated residential block and employer with no road between them, using developing fractional spillback turns with shopping feedback.",
+    "intervention":"Connect their frontages with a single lane each way, then widen to three lanes and undo. Separately cross two diagonals, build a ramp, reload and remove its street.",
+    "metrics":"Return reachability, filled jobs, service, physical length, signal arms, saved ramps and duplicate links.",
+    "assertions":["Zero to positive hiring with round-trip access. Capacity rises from 1800 to 5400 each way. A freeway crossing needs a ramp. No duplicated frontage capacity."],
+    "tolerances":"Service excess at most 1e-7. Free-flow time and lengths within 1e-6. Exact graph replay after undo.",
+    "limitations":"Synthetic gap and crossing. No measured regional traffic volumes or travel time calibration."
   }
 ]

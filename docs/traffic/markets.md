@@ -1,6 +1,10 @@
 # Office and retail markets (6A–6D)
 
-**Traffic simulation → Job access → Preview turn** computes an economic scenario. Select a layer and point to a block or click to inspect the local results. **Next turn** applies the ordinary preview if its inputs still match, or calculates a new one. The saved block observations inform the next two-year turn. No stores open or buildings develop automatically.
+[Business access and viability (9B–9C)](business.md) adds six maps and updates live shopping capacity to two visits per employee. The 20-visit calibration below applies to the historical comparison.
+
+The [7A–7B planning model](households.md) now multiplies qualification-specific base pay by the office pay factor and splits jobs by sector within each requirement. The original experiments below retain their original qualification inputs and wage reference.
+
+Open **City simulation → Preview turn → Business**. Select a layer and point to a block or click to inspect the local results. **Next turn** applies the ordinary preview if its inputs still match, or calculates a new one. The saved block observations inform the next two-year turn. See [development](development.md) for what changes after the estimate.
 
 | Layer | Reading the map |
 |---|---|
@@ -20,7 +24,7 @@ Economic indexes use 100 as the reference. The colour ranges for site indexes ad
 3. Match workers and allocate retail visits. Each of at most three feedback rounds prices demand from current matches and served visits, updates expected work times and repeats both allocations. Freeze pay, prices and assortment. Only staffing and remaining capacity change on the supply side. Check changes in shopping destinations and service status as well as employment. The last **Final check** prices the final demand without rematching. The pressure map still shows the demand entering the last update.
 4. Save the per-block results and purpose-specific delays on commit. This extends the optional last observation and expectations in city format 2. A preview or cancelled turn cannot write economic history. The model stores no extra OD-by-time arrays. Shopping costs use a separate pair of scalar matrices on a warm start. The next turn can respond to queues at shopping hours even if commuter traffic has different peaks.
 
-**Calculate access**, the fixed congestion and service tests, GP-039 and **Test averaging** retain their time-only matching and original shopping assumptions. Changing from those views to an economic preview changes several inputs. The physical LTM weekday remains separate. These are statistical allocations and estimates of demand. They do not measure vehicle movement or fund physical activity credits.
+GP-039 retains time-only matching and fixed shopping for comparison. Turn results estimate demand and travel costs. They do not measure vehicle movement.
 
 ## Rules and tuning assumptions
 

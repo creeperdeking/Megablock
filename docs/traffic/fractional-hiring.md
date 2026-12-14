@@ -1,10 +1,10 @@
 # Fractional hiring and the 90-minute boundary
 
-The [6G comparison](congestion-prices.md) adds shared congestion prices to this method. Select **Fractional hiring** in the hiring menu to run 6F alone.
+The [6G comparison](congestion-prices.md) adds shared congestion prices to this method. Both methods remain available in the test suite.
 
-In **Traffic simulation → Job access**, turn on **Fractional hiring** and choose **Preview turn**. The choice applies to **Next turn** on either tab. Changing it clears the preview. Advancing saves the selected mode and the outcome. New cities and saves without the field still start with the three-round method. **Test averaging** remains an independent, preview-only control without office pay or retail feedback.
+**Fractional + spillback + adaptive routes** uses the slot retention logic below together with directional queues and alternative work paths. See the [combined trial](spillback.md#fractional-hiring-with-spillback) for the differences from the original fixed-route experiment. Historical reports retain the original hiring method.
 
-Treat **Unsettled** as provisional. A preview prices the proposed employment and shopping trips on fixed routes. It cannot verify finite road storage, spillback or physical journey completion. The road layer shows the last matching pass. The final commute check estimates the costs of the resulting trips in a separate pass.
+Treat **Unsettled** as provisional. The original 6F comparison prices employment and shopping trips on fixed routes. It cannot verify finite road storage, spillback or physical journey completion. The road layer shows the last matching pass. The final commute check estimates the costs of the resulting trips in a separate pass.
 
 ## 6E · Diagnosing reversals
 

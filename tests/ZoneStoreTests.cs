@@ -10,7 +10,7 @@ public class ZoneStoreTests
         var directory = Path.Combine(Path.GetTempPath(), "megablock-zones-" + Guid.NewGuid().ToString("N"));
         try
         {
-            var design = new ZoneDesign(BuildingUse.Residential, 8, 0.55f, 6, 3.5f, 36f);
+            var design = new ZoneDesign(BuildingUse.Residential, 8, 0.55f, 6, 126f);
             ZoneStore.Write(directory, new SavedZone("lot", "Courtyard", design));
 
             var loaded = Assert.Single(ZoneStore.ReadAll(directory));
@@ -24,9 +24,8 @@ public class ZoneStoreTests
             Assert.Equal(48f, loaded.Design.DepthMeters, 2);
             Assert.Equal(loaded.Design.Building().Width, loaded.Design.LotWidthMeters, 2);
             Assert.Equal(0.55f, loaded.Design.Coverage, 3);
-            Assert.Equal(6, loaded.Design.Households);
-            Assert.Equal(3.5f, loaded.Design.PeoplePerHousehold, 3);
-            Assert.Equal(36f, loaded.Design.LivingSpacePerPersonM2, 3);
+            Assert.Equal(6, loaded.Design.Dwellings);
+            Assert.Equal(126f, loaded.Design.DwellingM2, 3);
             Assert.Equal(SimConstants.SquareMetersPerJob, loaded.Design.SquareMetersPerJob);
 
             ZoneStore.Remember(directory, office.Id);
@@ -51,9 +50,8 @@ public class ZoneStoreTests
                 }
                 """);
             var legacy = Assert.Single(ZoneStore.ReadAll(directory));
-            Assert.Equal(1, legacy.Design.Households);
-            Assert.Equal(2.5f, legacy.Design.PeoplePerHousehold, 3);
-            Assert.Equal(0.5f * 18f * 48f * 3f / 2.5f, legacy.Design.LivingSpacePerPersonM2, 2);
+            Assert.Equal(1, legacy.Design.Dwellings);
+            Assert.Equal(0.5f * 18f * 48f * 3f, legacy.Design.DwellingM2, 2);
 
             File.WriteAllText(
                 Path.Combine(directory, "cubic.json"),
@@ -75,7 +73,7 @@ public class ZoneStoreTests
                 }
                 """);
             var cubic = ZoneStore.ReadAll(directory).Single(zone => zone.Id == "cubic");
-            Assert.Equal(300f / 3f / 2.5f, cubic.Design.LivingSpacePerPersonM2, 2);
+            Assert.Equal(300f / 3f, cubic.Design.DwellingM2, 2);
         }
         finally
         {

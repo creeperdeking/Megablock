@@ -1,0 +1,14 @@
+{
+  "id": "036241643c649d2a0ebf34dd1b85dc5b",
+  "name": "LA Mall Stores",
+  "use": 4,
+  "floors": 2,
+  "lotWidth": 0,
+  "coverage": 0.35,
+  "dwellings": 8,
+  "dwellingM2": 90,
+  "perJob": 65,
+  "parkingPerHousehold": 1,
+  "parkingPerJob": 0.7,
+  "commercialM2PerParkingSpace": 30
+}

@@ -30,6 +30,10 @@ public sealed class MapCatalog
 
     public MapSlot Current => _maps.First(slot => slot.Id == CurrentId);
 
+    public TurnHistory History(string dataDirectory) => IsSafeId(CurrentId)
+        ? new TurnHistory(dataDirectory, CurrentId)
+        : throw new InvalidOperationException("No map is open.");
+
     public static MapCatalog Open(string dataDirectory)
     {
         Directory.CreateDirectory(dataDirectory);

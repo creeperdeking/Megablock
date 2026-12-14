@@ -1,0 +1,14 @@
+{
+  "id": "738333c3ddd323e9d3fadee46cf72203",
+  "name": "LA Workshops",
+  "use": 5,
+  "floors": 1,
+  "lotWidth": 0,
+  "coverage": 0.55,
+  "dwellings": 8,
+  "dwellingM2": 90,
+  "perJob": 60,
+  "parkingPerHousehold": 1,
+  "parkingPerJob": 0.75,
+  "commercialM2PerParkingSpace": 50
+}

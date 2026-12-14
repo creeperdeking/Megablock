@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Megablock;
 
 public readonly record struct CityZone(string ZoneId, int X, int Y, int CellsWide, int CellsHigh, BuildingUse Use)
@@ -17,10 +19,11 @@ public enum InfrastructureKind
     PowerGrid,
     Dam,
     Conduit,
+    SurfaceRoad,
 }
 
 /// <summary>One stretch of a line that is still being drawn, before it joins the network.</summary>
-public readonly record struct InfrastructureSpan(InfrastructureKind Kind, int X0, int Y0, int X1, int Y1)
+public readonly record struct InfrastructureSpan(InfrastructureKind Kind, int X0, int Y0, int X1, int Y1, HighwayLanes? Lanes = null)
 {
     public bool SameStretch(InfrastructureSpan other) =>
         Kind == other.Kind
@@ -34,9 +37,11 @@ public readonly record struct InfrastructureNode(int Id, int X, int Y, float Anc
     public float PlaceY => Anchored ? AnchorY : Y;
 }
 
-public readonly record struct InfrastructureEdge(int From, int To, InfrastructureKind Kind, float? HeightMeters = null, float? VolumeCubicMeters = null, string? Name = null);
+public readonly record struct InfrastructureEdge(int From, int To, InfrastructureKind Kind, float? HeightMeters = null, float? VolumeCubicMeters = null, string? Name = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] HighwayLanes? Lanes = null);
 
-public readonly record struct InfrastructureLink(InfrastructureKind Kind, int X0, int Y0, int X1, int Y1);
+public readonly record struct InfrastructureLink(InfrastructureKind Kind, int X0, int Y0, int X1, int Y1,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] HighwayLanes? Lanes = null);
 
 public readonly record struct InfrastructureStroke(InfrastructureKind Kind, float X0, float Y0, float X1, float Y1);
 
@@ -56,20 +61,28 @@ public sealed class InfrastructureNetwork
 
     public bool HasStretch(InfrastructureSpan span) => Covered(span.Kind, span.X0, span.Y0, span.X1, span.Y1);
 
-    public bool TryConnect(InfrastructureSpan span) => TryConnect(span.Kind, span.X0, span.Y0, span.X1, span.Y1);
+    public bool TryConnect(InfrastructureSpan span) => TryConnect(span.Kind, span.X0, span.Y0, span.X1, span.Y1, span.Lanes);
 
-    public bool TryConnect(InfrastructureKind kind, int x0, int y0, int x1, int y1)
+    public bool TryConnect(InfrastructureKind kind, int x0, int y0, int x1, int y1, HighwayLanes? lanes = null)
     {
+        if (kind == InfrastructureKind.SurfaceRoad)
+        {
+            lanes ??= SurfaceRoad.Default;
+            if (!SurfaceRoad.Valid(lanes.Value) || !SurfaceRoad.Straight(x0,y0,x1,y1)) return false;
+            var road = new InfrastructureLink(kind,x0,y0,x1,y1);
+            if (Links().Any(r=>SurfaceRoad.Overlaps(road,r))) return false;
+        }
+        else if (lanes.HasValue && (kind != InfrastructureKind.Highway || !lanes.Value.Valid)) return false;
         if ((x0 == x1 && y0 == y1) || Covered(kind, x0, y0, x1, y1))
             return false;
-        AddEdge(kind, x0, y0, x1, y1);
+        AddEdge(kind, x0, y0, x1, y1, kind == InfrastructureKind.SurfaceRoad ? lanes : lanes?.Override);
         SplitCrossings();
         MergeStraightRuns();
         return true;
     }
 
     /// <summary>
-    /// Cuts a highway where another highway crosses it, so the meeting point is a node both use.
+    /// Cut highways at highways and surface roads at surface roads. A crossing between layers requires a ramp.
     /// A highway that crosses a railway, a power line, or an aqueduct is left whole.
     /// A line that only touches another at an endpoint is left as it is.
     /// </summary>
@@ -83,7 +96,7 @@ public sealed class InfrastructureNetwork
             {
                 for (var j = i + 1; j < links.Length; j++)
                 {
-                    if (links[i].Kind != InfrastructureKind.Highway || links[j].Kind != InfrastructureKind.Highway)
+                    if (links[i].Kind != links[j].Kind || links[i].Kind is not (InfrastructureKind.Highway or InfrastructureKind.SurfaceRoad))
                         continue;
                     if (!TrySplitPoint(links[i], links[j], out var x, out var y))
                         continue;
@@ -143,10 +156,16 @@ public sealed class InfrastructureNetwork
                 if (left.Anchored || right.Anchored)
                     continue;
 
-                var kind = _edges[incident[0]].Kind;
+                var first = _edges[incident[0]];
+                var second = _edges[incident[1]];
+                var kind = first.Kind;
+                // Compare both profiles in the direction left -> node -> right.
+                var lanes = first.From == left.Id ? first.Lanes : first.Lanes?.Reversed();
+                if (lanes != (second.To == right.Id ? second.Lanes : second.Lanes?.Reversed()))
+                    continue;
                 _edges.RemoveAt(Math.Max(incident[0], incident[1]));
                 _edges.RemoveAt(Math.Min(incident[0], incident[1]));
-                AddEdge(kind, left.X, left.Y, right.X, right.Y);
+                AddEdge(kind, left.X, left.Y, right.X, right.Y, lanes);
                 RemoveNodeIfUnused(node.Id);
                 return true;
             }
@@ -216,7 +235,7 @@ public sealed class InfrastructureNetwork
                 continue;
             }
 
-            var link = new InfrastructureLink(edge.Kind, from.X, from.Y, to.X, to.Y);
+            var link = new InfrastructureLink(edge.Kind, from.X, from.Y, to.X, to.Y, edge.Lanes);
             var outside = Outside(link, left, top, right, bottom);
             if (outside.Count != 1 || !SameStretch(outside[0], link))
                 changed = true;
@@ -228,7 +247,7 @@ public sealed class InfrastructureNetwork
 
         var rebuilt = new InfrastructureNetwork();
         foreach (var piece in kept)
-            rebuilt.TryConnect(piece.Kind, piece.X0, piece.Y0, piece.X1, piece.Y1);
+            rebuilt.TryConnect(piece.Kind, piece.X0, piece.Y0, piece.X1, piece.Y1, piece.Lanes);
         foreach (var piece in precise)
             rebuilt.TryConnectPrecise(piece.Kind, piece.X0, piece.Y0, piece.X1, piece.Y1, piece.Height, piece.Volume, piece.Name);
         Restore(rebuilt.Nodes, rebuilt.Edges);
@@ -257,7 +276,7 @@ public sealed class InfrastructureNetwork
             if (from.Anchored || to.Anchored)
                 rebuilt.TryConnectPrecise(_edges[index].Kind, from.PlaceX, from.PlaceY, to.PlaceX, to.PlaceY, _edges[index].HeightMeters, _edges[index].VolumeCubicMeters, _edges[index].Name);
             else
-                rebuilt.TryConnect(_edges[index].Kind, from.X, from.Y, to.X, to.Y);
+                rebuilt.TryConnect(_edges[index].Kind, from.X, from.Y, to.X, to.Y, _edges[index].Lanes);
         }
 
         Restore(rebuilt.Nodes, rebuilt.Edges);
@@ -291,7 +310,7 @@ public sealed class InfrastructureNetwork
             if (from.Anchored || to.Anchored)
                 rebuilt.TryConnectPrecise(_edges[index].Kind, from.PlaceX, from.PlaceY, to.PlaceX, to.PlaceY, _edges[index].HeightMeters, _edges[index].VolumeCubicMeters, _edges[index].Name);
             else
-                rebuilt.TryConnect(_edges[index].Kind, from.X, from.Y, to.X, to.Y);
+                rebuilt.TryConnect(_edges[index].Kind, from.X, from.Y, to.X, to.Y, _edges[index].Lanes);
         }
 
         Restore(rebuilt.Nodes, rebuilt.Edges);
@@ -496,7 +515,7 @@ public sealed class InfrastructureNetwork
         var y1 = (int)Math.Round(link.Y0 + (link.Y1 - link.Y0) * to);
         if (x0 == x1 && y0 == y1)
             return;
-        kept.Add(new InfrastructureLink(link.Kind, x0, y0, x1, y1));
+        kept.Add(new InfrastructureLink(link.Kind, x0, y0, x1, y1, link.Lanes));
     }
 
     private static bool SameStretch(InfrastructureLink left, InfrastructureLink right) =>
@@ -532,7 +551,7 @@ public sealed class InfrastructureNetwork
         {
             if (!byId.TryGetValue(edge.From, out var from) || !byId.TryGetValue(edge.To, out var to))
                 continue;
-            links.Add(new InfrastructureLink(edge.Kind, from.X, from.Y, to.X, to.Y));
+            links.Add(new InfrastructureLink(edge.Kind, from.X, from.Y, to.X, to.Y, edge.Lanes));
         }
 
         return links.ToArray();
@@ -670,11 +689,23 @@ public sealed class InfrastructureNetwork
     private static bool VolumesMatch(float stored, float volume) =>
         MathF.Abs(stored - volume) <= MathF.Max(1f, MathF.Abs(volume) * 1e-5f);
 
-    private bool AddEdge(InfrastructureKind kind, int x0, int y0, int x1, int y1)
+    internal bool SetLanes(InfrastructureLink link, HighwayLanes lanes)
+    {
+        bool surface = link.Kind == InfrastructureKind.SurfaceRoad;
+        if (surface ? !SurfaceRoad.Valid(lanes) : link.Kind != InfrastructureKind.Highway || !lanes.Valid) return false;
+        var profile = surface ? lanes : lanes.Override;
+        int i = Array.IndexOf(Links(), link);
+        if (i < 0 || _edges[i].Lanes == profile) return false;
+        _edges[i] = _edges[i] with { Lanes = profile };
+        MergeStraightRuns();
+        return true;
+    }
+
+    private bool AddEdge(InfrastructureKind kind, int x0, int y0, int x1, int y1, HighwayLanes? lanes = null)
     {
         if ((x0 == x1 && y0 == y1) || HasExact(kind, x0, y0, x1, y1))
             return false;
-        _edges.Add(new InfrastructureEdge(NodeAt(x0, y0), NodeAt(x1, y1), kind));
+        _edges.Add(new InfrastructureEdge(NodeAt(x0, y0), NodeAt(x1, y1), kind, Lanes: lanes));
         return true;
     }
 
@@ -700,8 +731,8 @@ public sealed class InfrastructureNetwork
         if (index < 0)
             return false;
         _edges.RemoveAt(index);
-        AddEdge(link.Kind, link.X0, link.Y0, x, y);
-        AddEdge(link.Kind, x, y, link.X1, link.Y1);
+        AddEdge(link.Kind, link.X0, link.Y0, x, y, link.Lanes);
+        AddEdge(link.Kind, x, y, link.X1, link.Y1, link.Lanes);
         return true;
     }
 
@@ -902,6 +933,7 @@ public static class CityPlan
     {
         InfrastructureKind.Aqueduct => "Aqueduct",
         InfrastructureKind.Highway => "Highway",
+        InfrastructureKind.SurfaceRoad => "Surface road",
         InfrastructureKind.PowerGrid => "Power grid",
         InfrastructureKind.Dam => "Dam",
         InfrastructureKind.Conduit => "Conduit",

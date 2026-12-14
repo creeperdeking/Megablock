@@ -58,11 +58,23 @@ public static class TemplateImage
 
             IntersectionLayout.Plan(template.Roads, dress, out var slices, out var openings, out var corners);
             foreach (var opening in openings)
-                PaintPolygon(pixels, width, height, opening.Polygon, pixelsPerCell, CellPalette.Road);
+            {
+                if (!opening.Cover)
+                    PaintPolygon(pixels, width, height, opening.Polygon, pixelsPerCell, CellPalette.Road);
+            }
+
             foreach (var slice in slices)
-                PaintRoad(pixels, width, height, template.Roads[slice.Road], pixelsPerCell, roads, slice.Along0, slice.Along1);
+            {
+                if (slice.IsShoulder)
+                    PaintShoulder(pixels, width, height, template.Roads[slice.Road], pixelsPerCell, roads, slice);
+                else
+                    PaintRoad(pixels, width, height, template.Roads[slice.Road], pixelsPerCell, roads, slice.Pos0, slice.Neg0, slice.Pos1, slice.Neg1);
+            }
+
             foreach (var corner in corners)
                 PaintPolygon(pixels, width, height, corner.Polygon, pixelsPerCell, CellPalette.Sidewalk);
+            foreach (var opening in openings)
+                PaintPolygon(pixels, width, height, opening.Polygon, pixelsPerCell, CellPalette.Road);
 
             foreach (var (linkX, linkY) in RoadGeometry.ExternalConnections(template.Width, template.Height))
                 PaintDisc(pixels, width, height, linkX, linkY, 0.32f, pixelsPerCell, CellPalette.BorderLink);
@@ -206,8 +218,10 @@ public static class TemplateImage
         RoadLine road,
         int pixelsPerCell,
         IReadOnlyDictionary<string, RoadTile>? tiles,
-        float along0,
-        float along1)
+        float pos0,
+        float neg0,
+        float pos1,
+        float neg1)
     {
         if (!RoadPattern.TryAxes(road, out var length, out var ax, out var ay, out var px, out var py))
             return;
@@ -215,7 +229,42 @@ public static class TemplateImage
         (float X, float Y) At(float along, float side) => (
             road.X0 + ax * along + px * side,
             road.Y0 + ay * along + py * side);
-        var corners = new[] { At(along0, half), At(along1, half), At(along1, -half), At(along0, -half) };
+        var corners = new[] { At(pos0, half), At(pos1, half), At(neg1, -half), At(neg0, -half) };
+        if (road.DesignId != null
+            && tiles != null
+            && tiles.TryGetValue(road.DesignId, out var tile))
+        {
+            PaintPolygon(pixels, imageWidth, imageHeight, corners, pixelsPerCell, (x, y) =>
+            {
+                RoadPattern.Map(road, x, y, tile.PeriodMeters, length, ax, ay, px, py, out var u, out var v);
+                return tile.Sample(u, v);
+            });
+            return;
+        }
+
+        PaintPolygon(pixels, imageWidth, imageHeight, corners, pixelsPerCell, CellPalette.Road);
+    }
+
+    private static void PaintShoulder(
+        Rgba[] pixels,
+        int imageWidth,
+        int imageHeight,
+        RoadLine road,
+        int pixelsPerCell,
+        IReadOnlyDictionary<string, RoadTile>? tiles,
+        RoadSlice slice)
+    {
+        if (!RoadPattern.TryAxes(road, out var length, out var ax, out var ay, out var px, out var py))
+            return;
+        (float X, float Y) At(float along, float side) => (
+            road.X0 + ax * along + px * side,
+            road.Y0 + ay * along + py * side);
+        var corners = new[]
+        {
+            At(slice.Along0, slice.NearAcross),
+            At(slice.Along1, slice.NearAcross),
+            At(slice.Along1, slice.FarAcross),
+        };
         if (road.DesignId != null
             && tiles != null
             && tiles.TryGetValue(road.DesignId, out var tile))

@@ -18,7 +18,7 @@ public class TrafficRegistryTests
             Assert.True(ids.Add(Field("id")), Field("id"));
             Assert.Contains(Field("tier"), new[] { "fast", "extended", "benchmark", "empirical" });
             Assert.Contains(Field("mode"), new[] { "fixed_routing", "end_to_end", "observed_data" });
-            Assert.Contains(Field("status"), new[] { "ACTIVE", "CHARACTERIZATION", "NOT_IMPLEMENTED" });
+            Assert.Contains(Field("status"), new[] { "ACTIVE", "CHARACTERIZATION", "NOT_IMPLEMENTED", "ARCHIVED" });
             foreach (var field in new[] { "title","baseline","intervention","metrics","tolerances","limitations" })
                 Assert.False(string.IsNullOrWhiteSpace(Field(field)));
             foreach (var field in new[] { "requires", "assertions" })
@@ -26,6 +26,12 @@ public class TrafficRegistryTests
                 var values = row.GetProperty(field).EnumerateArray().ToArray();
                 Assert.NotEmpty(values);
                 Assert.All(values, v => Assert.False(string.IsNullOrWhiteSpace(v.GetString())));
+            }
+            if (Field("status") == "ARCHIVED")
+            {
+                Assert.Equal("codex/archive-traffic-diagnostics", Field("branch"));
+                Assert.False(string.IsNullOrWhiteSpace(Field("test")));
+                continue;
             }
             if (Field("status") == "NOT_IMPLEMENTED")
             {
@@ -39,36 +45,6 @@ public class TrafficRegistryTests
         foreach (var n in Enumerable.Range(1,27).Where(n => n != 16)) Assert.Contains($"GP-{n:000}",ids);
         Assert.Contains("GP-016A",ids);
         Assert.Contains("GP-016B",ids);
-    }
-
-    [Fact]
-    public void StrategicScenariosKeepTheirClaims()
-    {
-        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(TrafficStudy.ProjectRoot,
-            "docs/traffic/validation/strategic/scenarios.json")));
-        var ids = new HashSet<string>();
-        var allowed = new HashSet<string>
-        {
-            "PASS", "FAIL", "NOT_MEASURED", "NOT_APPLICABLE", "NOT_REPRESENTED",
-            "PERFORMANCE_PENDING", "CHARACTERIZATION",
-        };
-        foreach (var row in doc.RootElement.EnumerateArray())
-        {
-            var id = row.GetProperty("id").GetString()!;
-            Assert.Matches(@"^GP-S[0-9]{2}$", id);
-            Assert.True(ids.Add(id), id);
-            Assert.Contains(row.GetProperty("result").GetString()!, allowed);
-            Assert.False(string.IsNullOrWhiteSpace(row.GetProperty("claim").GetString()));
-            Assert.False(string.IsNullOrWhiteSpace(row.GetProperty("limitations").GetString()));
-            var test = row.GetProperty("test").GetString();
-            Assert.False(string.IsNullOrWhiteSpace(test));
-            var parts = test!.Split('.');
-            var method = typeof(StrategicStudyTests).GetMethod(parts[1]);
-            Assert.True(method?.IsDefined(typeof(FactAttribute), true) == true, test);
-        }
-
-        for (var index = 1; index <= 9; index++)
-            Assert.Contains($"GP-S{index:00}", ids);
     }
 
     private static void Verify(string name)

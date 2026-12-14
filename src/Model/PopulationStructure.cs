@@ -1,6 +1,16 @@
+using P = Megablock.SimulationParameters;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Megablock;
+
+/// <summary>Expected people over the turn, before migration. Includes newborn deaths.</summary>
+public readonly record struct VitalChange(double Births, double Deaths)
+{
+    [JsonIgnore] public double Net => Births-Deaths;
+    public static VitalChange operator +(VitalChange a,VitalChange b) =>
+        new(a.Births+b.Births,a.Deaths+b.Deaths);
+}
 
 /// <summary>
 /// One age band of the city, split by sex. Band height in the pyramid is <see cref="Years"/>.
@@ -20,7 +30,7 @@ public static class PopulationStructure
     public const int LastYear = 2060;
 
     private const int MaxAge = 100;
-    private const double MaleBirthShare = 0.512;
+    private const double MaleBirthShare = P.Population.MaleBirthShare;
 
     private static readonly Band[] Bands =
     [
@@ -45,6 +55,8 @@ public static class PopulationStructure
     private static readonly object Gate = new();
     private static double[][]? _maleShares;
     private static double[][]? _femaleShares;
+    private static PopulationProfile[]? _profiles;
+    private static Schedules? _schedules;
     private static bool _missing;
 
     public static bool TryForYear(int year, long inhabitants, out AgeCohort[] cohorts)
@@ -56,6 +68,44 @@ public static class PopulationStructure
         var index = Math.Clamp(year, FirstYear, LastYear) - FirstYear;
         var male = _maleShares[index];
         var female = _femaleShares[index];
+        cohorts = RoundBands(male,female,inhabitants);
+        return true;
+    }
+
+    internal static PopulationProfile? Seed(int year) => EnsureLoaded()
+        ? _profiles![Math.Clamp(year,FirstYear,LastYear)-FirstYear].AtYear(year) : null;
+
+    internal static PopulationProfile Advance(PopulationProfile start, int year) =>
+        Advance(start,year,1,out _);
+
+    internal static PopulationProfile Advance(PopulationProfile start, int year, double residents, out VitalChange change)
+    {
+        if (year < start.Year) throw new ArgumentOutOfRangeException(nameof(year));
+        if (!EnsureLoaded()) throw new InvalidOperationException("Age schedules unavailable.");
+        var pop = new Population(start.Male.ToArray(), start.Female.ToArray());
+        // Keep both annual steps on the opening scale, including surviving
+        // newborns in year two. Normalize only the closing age distribution.
+        VitalChange rates=default;
+        for (int y=start.Year; y<year; y++)
+        {
+            int i = Math.Clamp(y,FirstYear,LastYear)-FirstYear;
+            pop = Step(pop,_schedules!.Fertility![i],_schedules.QxMale![i],_schedules.QxFemale![i],out var annual);
+            rates+=annual;
+        }
+        change=new(residents*rates.Births,residents*rates.Deaths);
+        return PopulationProfile.Normalize(year,pop.Male,pop.Female);
+    }
+
+    internal static AgeCohort[] Summarize(PopulationProfile profile,long inhabitants)
+    {
+        var m = new double[1][];
+        var f = new double[1][];
+        StoreShares(new(profile.Male.ToArray(),profile.Female.ToArray()),m,f,0);
+        return RoundBands(m[0],f[0],inhabitants);
+    }
+
+    private static AgeCohort[] RoundBands(double[] male,double[] female,long inhabitants)
+    {
         var people = Math.Max(0L, inhabitants);
         var slots = Bands.Length * 2;
         var counts = new long[slots];
@@ -83,16 +133,14 @@ public static class PopulationStructure
                 counts[order[extra]]++;
         }
 
-        cohorts = new AgeCohort[Bands.Length];
+        var cohorts = new AgeCohort[Bands.Length];
         for (var band = 0; band < Bands.Length; band++)
             cohorts[band] = new AgeCohort(Bands[band].Range, Bands[band].Years, counts[band * 2], counts[band * 2 + 1]);
-        return true;
+        return cohorts;
     }
 
     private static bool EnsureLoaded()
     {
-        if (_maleShares != null)
-            return true;
         lock (Gate)
         {
             if (_maleShares != null)
@@ -125,6 +173,8 @@ public static class PopulationStructure
         var qxMales = schedules.QxMale ?? [];
         var qxFemales = schedules.QxFemale ?? [];
         var years = fertility.Length;
+        _profiles = new PopulationProfile[years];
+        _schedules = schedules;
         var maleShares = new double[years][];
         var femaleShares = new double[years][];
         var pop = Census1860Population(qxFemales.Length > 0 ? qxFemales[0] : []);
@@ -134,8 +184,9 @@ public static class PopulationStructure
             var qxMale = index < qxMales.Length ? qxMales[index] : [];
             var qxFemale = index < qxFemales.Length ? qxFemales[index] : [];
             StoreShares(pop, maleShares, femaleShares, index);
+            _profiles[index] = PopulationProfile.Normalize(FirstYear+index,pop.Male,pop.Female);
             if (index + 1 < years)
-                pop = Step(pop, rates, qxMale, qxFemale);
+                pop = Step(pop, rates, qxMale, qxFemale,out _);
         }
 
         _maleShares = maleShares;
@@ -206,11 +257,19 @@ public static class PopulationStructure
         return pop;
     }
 
-    private static Population Step(Population pop, double[] rates, double[] qxMale, double[] qxFemale)
+    private static Population Step(Population pop, double[] rates, double[] qxMale, double[] qxFemale,
+        out VitalChange change)
     {
         double births = 0;
         for (var age = 15; age <= 49; age++)
             births += pop.Female[age] * (1 - At(qxFemale, age) / 2) * At(rates, age - 10);
+
+        // Match measure() in tools/age-pyramid/src/simulate.ts, including
+        // mortality among births this year and the open-ended 100+ group.
+        double deaths=births*MaleBirthShare*At(qxMale,0)+births*(1-MaleBirthShare)*At(qxFemale,0);
+        for (int age=0;age<=MaxAge;age++)
+            deaths+=pop.Male[age]*At(qxMale,age)+pop.Female[age]*At(qxFemale,age);
+        change=new(births,deaths);
 
         var male = new double[MaxAge + 1];
         var female = new double[MaxAge + 1];

@@ -176,10 +176,18 @@ public class MarketTests
     }
 
     [Theory]
-    [InlineData(false,false)]
-    [InlineData(true,false)]
-    [InlineData(true,true)]
-    public void History(bool fractional,bool shadowPricing)
+    [InlineData(false,false,NetworkMode.None)]
+    [InlineData(true,false,NetworkMode.None)]
+    [InlineData(true,true,NetworkMode.None)]
+    [InlineData(false,false,NetworkMode.Fixed)]
+    [InlineData(false,false,NetworkMode.Shared)]
+    [InlineData(false,false,NetworkMode.Reroute)]
+    [InlineData(false,false,NetworkMode.Both)]
+    [InlineData(false,false,NetworkMode.Queued)]
+    [InlineData(false,false,NetworkMode.QueuedBoth)]
+    [InlineData(false,false,NetworkMode.Spillback)]
+    [InlineData(true,false,NetworkMode.Spillback)]
+    public void History(bool fractional,bool shadowPricing,NetworkMode networkMode)
     {
         var session = new EditorSession(new CityDocument(512,512));
         var b = session.CreateTemplate("Centre",256);
@@ -190,11 +198,11 @@ public class MarketTests
         var city = session.City;
         Assert.True(StampRules.TryPlaceIntoCity(city,session.Library,b.Id,0,0,out _));
         var snap = new TurnSnapshot(city,session.Library);
-        var turn = snap.Calculate(fractional:fractional,shadowPricing:shadowPricing);
+        var turn = snap.Calculate(fractional:fractional,shadowPricing:shadowPricing,networkMode:networkMode);
+        Assert.Throws<OperationCanceledException>(()=>snap.Calculate(token:new(true),networkMode:networkMode));
         var e = turn.Plan.Economy![0];
         Assert.True(e.OfficePay > 1 && e.OfficeFilled > 0);
         Assert.Null(city.Placements[0].Stock!.Last);
-        Assert.Null(snap.TestAveraging().Plan.Economy);
         Assert.True(snap.Commit(session,turn));
         Assert.Equal(e,city.Placements[0].Stock!.Last!.Economy);
         string path = Path.Combine(Path.GetTempPath(),"megablock-tests",Guid.NewGuid().ToString("N"));
@@ -204,8 +212,11 @@ public class MarketTests
             var reloaded = ProjectStore.Load(path).Session;
             Assert.Equal(fractional,reloaded.City.LastTurn!.Fractional);
             Assert.Equal(shadowPricing,reloaded.City.LastTurn.ShadowPricing);
+            Assert.Equal(networkMode,reloaded.City.LastTurn.NetworkMode);
             Assert.Equal(e,reloaded.City.Placements[0].Stock!.Last!.Economy);
-            var next = new TurnSnapshot(reloaded.City,reloaded.Library).Calculate(fractional:fractional,shadowPricing:shadowPricing);
+            var next = new TurnSnapshot(reloaded.City,reloaded.Library).Calculate(fractional:fractional,shadowPricing:shadowPricing,
+                networkMode:reloaded.City.LastTurn.NetworkMode);
+            Assert.Equal(turn.NetworkMode,next.NetworkMode);
             Assert.True(next.Warm);
             Assert.Equal(shadowPricing,next.ShadowPricing);
             Assert.Equal(turn.Fractional,next.Fractional);
@@ -235,16 +246,40 @@ public class MarketTests
     [TrafficBenchmark]
     public void StrongPrices() => Measure(true,true,strong:true);
 
-    private static void Measure(bool fractional, bool shadowPricing = false, bool strong = false)
+    [TrafficBenchmark]
+    public void NetworkMetropolis() => MeasureModes(true,
+        NetworkMode.Fixed,NetworkMode.Shared,NetworkMode.Reroute,NetworkMode.Both);
+
+    [TrafficBenchmark]
+    public void SpareCapacity() => MeasureModes(false,NetworkMode.Shared,NetworkMode.Both);
+
+    [TrafficBenchmark]
+    public void QueuedCapacity() => MeasureModes(false,NetworkMode.QueuedBoth,NetworkMode.Queued);
+
+    private static void MeasureModes(bool proportionalRetry,params NetworkMode[] modes)
+    {
+        var selected=Environment.GetEnvironmentVariable("MEGABLOCK_NETWORK_MODE");
+        var filter=string.IsNullOrEmpty(selected)?NetworkMode.None:Enum.Parse<NetworkMode>(selected,true);
+        Assert.True(filter==NetworkMode.None || modes.Contains(filter));
+        foreach (var mode in modes)
+        {
+            if (filter==NetworkMode.None || filter==mode)
+                Measure(false,networkMode:mode,proportionalRetry:proportionalRetry);
+        }
+    }
+
+    private static void Measure(bool fractional, bool shadowPricing = false, bool strong = false,
+        NetworkMode networkMode = NetworkMode.None, bool proportionalRetry=false)
     {
         var settings = new TrafficSettings();
         EmploymentFeedback Run(TrafficParcel[] parcels,BlockStock[] stocks)
         {
-            if (!strong) return EmploymentFeedback.Run(parcels,settings,cityTurn:true,stocks:stocks,
-                fractional:fractional,shadowPricing:shadowPricing);
+            if (!strong && !proportionalRetry) return EmploymentFeedback.Run(parcels,settings,cityTurn:true,stocks:stocks,
+                fractional:fractional,shadowPricing:shadowPricing,networkMode:networkMode);
             var clock = Stopwatch.StartNew();
             return EmploymentFeedback.Solve(BoulevardGraph.FromParcels(parcels,settings),parcels,settings,
-                clock:clock,cityTurn:true,stocks:stocks,shadowPricing:true,priceGain:4*CongestionPrices.DefaultGain);
+                clock:clock,cityTurn:true,stocks:stocks,shadowPricing:strong,priceGain:4*CongestionPrices.DefaultGain,
+                networkMode:networkMode,proportionalRetry:proportionalRetry);
         }
         var small = new TrafficParcel(0,0,256,256,100,50,100);
         Run([small],[Site(40,10)]);
@@ -279,7 +314,7 @@ public class MarketTests
             var a = turn.Plan;
             var e = a.Economy!;
             var c = a.Congestion!;
-            var result = new { layout, hash, elapsed, bytes, peak = Process.GetCurrentProcess().PeakWorkingSet64,
+            var result = new { layout, hash, Parameters=TrafficStudy.Inputs(settings), fractional, shadowPricing, strong, proportionalRetry, mode=networkMode.ToString(), elapsed, bytes, peak = Process.GetCurrentProcess().PeakWorkingSet64,
                 turn.Settled, turn.PreparationSeconds, c.Periods, c.MaxServiceExcess, c.Overloaded,
                 departures=turn.Departures.Sum(d=>d.Total), filled=e.Sum(b=>b.OfficeFilled),
                 officePay=e.Sum(b=>b.OfficeFilled*b.OfficePay)/e.Sum(b=>b.OfficeFilled),
@@ -290,13 +325,23 @@ public class MarketTests
                 shoppingSeconds=e.Sum(b=>b.ShopSeconds)/e.Sum(b=>b.VisitsServed),
                 turn.Rounds, turn.Review };
             string method = strong ? "shadow-strong" : shadowPricing ? "shadow" : fractional ? "fractional" : "market";
+            if (networkMode!=NetworkMode.None) method=(proportionalRetry?"network-":"spare-")+networkMode;
+            if (networkMode.HasFlag(NetworkMode.Queued)) method="queue-"+networkMode;
             File.WriteAllText(Path.Combine(TrafficStudy.Folder,$"{method}-{layout}.json"),
                 JsonSerializer.Serialize(result,new JsonSerializerOptions { WriteIndented=true }));
-            Assert.InRange(turn.Rounds.Length,1,fractional ? 14 : 3);
+            Assert.InRange(turn.Rounds.Length,1,networkMode!=NetworkMode.None ? WorkNetwork.Limit : fractional ? 14 : 3);
+            Assert.All(turn.Rounds,r=>Assert.InRange(r.ReservationExcess,0,1e-7));
             Assert.True(c.MaxServiceExcess <= 1e-7);
             Assert.Equal(3000000, result.visits + turn.Review!.UnmetShopping, 4);
             Assert.Equal(5000000, turn.Review.Filled+a.Limited.Vacant.Sum(),4);
             Assert.True(a.Limited.AboveBudget.Sum()==0);
+            if(networkMode.HasFlag(NetworkMode.Queued))
+            {
+                var q=Assert.IsType<WorkQueueReview>(turn.Review.Queue);
+                Assert.InRange(q.PeakSeconds,0,WorkQueue.Seconds+1e-6);
+                Assert.InRange(q.DeadlineExcess,0,1e-7);
+                Assert.InRange(q.EndBacklog,0,1e-7);
+            }
         }
     }
 }

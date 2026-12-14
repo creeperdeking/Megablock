@@ -13,17 +13,34 @@ public static class InfrastructureOffset
         InfrastructureLink link,
         IReadOnlyList<InfrastructureLink> all,
         float pitchCells,
-        float returnCells)
+        float returnCells) => Stroke(Prepare(link, all), pitchCells, returnCells);
+
+    // Sharing and continuation depend on the network. Only the pitch and return
+    // distance need to be reapplied when the camera changes scale.
+    internal sealed record Layout(InfrastructureLink Link, double Length,
+        IReadOnlyList<Piece> Pieces, float StartLane, float EndLane);
+
+    internal static Layout Prepare(InfrastructureLink link, IReadOnlyList<InfrastructureLink> all)
     {
         var dx = link.X1 - link.X0;
         var dy = link.Y1 - link.Y0;
         var length = Math.Sqrt(dx * (double)dx + dy * (double)dy);
         if (length < 1e-6)
-            return [];
+            return new(link, length, [], 0, 0);
 
         var pieces = Pieces(link, all, length);
         var startLane = NodeLane(link, all, pieces[0].Lane, atStart: true);
         var endLane = NodeLane(link, all, pieces[^1].Lane, atStart: false);
+        return new(link, length, pieces, startLane, endLane);
+    }
+
+    internal static List<OffsetVertex> Stroke(Layout layout, float pitchCells, float returnCells)
+    {
+        var (link, length, pieces, startLane, endLane) = layout;
+        if (pieces.Count == 0)
+            return [];
+        var dx = link.X1 - link.X0;
+        var dy = link.Y1 - link.Y0;
         var keys = new List<(float D, float Lane)> { (0f, startLane) };
         var lane = startLane;
         foreach (var piece in pieces)
@@ -103,7 +120,7 @@ public static class InfrastructureOffset
         return drawn;
     }
 
-    private readonly record struct Piece(float From, float To, float Lane);
+    internal readonly record struct Piece(float From, float To, float Lane);
 
     private static List<Piece> Pieces(InfrastructureLink link, IReadOnlyList<InfrastructureLink> all, double length)
     {

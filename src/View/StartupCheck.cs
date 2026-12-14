@@ -19,7 +19,7 @@ public static class StartupCheck
         if (Mathf.Abs(read.R - expected.R / 255f) > 0.02f || Mathf.Abs(read.G - expected.G / 255f) > 0.02f)
             throw new InvalidOperationException("Baked block texture did not round-trip through an image.");
 
-        var mesh = CityMeshBuilder.Build(new[] { new Placement(block.Id, 3, 4) }, block.Width, block.Height, ViewScale.CellPixels);
+        var mesh = CityMeshBuilder.Build(new[] { new Placement(block.Id, 3, 4) }, block, ViewScale.CellPixels);
         var arrays = mesh.SurfaceGetArrays(0);
         var vertices = arrays[(int)Mesh.ArrayType.Vertex].AsVector3Array();
         if (vertices.Length != 6)

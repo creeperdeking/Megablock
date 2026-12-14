@@ -1,0 +1,14 @@
+{
+  "id": "b54c20400129657fe1c3c260e4270575",
+  "name": "LA Low Offices",
+  "use": 2,
+  "floors": 2,
+  "lotWidth": 0,
+  "coverage": 0.3,
+  "dwellings": 8,
+  "dwellingM2": 90,
+  "perJob": 36,
+  "parkingPerHousehold": 1,
+  "parkingPerJob": 1,
+  "commercialM2PerParkingSpace": 50
+}

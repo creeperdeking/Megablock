@@ -5,8 +5,9 @@ namespace Megablock;
 internal sealed class WorkTree
 {
     internal readonly int[] Entry;
-    private readonly record struct Step(int Road,int Next,int Turn);
+    private readonly record struct Step(int Road,int Next,int Turn,int Suffix);
     private readonly Step[] _steps;
+    private readonly int[] _start;
 
     internal WorkTree(AccessRoutes routes, int[] entry, int[] next, int[] order)
     {
@@ -15,8 +16,40 @@ internal sealed class WorkTree
         for (int i=0;i<order.Length;i++)
         {
             int l=order[i], exit=next[l];
-            _steps[i] = new(l,exit,routes.Movement(l,exit));
+            // The temporary next array becomes a link-to-step index as
+            // each suffix is finalized in destination-first order.
+            _steps[i] = new(l,exit,routes.Movement(l,exit),exit<0 ? -1 : next[exit]);
+            next[l]=i;
         }
+        _start=new int[entry.Length];
+        for(int i=0;i<entry.Length;i++) _start[i]=entry[i]<0 ? -1 : next[entry[i]];
+    }
+
+    // Sparse refill visits only paths with a bid. Read the tightest
+    // grant or add the branch's weighted volume, without a path copy.
+    internal double Bid(int origin,double vehicles,double[] load,double[] grant)
+    {
+        double ratio=1;
+        for (int i=_start[origin];i>=0;i=_steps[i].Suffix)
+        {
+            int l=_steps[i].Road;
+            if (vehicles>0) load[l]+=vehicles;
+            else ratio=Math.Min(ratio,grant[l]);
+        }
+        return ratio;
+    }
+
+    internal bool Path(int origin,double[] spare,List<int> path)
+    {
+        path.Clear();
+        for(int i=_start[origin];i>=0;i=_steps[i].Suffix)
+        {
+            var s=_steps[i];
+            if(spare[s.Road]<=0 || (s.Turn>=0 && spare[s.Turn]<=0)) return false;
+            path.Add(s.Road);
+            if(s.Turn>=0) path.Add(s.Turn);
+        }
+        return true;
     }
 
     // One bounded detour search per active destination and peak. The cost

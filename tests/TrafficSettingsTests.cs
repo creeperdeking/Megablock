@@ -5,6 +5,21 @@ namespace Megablock.Tests;
 public class TrafficSettingsTests
 {
     [Fact]
+    public void Changing_traffic_settings_invalidates_a_turn_preview()
+    {
+        var city = new CityDocument(512, 512);
+        var library = new TemplateLibrary();
+        var preview = new TurnSnapshot(city, library);
+        Assert.True(preview.Current(city, library));
+        city.Traffic.WorkplaceAttendancePercent -= 5;
+        Assert.False(preview.Current(city, library));
+
+        var updated = new TurnSnapshot(city, library);
+        TrafficSettings.SetKnot(city.Traffic.ToWork, 14, 40);
+        Assert.False(updated.Current(city, library));
+    }
+
+    [Fact]
     public void A_thirty_minute_point_fills_the_ten_minute_steps_by_interpolation()
     {
         var steps = new double[TrafficSettings.Steps];

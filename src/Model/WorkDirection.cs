@@ -1,7 +1,11 @@
 namespace Megablock;
 
 [Flags]
-public enum NetworkMode { None=0, Shared=1, Reroute=2, Both=Shared|Reroute }
+public enum NetworkMode
+{
+    None=0, Shared=1, Reroute=2, Both=Shared|Reroute, Fixed=4,
+    Queued=Shared|8, QueuedBoth=Queued|Reroute, Spillback=16|Reroute
+}
 
 /// <summary>One direction of recurring work trips. A compact row exists
 /// only for destinations with jobs (AM) or resident workers (PM).</summary>
@@ -10,7 +14,8 @@ internal sealed class WorkDirection
     internal struct Leg
     {
         internal double Direct, Detour, Share, Offered, Reserved, ViaDetour, Ratio, GrantedShare;
-        internal bool CanSplit;
+        internal bool CanSplit, HasRoom;
+        internal double Response;
         internal readonly double Time => Direct+(Detour-Direct)*Share;
     }
 
@@ -26,11 +31,29 @@ internal sealed class WorkDirection
     private readonly AccessRoutes _routes;
     private readonly double[] _scratch;
     private readonly bool _back;
+    private readonly TrafficParcel[] _sites;
     internal readonly double[] Load,Grant;
     internal ref Leg Get(int h,int j) => ref _rows[_back?h:j].Legs[_slot[_back?j:h]];
 
-    internal WorkDirection(AccessRoutes routes, int[] homes, int[] jobs, bool back,CancellationToken token)
+    internal double Bid(int h,int j,double vehicles)
     {
+        var row=_rows[_back?h:j];
+        int origin=_back?j:h;
+        double share=Get(h,j).Share;
+        double direct=share==1 ? 1 : row.Direct.Bid(origin,vehicles*(1-share),Load,Grant);
+        return share==0 ? direct : Math.Min(direct,row.Other!.Bid(origin,vehicles*share,Load,Grant));
+    }
+
+    internal bool Path(int h,int j,bool detour,double[] spare,List<int> path)
+    {
+        var row=_rows[_back?h:j];
+        var tree=detour ? row.Other : row.Direct;
+        return tree!=null && tree.Path(_back?j:h,spare,path);
+    }
+
+    internal WorkDirection(AccessRoutes routes, int[] homes, int[] jobs, bool back,CancellationToken token,TrafficParcel[] sites)
+    {
+        _sites=sites;
         _routes=routes;
         _back=back;
         _origins=back?jobs:homes;
@@ -67,7 +90,34 @@ internal sealed class WorkDirection
         }
     }
 
-    internal void Times(GateDelay[] delays, double[][] free, double[][] target, bool update, CancellationToken token)
+    private double[]? _response;
+
+    internal static double Response(double error) =>
+        Math.Clamp(SimulationParameters.Labour.FullResponseSeconds / Math.Abs(error),
+            SimulationParameters.Labour.MinimumResponse,1);
+
+    // Every origin using a road or turn sees the same directional step.
+    // These are numerical weights only. They never enter travel times.
+    internal void SetResponse(GateDelay[] raw,GateDelay[] expected)
+    {
+        _response??=new double[raw.Length];
+        for (int i=0;i<raw.Length;i++)
+        {
+            double error=_back ? raw[i].Back-expected[i].Back : raw[i].Out-expected[i].Out;
+            // An empty road can look stable immediately after a mass withdrawal.
+            // Reopen gradually, without slowing any mandatory reduction.
+            double previous=_response[i];
+            double target=Response(error);
+            const double keep=1-SimulationParameters.Solver.NetworkWeight;
+            // Repeated shocks signal that the previous step was still too
+            // large. Shrink on each miss and grow only after a quiet price.
+            _response[i]=previous==0 ? target : target==1 ? Math.Min(1,previous/keep) :
+                Math.Max(SimulationParameters.Labour.MinimumResponse,Math.Min(target,previous*keep));
+        }
+    }
+
+    internal void Times(GateDelay[] delays, double[][] free, double[][]? target, bool update, CancellationToken token,
+        bool coordinate=false)
     {
         var costs=Values(delays);
         var gates=_routes.Graph.Gates;
@@ -87,13 +137,32 @@ internal sealed class WorkDirection
                     int l=tree.Entry[h];
                     double seconds=l<0 ? min : gates[h].ConnectorSeconds+gates[d].ConnectorSeconds+_scratch[l];
                     if (!double.IsFinite(seconds) || seconds<min-1e-6) throw new InvalidOperationException("Invalid route time.");
+                    if (_sites[a].Parking!=null)
+                    {
+                        var parking=BlockParking.Costs(_sites[a].Parking,_sites[b].Parking);
+                        seconds+=_back ? parking.Back : parking.Out;
+                    }
                     ref var v=ref row.Legs[i];
                     if (other) v.Detour=Math.Max(min,seconds);
                     else v.Direct=v.Detour=Math.Max(min,seconds);
                 }
+                if (!coordinate) return;
+                tree.Fold(_response!,_scratch,true);
+                for (int i=0;i<_origins.Length;i++)
+                {
+                    int l=tree.Entry[_origins[i]];
+                    double step=l<0 ? 1 : _scratch[l];
+                    ref var v=ref row.Legs[i];
+                    // Allow demand to leave a costly path. Only the current
+                    // and newly preferred routes can gain traffic together.
+                    if (!other) v.Response=step;
+                    else if (v.Share==1 && v.Detour<v.Direct) v.Response=step;
+                    else if (v.Share>0 || v.Detour<v.Direct) v.Response=Math.Min(v.Response,step);
+                }
             }
             Sweep(row.Direct,false);
             if (row.Other!=null) Sweep(row.Other,true);
+            if (target==null) continue;
             for (int i=0;i<_origins.Length;i++)
             {
                 int h=_origins[i], a=_back?d:h,b=_back?h:d;
@@ -103,10 +172,11 @@ internal sealed class WorkDirection
                 {
                     v.Offered=v.Reserved=v.ViaDetour=0;
                     v.Ratio=1;
+                    if (!coordinate) v.Response=1;
                     // Damp the response to a cheaper path. Near ties retain
                     // the prior split instead of flipping the entire cohort.
                     if (row.Other!=null && Math.Abs(v.Direct-v.Detour)>1)
-                        v.Share+=.5*((v.Detour<v.Direct?1:0)-v.Share);
+                        v.Share+=.5*v.Response*((v.Detour<v.Direct?1:0)-v.Share);
                 }
                 target[a][b]=v.Time;
             }
@@ -133,6 +203,31 @@ internal sealed class WorkDirection
                     if (l>=0) _scratch[l]+=vehicles*v.Offered*(other?v.Share:1-v.Share);
                 }
                 tree.Push(_scratch,Load,turns);
+            }
+            Sweep(row.Direct,false);
+            if (row.Other!=null) Sweep(row.Other,true);
+        }
+    }
+
+    // Keep the priced route split fixed. A commuter needs both legs,
+    // including each branch carrying a nonzero fraction of a leg.
+    internal void CorridorGrants(bool remaining,CancellationToken token)
+    {
+        foreach (int d in _destinations)
+        {
+            token.ThrowIfCancellationRequested();
+            var row=_rows[d];
+            void Sweep(WorkTree tree,bool other)
+            {
+                tree.Fold(Grant,_scratch,true);
+                for (int i=0;i<_origins.Length;i++)
+                {
+                    ref var v=ref row.Legs[i];
+                    int l=tree.Entry[_origins[i]];
+                    double grant=l<0 || (other ? v.Share==0 : v.Share==1) ? 1 : _scratch[l];
+                    if (remaining) v.HasRoom=grant>0 && (!other || v.HasRoom);
+                    else v.Ratio=other ? Math.Min(v.Ratio,grant) : grant;
+                }
             }
             Sweep(row.Direct,false);
             if (row.Other!=null) Sweep(row.Other,true);

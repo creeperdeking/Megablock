@@ -4,23 +4,6 @@ namespace Megablock.Tests;
 
 public class DepartureTests
 {
-    [Fact]
-    public void AveragingChecksTheActualFinalDistribution()
-    {
-        var s = new TrafficSettings { ShoppingVisitsPercent = 0 };
-        TrafficParcel[] sites = [new(0,0,256,256,2000,0,0), new(256,0,256,256,0,500,0),
-            new(512,0,256,256,0,500,0)];
-        var test = EmploymentFeedback.Run(sites,s,cityTurn:true,adaptive:true);
-        Assert.Equal(14,test.Rounds.Length);
-        Assert.Equal(1000,test.Review!.Filled,5);
-        Assert.True(test.Review.Reaches90Percent);
-        Assert.NotNull(test.Review.Response);
-        Assert.Equal(1000,test.Review.Response.Placed,5);
-        Assert.Equal(0,test.Departures.Sum(d => d.Total));
-        Assert.Throws<InvalidOperationException>(() => EmploymentFeedback.Run(
-            [sites[0] with { Skills=new(.25,0) },sites[1]],s,cityTurn:true,adaptive:true));
-    }
-
     private static EmploymentFeedback Pair(double back, double jobs = 20, double capacity = 3600, double population = 100)
     {
         var graph = BoulevardGraph.FromDirected([(0,0),(1,0)],
@@ -125,11 +108,6 @@ public class DepartureTests
             var before = city.Placements.Single().Stock!;
             Assert.True(before.OccupiedHomes>0 && before.ActiveJobs.Total>0);
             var snapshot = new TurnSnapshot(city,session.Library);
-            var comparison = snapshot.TestAveraging();
-            Assert.True(comparison.Experimental);
-            Assert.Equal(14,comparison.Rounds.Length);
-            Assert.NotNull(comparison.Review!.Response);
-            Assert.False(snapshot.Commit(session,comparison));
             var result = snapshot.Calculate();
             Assert.Equal(before,city.Placements.Single().Stock);
             Assert.Equal(before.Residents/2,result.Departures[0].TooFar,6);
@@ -137,7 +115,7 @@ public class DepartureTests
             Assert.False(snapshot.Commit(session,result));
             var after = city.Placements.Single().Stock!;
             Assert.Equal(before.Residents/2,after.Residents,6);
-            Assert.Equal(before.OccupiedHomes/2,after.OccupiedHomes);
+            Assert.Equal(result.Census![0]!.Housing!.Occupied,after.OccupiedHomes);
             Assert.Equal(before.BuiltHomes,after.BuiltHomes);
             Assert.Equal(before.ActiveJobs,after.ActiveJobs);
             Assert.Equal(after.Last!.Departures,city.LastTurn!.Departures);
@@ -148,7 +126,7 @@ public class DepartureTests
             Assert.Equal(after.Residents,city.Placements[0].Stock!.Residents,6);
             Assert.Equal(result.Review,city.LastTurn!.Review);
             Assert.Equal(after.Residents,city.LastTurn.Departures.Total,6);
-            Assert.Equal(0,TrafficDemand.Compile(city,session.Library).Blocks[0].Workforce);
+            Assert.Equal(0,TrafficDemand.CaptureParcels(city,session.Library)[0].Workers(city.Traffic.EmployedResidentPercent/100));
             var next=new TurnSnapshot(city,session.Library);
             var repeated=next.Calculate();
             Assert.Equal(0,repeated.Departures[0].Total);
@@ -157,7 +135,7 @@ public class DepartureTests
             city.Traffic.IntrablockSeconds=900;
             session.SetStock(before.Id,1,1,1,1);
             var restored=new TurnSnapshot(city,session.Library).Calculate();
-            Assert.Equal(before.Residents/4,restored.Plan.Workforce[0],6);
+            Assert.Equal((city.Placements[0].Stock!.Residents-after.Residents)/2,restored.Plan.Workforce[0],6);
             Assert.Equal(0,restored.Departures[0].Total);
         }
         finally

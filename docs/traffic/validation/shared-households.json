@@ -1,0 +1,150 @@
+{
+  "hash": "A710BE971D225F240BB8DF9980BC1C2503EF3117545E9CAFC13057EA59E7437C",
+  "Year": 2008,
+  "blocks": 367,
+  "opening": {
+    "Residents": 774491.6992688628,
+    "Households": 301469.558054911,
+    "PeoplePerHousehold": 2.5690544155300534,
+    "Potential": 407447.6147389778,
+    "Shared": {
+      "AdultChildren": 65484.397562610895,
+      "RoommatePairs": 8301.457410690702,
+      "OlderRelatives": 10126.765192672434
+    },
+    "Demand": 323534.9945730038,
+    "shortage": 22065.436518091596,
+    "Unassessed": 0,
+    "UnknownInventory": 0,
+    "Review": false
+  },
+  "closing": {
+    "Residents": 777989.5414414004,
+    "Households": 305592.79253801605,
+    "PeoplePerHousehold": 2.545837337916331,
+    "Potential": 412267.34014998155,
+    "Shared": {
+      "AdultChildren": 66698.7738669034,
+      "RoommatePairs": 8527.118132615797,
+      "OlderRelatives": 10198.750289063206
+    },
+    "Demand": 326842.69786139915,
+    "shortage": 21249.90532338152,
+    "Unassessed": 0,
+    "UnknownInventory": 0,
+    "Review": false
+  },
+  "seconds": 77.9628573,
+  "bytes": 1191339480,
+  "Settled": false,
+  "rounds": 30,
+  "GrowthSeconds": 0.4624528,
+  "travel": {
+    "Filled": 340854.5286941001,
+    "Positions": 425264.50121801894,
+    "Below90": 333539.2852489245,
+    "Above90": 7315.243445175884,
+    "OutSeconds": 1118.450807975393,
+    "BackSeconds": 1573.7993299373366,
+    "Pending": 1.3579236870323846E-06,
+    "MeterResidual": 0,
+    "Deferred": 0,
+    "SpillbackRisks": 0,
+    "UnmetShopping": 5.140055048258318E-13,
+    "MeanSeconds": 2692.2501379127298,
+    "ShareBelow90": 0.9785385176685135,
+    "PositionCoverage": 0.784310198226327,
+    "Reaches90Percent": true,
+    "NearHour": true,
+    "MeanAbsoluteError": 233.35900404301077,
+    "ShoppingOverlap": 0,
+    "Spillback": {
+      "FullRoads": 230,
+      "BlockedRoads": 230,
+      "Queued": 1.3579236870323846E-06,
+      "Held": 0,
+      "Rounding": 1.357883641988939E-06
+    },
+    "Queue": null
+  },
+  "Outstanding": 1.1174041372583996E-06,
+  "Deferred": 0,
+  "ResidualOffers": 0,
+  "MaxServiceExcess": 1.1368683772161603E-13,
+  "Periods": 19,
+  "Total": {
+    "Moved": 10082.088438235325,
+    "Arrivals": 0,
+    "NewWorkers": 0,
+    "HomesBuilt": 1855.1932929593042,
+    "JobsBuilt": 2945.592406792955,
+    "Openings": 2945.592406792955,
+    "Changed": 330,
+    "UnknownHousing": 0,
+    "UnbuiltCapacity": 30892.025824214572,
+    "UnbuiltJobs": 247429.7621706078,
+    "Households": {
+      "Residents": 777989.5414414004,
+      "households": 326842.69786139915,
+      "Occupied": 305592.79253801605,
+      "Sharing": 21249.90532338152,
+      "UnknownInventory": 0,
+      "Unassessed": 0,
+      "Shared": {
+        "AdultChildren": 66698.7738669034,
+        "RoommatePairs": 8527.118132615797,
+        "OlderRelatives": 10198.750289063206
+      }
+    },
+    "UnbuiltHomes": 10297.341532598908,
+    "Joint": {
+      "TimeShare": 0.35,
+      "Decisions": {
+        "Changes": 21720.556294612732,
+        "FromUnmatched": 110.66247292830361,
+        "WithMove": 247.2640751677722,
+        "Requested": 0,
+        "Matched": 0
+      },
+      "NextPriority": 24992.68859225253
+    },
+    "Business": {
+      "AtRisk": 78808.13246242287,
+      "Closed": 0,
+      "Vacant": 0,
+      "Removed": 0,
+      "ContestedVisits": 5891.184813585901,
+      "RetailPositions": 220919.43050947125,
+      "RetailStaff": 155178.93083258197,
+      "Visits": 235622.99638153944,
+      "Capacity": 310357.86166516395,
+      "OfficeRent": {
+        "Positions": 204345.0707085477,
+        "MeanAsk": 0.1636120674977,
+        "MeanMargin": 0.0908006072335504,
+        "LossPositions": 0
+      },
+      "RetailRent": {
+        "Positions": 220919.43050947125,
+        "MeanAsk": 0.2035921283024595,
+        "MeanMargin": -0.082839263701073,
+        "LossPositions": 162007.58237361224
+      }
+    },
+    "Vital": {
+      "Births": 21698.635287292764,
+      "Deaths": 10780.346617690246
+    },
+    "Migration": {
+      "ChildrenLeft": 0,
+      "RetireesMoved": 2688.190559181878,
+      "RetireesWaiting": 52167.11612132357,
+      "RetireesLeft": 7420.446497065104,
+      "RetireesUnassessed": 0,
+      "RetireesIn": 2688.190559181878,
+      "RetireesWithinTenMinutes": 1874.8539642260482
+    },
+    "HomesRemoved": 106.56244048636707,
+    "HomesAtRisk": 370.22071638658923
+  }
+}

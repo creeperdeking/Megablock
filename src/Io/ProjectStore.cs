@@ -26,6 +26,18 @@ public readonly record struct MapLayers(bool Altitude, bool Rivers, bool Contour
         (mask & 32) != 0);
 }
 
+// Stable identifiers in view.json, independent of the order of the tabs on screen.
+public static class EditorTab
+{
+    public const int Map = 0;
+    public const int Block = 1;
+    public const int Road = 2;
+    public const int Zone = 3;
+    public const int CitySimulation = 4;
+
+    public static bool ShowsCity(int tab) => tab is Map or CitySimulation;
+}
+
 public readonly record struct EditorView(int Tab, float? MapX, float? MapY, float? MapZoom, int Layers = -1)
 {
     public static EditorView Default { get; } = new(0, null, null, null);
@@ -46,15 +58,19 @@ public sealed class LoadResult
     public IReadOnlyList<string> Warnings { get; init; } = Array.Empty<string>();
 }
 
-public static class ProjectStore
+public static partial class ProjectStore
 {
     private const int CityVersion = 2;
+    // Older saves without a year used the original starting date.
+    private const int LegacyStartYear = 1866;
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     };
+
+    private static readonly JsonSerializerOptions Compact = new(JsonOptions) { WriteIndented = false };
 
     public static void Save(EditorSession session, string dataDirectory)
     {
@@ -76,19 +92,76 @@ public static class ProjectStore
             File.WriteAllText(Path.Combine(templatesDirectory, SafeFileName(template.Id) + ".json"), json);
         }
 
+        using var save = new PendingCity(dataDirectory);
+        save.Write(CityJson(session.City));
+        save.Publish();
+    }
+
+    private sealed class PendingCity(string directory) : IDisposable
+    {
+        private readonly string _temp = Path.Combine(directory, $"city.json.{Guid.NewGuid():N}.tmp");
+        internal string Target { get; } = Path.Combine(directory, "city.json");
+        internal void Write(string json) => File.WriteAllText(_temp, json);
+        internal void Publish() => File.Move(_temp, Target, overwrite: true);
+        public void Dispose()
+        {
+            if (File.Exists(_temp)) File.Delete(_temp);
+        }
+    }
+
+    // A Windows reader can permit reads and still deny replacement. Retry
+    // just the rename, keeping both the old save and the complete temp file.
+    internal static async Task WriteTurnCityAsync(string directory, string json, Action revalidate,
+        Action? waiting, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        using var save = new PendingCity(directory);
+        save.Write(json);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        int delay = 100;
+        const int timeout = 15_000;
+        while (true)
+        {
+            token.ThrowIfCancellationRequested();
+            try
+            {
+                save.Publish();
+                return;
+            }
+            catch (Exception ex) when (IsBusy(ex))
+            {
+                long remaining = timeout - clock.ElapsedMilliseconds;
+                if (remaining <= 0)
+                    throw new IOException($"Could not replace {save.Target} after 15 seconds. The year is unchanged.", ex);
+                if (delay == 100) waiting?.Invoke();
+                await Task.Delay((int)Math.Min(delay, remaining), token);
+                delay = Math.Min(1_000, delay * 2);
+                // Continue on the editor context. Edits and map switches
+                // may have happened while the file was unavailable.
+                revalidate();
+            }
+        }
+
+        static bool IsBusy(Exception ex) => OperatingSystem.IsWindows() &&
+            (ex is UnauthorizedAccessException || ex is IOException && (ex.HResult & 0xffff) is 32 or 33 or 1224);
+    }
+
+    internal static string CityJson(CityDocument city, TurnOutcome? next = null, TurnLink? previous = null)
+    {
         var cityDto = new CityDto
         {
             Version = CityVersion,
-            Displaced = session.City.Displaced,
-            LastTurn = session.City.LastTurn,
-            Expectations = session.City.Expectations,
-            Width = session.City.Width,
-            Height = session.City.Height,
-            Year = session.City.Year,
-            Placements = session.City.Placements.Select(ToPlacementDto).ToArray(),
-            Zones = session.City.Zones.Count == 0
+            Displaced = city.Displaced,
+            LastTurn = next?.LastTurn ?? city.LastTurn,
+            Expectations = next?.Expectations ?? city.Expectations,
+            PreviousTurn = next == null ? city.PreviousTurn : previous,
+            Width = city.Width,
+            Height = city.Height,
+            Year = next?.LastTurn.Year ?? city.Year,
+            Placements = (next?.Placements.AsEnumerable() ?? city.Placements).Select(ToPlacementDto).ToArray(),
+            Zones = city.Zones.Count == 0
                 ? null
-                : session.City.Zones.Select(zone => new CityZoneDto
+                : city.Zones.Select(zone => new CityZoneDto
                 {
                     ZoneId = zone.ZoneId,
                     X = zone.X,
@@ -97,12 +170,12 @@ public static class ProjectStore
                     CellsHigh = zone.CellsHigh,
                     Use = (int)zone.Use,
                 }).ToArray(),
-            HydroPlants = session.City.HydroPlants.Count == 0
+            HydroPlants = city.HydroPlants.Count == 0
                 ? null
-                : session.City.HydroPlants.Select(plant => new HydroPlantDto { X = plant.X, Y = plant.Y, Power = plant.PowerWatts }).ToArray(),
-            HydroConduits = session.City.HydroConduits.Count == 0
+                : city.HydroPlants.Select(plant => new HydroPlantDto { X = plant.X, Y = plant.Y, Power = plant.PowerWatts }).ToArray(),
+            HydroConduits = city.HydroConduits.Count == 0
                 ? null
-                : session.City.HydroConduits.Select(vertex => new HydroVertexDto
+                : city.HydroConduits.Select(vertex => new HydroVertexDto
                 {
                     PlantX = vertex.PlantX,
                     PlantY = vertex.PlantY,
@@ -110,22 +183,15 @@ public static class ProjectStore
                     Y = vertex.Y,
                     Chain = vertex.Chain,
                 }).ToArray(),
-            Traffic = WriteTraffic(session.City.Traffic),
+            Traffic = WriteTraffic(city.Traffic),
+            PerimeterRoads = city.PerimeterRoads.Count == 0 ? null
+                : JsonSerializer.SerializeToElement(city.PerimeterRoads, JsonOptions),
+            Infrastructure = WriteInfrastructure(city.Infrastructure, city.HighwayJunctions, city.HighwayExits) is { } graph
+                ? JsonSerializer.SerializeToElement(graph, JsonOptions) : null,
+            HalfBlockAltitudes = city.HalfBlockAltitudes is { } grid
+                ? JsonSerializer.SerializeToElement(WriteHalfBlockAltitudes(grid)) : null,
         };
-        var cityJson = JsonSerializer.Serialize(cityDto, JsonOptions);
-        var infrastructure = WriteInfrastructure(session.City.Infrastructure, session.City.HighwayJunctions);
-        var altitudes = session.City.HalfBlockAltitudes;
-        if (infrastructure != null || altitudes != null)
-        {
-            var root = JsonNode.Parse(cityJson)!.AsObject();
-            if (infrastructure != null)
-                root["infrastructure"] = JsonSerializer.SerializeToNode(infrastructure, JsonOptions);
-            if (altitudes != null)
-                root["halfBlockAltitudes"] = WriteHalfBlockAltitudes(altitudes);
-            cityJson = root.ToJsonString(JsonOptions);
-        }
-
-        File.WriteAllText(Path.Combine(dataDirectory, "city.json"), cityJson);
+        return JsonSerializer.Serialize(cityDto, JsonOptions);
     }
 
     /// <summary>
@@ -151,12 +217,13 @@ public static class ProjectStore
     public static void SaveView(string dataDirectory, EditorView view)
     {
         Directory.CreateDirectory(dataDirectory);
+        bool saveCamera = EditorTab.ShowsCity(view.Tab);
         var dto = new ViewDto
         {
             Tab = Math.Max(0, view.Tab),
-            MapX = view.Tab == 0 ? view.MapX : null,
-            MapY = view.Tab == 0 ? view.MapY : null,
-            MapZoom = view.Tab == 0 ? view.MapZoom : null,
+            MapX = saveCamera ? view.MapX : null,
+            MapY = saveCamera ? view.MapY : null,
+            MapZoom = saveCamera ? view.MapZoom : null,
             Layers = view.ShownLayers.ToMask(),
         };
         File.WriteAllText(Path.Combine(dataDirectory, "view.json"), JsonSerializer.Serialize(dto, JsonOptions));
@@ -220,6 +287,8 @@ public static class ProjectStore
         }
 
         var zoneDirectory = Path.Combine(dataDirectory, "zones");
+        var roadsDirectory = Path.Combine(dataDirectory, "roads");
+        if (Directory.Exists(roadsDirectory)) library.UpdateRoads(RoadStore.ReadAll(roadsDirectory));
         if (Directory.Exists(zoneDirectory))
             ZonePopulation.Apply(library, ZoneStore.ReadAll(zoneDirectory));
         warnings.AddRange(TemplateMath.Normalize(library));
@@ -227,7 +296,8 @@ public static class ProjectStore
         ApplyHalfBlockAltitudes(city, dataDirectory);
 
         var session = new EditorSession(city);
-        foreach (var size in library.HouseholdSizes) session.Library.HouseholdSizes.Add(size.Key, size.Value);
+        foreach (var design in library.ZoneDesigns) session.Library.ZoneDesigns.Add(design.Key, design.Value);
+        session.Library.UpdateRoads(library.RoadDesigns.Values);
         foreach (var template in library.All.OrderBy(template => template.Name, StringComparer.OrdinalIgnoreCase))
             session.AdoptLoaded(template, select: false);
 
@@ -354,17 +424,24 @@ public static class ProjectStore
             kept.Add(placement);
         }
 
-        if (kept.Count == city.Placements.Count)
-            return;
-
-        city.Placements.Clear();
-        city.Placements.AddRange(kept);
+        if (kept.Count != city.Placements.Count)
+        {
+            city.Placements.Clear();
+            city.Placements.AddRange(kept);
+        }
+        city.PrunePerimeterRoads(library);
+        if (city.PruneHighwayExits(library) > 0) warnings.Add("Skipped invalid or closely spaced highway exits.");
     }
 
     private static BlockTemplate ReadTemplate(string path)
     {
         var dto = JsonSerializer.Deserialize<TemplateDto>(File.ReadAllText(path), JsonOptions)
             ?? throw new InvalidDataException("Block file is empty.");
+        return FromDto(dto);
+    }
+
+    private static BlockTemplate FromDto(TemplateDto dto)
+    {
         if (dto.Version > SimConstants.DocumentVersion)
             throw new InvalidDataException($"Block file version {dto.Version} is newer than this editor.");
         if (string.IsNullOrWhiteSpace(dto.Id))
@@ -415,19 +492,22 @@ public static class ProjectStore
         return template;
     }
 
-    private static CityDocument ReadCity(string path, List<string> warnings)
+    private static CityDocument ReadCity(string path, List<string> warnings) =>
+        ParseCity(File.ReadAllText(path), warnings);
+
+    internal static CityDocument ParseCity(string json, List<string> warnings)
     {
-        var json = File.ReadAllText(path);
         var dto = JsonSerializer.Deserialize<CityDto>(json, JsonOptions)
             ?? throw new InvalidDataException("City file is empty.");
         if (dto.Version > CityVersion)
             throw new InvalidDataException($"City file version {dto.Version} is newer than this editor.");
         var city = new CityDocument(dto.Width, dto.Height)
         {
-            Year = dto.Year == 0 ? CityDocument.StartYear : dto.Year,
+            Year = dto.Year == 0 ? LegacyStartYear : dto.Year,
             Displaced = dto.Displaced,
             LastTurn = dto.LastTurn,
             Expectations = dto.Expectations,
+            PreviousTurn = dto.PreviousTurn,
         };
         foreach (var placement in dto.Placements ?? Array.Empty<PlacementDto>())
         {
@@ -439,6 +519,20 @@ public static class ProjectStore
 
             city.Placements.Add(new Placement(placement.TemplateId, placement.X, placement.Y, placement.Symmetry ?? 0)
                 { Stock = placement.Stock });
+        }
+
+        if (dto.PerimeterRoads is { } roads)
+        {
+            if (roads.ValueKind != JsonValueKind.Array) warnings.Add("Skipped invalid perimeter roads.");
+            else foreach (var entry in roads.EnumerateArray())
+            {
+                if (!TryProfile<PerimeterRoad>(entry, out var r) || !r.Fits(city) ||
+                    city.PerimeterRoads.Any(old => old.Vertical == r.Vertical && old.At == r.At &&
+                        old.Start < r.End && old.End > r.Start))
+                    warnings.Add("Skipped an invalid or overlapping perimeter road.");
+                else if (r.Lanes != PerimeterRoad.DefaultLanes)
+                    city.PerimeterRoads.Add(r);
+            }
         }
 
         foreach (var zone in dto.Zones ?? Array.Empty<CityZoneDto>())
@@ -483,13 +577,10 @@ public static class ProjectStore
 
         ReadTraffic(dto.Traffic, city.Traffic);
 
-        using (var document = JsonDocument.Parse(json))
-        {
-            if (document.RootElement.TryGetProperty("infrastructure", out var infrastructure))
-                ReadInfrastructure(infrastructure, city, warnings);
-            if (document.RootElement.TryGetProperty("halfBlockAltitudes", out var altitudes))
-                ReadHalfBlockAltitudes(altitudes, city, warnings);
-        }
+        if (dto.Infrastructure is { } infrastructure)
+            ReadInfrastructure(infrastructure, city, warnings);
+        if (dto.HalfBlockAltitudes is { } altitudes)
+            ReadHalfBlockAltitudes(altitudes, city, warnings);
 
         return city;
     }
@@ -599,7 +690,8 @@ public static class ProjectStore
         return TerrainElevation.BuildGrid(width, height, columns, rows, samples);
     }
 
-    private static InfrastructureGraphDto? WriteInfrastructure(InfrastructureNetwork network, IReadOnlyList<HighwayJunction> junctions)
+    private static InfrastructureGraphDto? WriteInfrastructure(InfrastructureNetwork network,
+        IReadOnlyList<HighwayJunction> junctions, IReadOnlyList<HighwayExit> exits)
     {
         if (network.Edges.Count == 0 && junctions.Count == 0)
             return null;
@@ -619,10 +711,12 @@ public static class ProjectStore
                 Height = edge.HeightMeters,
                 Volume = edge.VolumeCubicMeters,
                 Name = edge.Name,
+                Lanes = edge.Lanes,
             }).ToArray(),
+            Exits = exits.Count == 0 ? null : exits.ToArray(),
             Junctions = junctions.Count == 0
                 ? null
-                : junctions.Select(junction => new HighwayJunctionDto { X = junction.X, Y = junction.Y, Kind = junction.Kind.ToString() }).ToArray(),
+                : junctions.Select(junction => new HighwayJunctionDto { X = junction.X, Y = junction.Y, Kind = junction.Kind.ToString(), Turns = junction.Turns }).ToArray(),
         };
     }
 
@@ -695,6 +789,7 @@ public static class ProjectStore
         }
 
         var ids = seen;
+        var points = nodes.ToDictionary(n=>n.Id);
         var edges = new List<InfrastructureEdge>();
         if (infrastructure.TryGetProperty("edges", out var edgeArray))
         {
@@ -714,13 +809,54 @@ public static class ProjectStore
                 var name = edge.TryGetProperty("name", out var nameValue) && nameValue.ValueKind == JsonValueKind.String ? nameValue.GetString() : null;
                 if (string.IsNullOrWhiteSpace(name))
                     name = null;
-                edges.Add(new InfrastructureEdge(from, to, kind, height, volume, name));
+                HighwayLanes? lanes = null;
+                if (kind == InfrastructureKind.SurfaceRoad)
+                {
+                    if (!points.TryGetValue(from,out var a) || !points.TryGetValue(to,out var b) ||
+                        a.Anchored || b.Anchored || !SurfaceRoad.Straight(a.X,a.Y,b.X,b.Y) ||
+                        !edge.TryGetProperty("lanes",out var width) || !TryProfile<HighwayLanes>(width,out var pair) ||
+                        !SurfaceRoad.Valid(pair))
+                    {
+                        warnings.Add("Skipped a malformed surface road.");
+                        continue;
+                    }
+                    lanes=pair;
+                }
+                if (kind == InfrastructureKind.Highway && edge.TryGetProperty("lanes", out var section))
+                {
+                    if (TryProfile<HighwayLanes>(section, out var profile) && profile.Valid)
+                        lanes = profile.Override;
+                    else warnings.Add("Invalid highway lane counts. Using three lanes each way.");
+                }
+                edges.Add(new InfrastructureEdge(from, to, kind, height, volume, name, lanes));
             }
         }
 
         city.Infrastructure.Restore(nodes, edges);
         city.Infrastructure.SplitCrossings();
         city.Infrastructure.MergeStraightRuns();
+        if (infrastructure.TryGetProperty("exits", out var exits) && exits.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var value in exits.EnumerateArray())
+            {
+                if (value.ValueKind == JsonValueKind.Object &&
+                    value.TryGetProperty("x",out var x) && x.ValueKind == JsonValueKind.Number && x.TryGetDouble(out double px) &&
+                    value.TryGetProperty("y",out var y) && y.ValueKind == JsonValueKind.Number && y.TryGetDouble(out double py) &&
+                    value.TryGetProperty("dx",out var dx) && dx.ValueKind == JsonValueKind.Number && dx.TryGetInt32(out int vx) &&
+                    value.TryGetProperty("dy",out var dy) && dy.ValueKind == JsonValueKind.Number && dy.TryGetInt32(out int vy))
+                {
+                    RampPair? ReadPair(string key)
+                    {
+                        if (!value.TryGetProperty(key, out var pair)) return null;
+                        if (TryProfile<RampPair>(pair, out var r) && r.Valid) return r;
+                        warnings.Add("Invalid ramp capacity. Using standard ramps.");
+                        return RampPair.Standard;
+                    }
+                    city.HighwayExits.Add(new(px,py,vx,vy,ReadPair("ramps"),ReadPair("reverse")));
+                }
+                else warnings.Add("Skipped a malformed highway exit.");
+            }
+        }
         if (!infrastructure.TryGetProperty("junctions", out var junctionArray) || junctionArray.ValueKind != JsonValueKind.Array)
             return;
         foreach (var junction in junctionArray.EnumerateArray())
@@ -742,7 +878,33 @@ public static class ProjectStore
             }
 
             city.HighwayJunctions.RemoveAll(existing => existing.X == x && existing.Y == y);
-            city.HighwayJunctions.Add(new HighwayJunction(x, y, kind));
+            HighwayTurn[]? turns = null;
+            if (kind == HighwayJunctionKind.Connected && junction.TryGetProperty("turns", out var list))
+            {
+                if (list.ValueKind == JsonValueKind.Array && TryProfile<HighwayTurn[]>(list, out var saved)
+                    && saved.All(t => t.Valid) && saved.DistinctBy(t => (t.From,t.To)).Count() == saved.Length)
+                    turns = saved;
+                else
+                {
+                    warnings.Add("Invalid highway connectors. Keeping the highways separate.");
+                    kind = HighwayJunctionKind.GradeSeparated;
+                }
+            }
+            city.HighwayJunctions.Add(new HighwayJunction(x, y, kind, turns));
+        }
+    }
+
+    private static bool TryProfile<T>(JsonElement element, out T value)
+    {
+        try
+        {
+            value = element.Deserialize<T>(JsonOptions)!;
+            return value != null;
+        }
+        catch (JsonException)
+        {
+            value = default!;
+            return false;
         }
     }
 
@@ -827,6 +989,17 @@ public static class ProjectStore
         return id;
     }
 
+    // Keep the flat array compatible with existing templates and turn archives.
+    // Indenting each cell adds 65,536 lines to a standard block.
+    private sealed class PackedCellsConverter : JsonConverter<int[]>
+    {
+        public override int[]? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
+            JsonSerializer.Deserialize<int[]>(ref reader, options);
+
+        public override void Write(Utf8JsonWriter writer, int[] value, JsonSerializerOptions options) =>
+            writer.WriteRawValue(JsonSerializer.SerializeToUtf8Bytes(value, Compact), skipInputValidation: true);
+    }
+
     private sealed class TemplateDto
     {
         public int Version { get; set; }
@@ -839,6 +1012,7 @@ public static class ProjectStore
         public int RulerSpacingY { get; set; }
         public int RulerOriginX { get; set; }
         public int RulerOriginY { get; set; }
+        [JsonConverter(typeof(PackedCellsConverter))]
         public int[]? Cells { get; set; }
         public GridCell[]? Entries { get; set; }
         public RoadDto[]? Roads { get; set; }
@@ -959,6 +1133,7 @@ public static class ProjectStore
         public Displacement Displaced { get; set; }
         public TurnSummary? LastTurn { get; set; }
         public TravelExpectations? Expectations { get; set; }
+        public TurnLink? PreviousTurn { get; set; }
         public int Version { get; set; }
         public int Width { get; set; }
         public int Height { get; set; }
@@ -968,6 +1143,9 @@ public static class ProjectStore
         public HydroPlantDto[]? HydroPlants { get; set; }
         public HydroVertexDto[]? HydroConduits { get; set; }
         public TrafficDto? Traffic { get; set; }
+        public JsonElement? PerimeterRoads { get; set; }
+        public JsonElement? Infrastructure { get; set; }
+        public JsonElement? HalfBlockAltitudes { get; set; }
     }
 
     private static TrafficDto WriteTraffic(TrafficSettings traffic) => new()
@@ -1048,6 +1226,12 @@ public static class ProjectStore
             sum += Math.Max(0d, steps[step]);
         if (sum <= 0d)
             return;
+        // Avoid changing valid ten-minute shares by a few ulps on every save and rewind.
+        if (source.Length == target.Length && Math.Abs(sum - 100) < 1e-10 && steps.All(x => x >= 0))
+        {
+            steps.CopyTo(target, 0);
+            return;
+        }
         for (var step = 0; step < target.Length; step++)
             target[step] = Math.Max(0d, steps[step]) / sum * 100d;
     }
@@ -1103,10 +1287,12 @@ public static class ProjectStore
         public InfrastructureNodeDto[]? Nodes { get; set; }
         public InfrastructureEdgeDto[]? Edges { get; set; }
         public HighwayJunctionDto[]? Junctions { get; set; }
+        public HighwayExit[]? Exits { get; set; }
     }
 
     private sealed class HighwayJunctionDto
     {
+        public HighwayTurn[]? Turns { get; set; }
         public int X { get; set; }
         public int Y { get; set; }
         public string? Kind { get; set; }
@@ -1121,6 +1307,7 @@ public static class ProjectStore
 
     private sealed class InfrastructureEdgeDto
     {
+        public HighwayLanes? Lanes { get; set; }
         public int From { get; set; }
         public int To { get; set; }
         public string? Kind { get; set; }
