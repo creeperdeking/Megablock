@@ -1,5 +1,0 @@
-<Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup><TargetFramework>net8.0</TargetFramework><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings><OutputType>Exe</OutputType><EnableDefaultCompileItems>false</EnableDefaultCompileItems></PropertyGroup>
-  <PropertyGroup><NuGetAudit>false</NuGetAudit></PropertyGroup>
-  <ItemGroup><Compile Include="Program.cs"/><Compile Include="../../../src/Model/**/*.cs"/><Compile Include="../../../src/Io/**/*.cs"/></ItemGroup>
-</Project>

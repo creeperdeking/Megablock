@@ -3,6 +3,9 @@
 .import/
 *.translation
 
+# Local archive of the first simulation and its experiments
+/Simulation 1st attempt archive/
+
 # Exported games. Presets stay; credentials do not.
 android/
 exports/
