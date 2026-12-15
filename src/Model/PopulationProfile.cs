@@ -74,36 +74,6 @@ public sealed class PopulationProfile : IEquatable<PopulationProfile>
         return new(Year,shares);
     }
 
-    internal PopulationProfile AfterFamilyExits(double residents,WorkerDeparture exits)
-    {
-        if (exits.Total<=0) return this;
-        double adults=residents*Share(18,65);
-        double keep=Math.Max(0,adults-exits.Total)/adults;
-        var counts=_shares.ToArray();
-        for (int i=0;i<counts.Length;i++)
-            if (i%Ages<65) counts[i]*=keep;
-        double total=counts.Sum();
-        if (total<=0) throw new InvalidOperationException("No remaining age groups.");
-        for (int i=0;i<counts.Length;i++) counts[i]/=total;
-        return new(Year,counts);
-    }
-
-    internal PopulationProfile AfterExits(double residents,double exits)
-    {
-        if (exits<=0 || residents<=exits || exits/residents>=1) return this;
-        // Match exits to adults first. A participation override may designate
-        // more workers than adults. Any excess draws proportionally from the rest.
-        double adults = Share(18,65);
-        if (adults<=0 || adults>=1) return this;
-        double loss = exits/residents;
-        double keep = Math.Max(0,adults-loss)/adults;
-        double others = Math.Min(1,(1-loss)/(1-adults));
-        var shares = new double[_shares.Length];
-        for (int i=0; i<shares.Length; i++)
-            shares[i] = _shares[i] * ((i%Ages is >=18 and <65) ? keep : others)/(1-loss);
-        return new(Year,shares);
-    }
-
     public static bool TryCity(CityDocument city,long inhabitants,out AgeCohort[] bands)
     {
         var counts = new double[Ages*2];

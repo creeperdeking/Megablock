@@ -1,8 +1,8 @@
-bash ./play.sh
+# Megablock
 
-## Temporary demographic pause
+The current build provides map, block, road and zone editors. Use **Zone only** for empty sites or **Place fully built** for populated blocks. Save manually with Ctrl+S.
 
-Next turn and Preview turn currently pause immigration, aging, births and deaths across all maps. See [why, how it works and how to restore normal turns](docs/simulation/demography-pause.md).
+Run with `bash ./play.sh`. The [first simulation archive](Simulation%201st%20attempt%20archive/README.md) contains the former turn model, experiments and recovery instructions.
 
 ## Los Angeles 2019
 

@@ -18,8 +18,6 @@ public partial class WorldCanvas : Node2D
     private Camera2D _camera = null!;
     private Node2D _cityRoot = null!;
     private TrafficParcel[] _mapBlocks = [];
-    private readonly Node2D _growthLayer = new() { Name="Growth" };
-    private AccessLayer? _growthView;
     private ViewLayer _backdrop = null!;
     private ViewLayer _scaleRuler = null!;
     private ViewLayer _junctions = null!;
@@ -77,11 +75,6 @@ public partial class WorldCanvas : Node2D
     private bool _showInfrastructure = true;
     private ViewLayer _plate = null!;
     private ViewLayer _guides = null!;
-    private ViewLayer _trafficLayer = null!;
-    private AccessMap? _access;
-    private int _hoverAccess = -1;
-    private Rect2 _pressureBounds;
-    private bool _showTraffic;
     private ViewLayer _roads = null!;
     private StampOverlay _overlay = null!;
     public HighwayJunctionMenu? JunctionMenu { get; set; }
@@ -216,8 +209,6 @@ public partial class WorldCanvas : Node2D
 
         _cityRoot = new Node2D { Name = "CityMeshes" };
         AddChild(_cityRoot);
-        _growthLayer.Draw+=DrawGrowth;
-        AddChild(_growthLayer);
 
         _rivers = new MeshInstance2D
         {
@@ -268,9 +259,6 @@ public partial class WorldCanvas : Node2D
         };
         AddChild(_roads);
 
-        _trafficLayer = new ViewLayer { Name = "Traffic", Host = this, Kind = ViewLayer.LayerKind.Traffic, ZIndex = 4 };
-        _trafficLayer.Visible = false;
-        AddChild(_trafficLayer);
 
         _scaleRuler = new ViewLayer { Name = "ScaleRuler", Host = this, Kind = ViewLayer.LayerKind.ScaleRuler, ZIndex = 8 };
         AddChild(_scaleRuler);
@@ -311,8 +299,6 @@ public partial class WorldCanvas : Node2D
             _framePending = false;
             FrameCurrent(size);
         }
-        if (size!=_lastViewSize && _showTraffic && _access?.Layer==AccessLayer.Pressure)
-            _trafficLayer.QueueRedraw();
         _lastViewSize = size;
 
         var inside = local.X >= 0 && local.Y >= 0 && local.X < size.X && local.Y < size.Y;
@@ -328,11 +314,6 @@ public partial class WorldCanvas : Node2D
         {
             _hasMouse = false;
             HoverStreet(null);
-            if (_hoverAccess>=0 && _access?.Roads==true)
-            {
-                _hoverAccess=-1;
-                AccessHover?.Invoke("");
-            }
             SetHover("—");
         }
 
@@ -442,8 +423,7 @@ public partial class WorldCanvas : Node2D
 
     public void UseView(bool city)
     {
-        // Map and City simulation share this camera. Their sidebars leave
-        // different viewport sizes, so a tab change must not refit the city.
+        // Keep the map camera when returning from another tab.
         if (city && _showCity && !_framePending)
             _autoFrame = false;
         var frameBlock = !city && (_showCity || !_blockFramed || BlockCameraIsLost());
@@ -484,7 +464,6 @@ public partial class WorldCanvas : Node2D
         SetVisible(_seaLevel, city && _showContours);
         SetVisible(_rivers, city && _showRivers);
         SetVisible(_cityRoot, city && _showBlocks);
-        SetVisible(_growthLayer,city && _showBlocks && !_showTraffic && _growthView.HasValue);
         SetVisible(_junctions, city && _showInfrastructure);
         SetVisible(_infraRoot, city && _showInfrastructure);
         SetVisible(_network, city);
@@ -493,85 +472,6 @@ public partial class WorldCanvas : Node2D
         SetVisible(_plate, block);
         SetVisible(_guides, block && Session.Editing != null);
         SetVisible(_roads, block && Session.Editing != null);
-        if (_trafficLayer != null)
-            SetVisible(_trafficLayer, city && _showTraffic);
-    }
-
-    public bool ShowTraffic
-    {
-        get => _showTraffic;
-        set
-        {
-            _showTraffic = value;
-            _growthLayer.Visible=_showCity && _showBlocks && !value && _growthView.HasValue;
-            if (_trafficLayer == null)
-                return;
-            _trafficLayer.Visible = value && _showCity;
-            _trafficLayer.QueueRedraw();
-        }
-    }
-
-    public event Action<int,int>? ParcelChosen;
-    public event Action<string>? AccessHover;
-    public event Action<int>? AccessLinkChosen;
-
-    private int HitAccess(AccessMap map, Vector2 world)
-    {
-        if (!map.Roads) return TrafficParcel.Find(map.Plan.Parcels, world.X, world.Y);
-        if (map.Layer==AccessLayer.Pressure)
-            return PressureOverlay.Hit(map,world,_camera.Zoom.X*ViewScale.CellPixels);
-        var reach = Math.Min(0.18 * SimConstants.BlockCells, 10 / (_camera.Zoom.X * ViewScale.CellPixels));
-        return map.Plan.Congestion!.Graph.HitLink(world.X, world.Y, reach);
-    }
-
-    public void SetAccess(AccessMap? map)
-    {
-        _access = map;
-        _hoverAccess = -1;
-        _trafficLayer?.QueueRedraw();
-    }
-
-    public void FocusPressure()
-    {
-        if (_access is not { Layer:AccessLayer.Pressure,SelectedLink:>=0 } map) return;
-        var graph=map.Plan.Congestion!.Graph;
-        var edge=graph.Links[map.SelectedLink];
-        var a=graph.Nodes[edge.From];
-        var b=graph.Nodes[edge.To];
-        var start=new Vector2((float)a.XCells,(float)a.YCells)*ViewScale.CellPixels;
-        var end=new Vector2((float)b.XCells,(float)b.YCells)*ViewScale.CellPixels;
-        float zoom=Math.Max(_camera.Zoom.X,108/Math.Max(1,edge.Kind==RoadKind.Ramp
-            ? SimConstants.InfrastructureCells*ViewScale.CellPixels : start.DistanceTo(end)));
-        RestoreMapView(map.SelectedGate==map.SelectedLink ? (start+end)/2 : end,zoom);
-    }
-
-    public void FitAccess()
-    {
-        if (_access == null || !_showTraffic || Host == null) return;
-        Fit(_access.Plan.Parcels);
-    }
-
-    public void ShowGrowth(AccessLayer? view)
-    {
-        _growthView=view;
-        _growthLayer.Visible=_showCity && _showBlocks && !_showTraffic && view.HasValue;
-        _growthLayer.QueueRedraw();
-    }
-
-    private void DrawGrowth()
-    {
-        if (_growthView is not { } view || _mapBlocks.Length!=Session.City.Placements.Count) return;
-        float scale=ViewScale.CellPixels;
-        for (int i=0;i<_mapBlocks.Length;i++)
-        {
-            var p=_mapBlocks[i];
-            if (Session.City.Placements[i].Stock is not { } s) continue;
-            var g=s.Last?.Growth;
-            var share=DevelopmentPlan.Completion(s,s.BuiltResidents,s.BuiltJobs);
-            var tint=MapScale.GrowthColor(view,share,g);
-            var area=new Rect2(p.X*scale,p.Y*scale,p.Width*scale,p.Height*scale);
-            _growthLayer.DrawRect(area.Grow(-.012f*Math.Min(area.Size.X,area.Size.Y)),new Color(tint,.94f));
-        }
     }
 
     public void FitBlocks() => Fit(_mapBlocks);
@@ -781,43 +681,6 @@ public partial class WorldCanvas : Node2D
             _localMouse = Host.GetLocalMousePosition();
 
         if (@event is InputEventMouseButton && (Info?.ContainsLocal(_localMouse) == true || HydroMenu?.ContainsLocal(_localMouse) == true))
-            return;
-
-        if (_showTraffic && @event is InputEventMouseButton trafficButton && trafficButton.ButtonIndex == MouseButton.Left)
-        {
-            var sites = _access?.Plan.Parcels;
-            if (trafficButton.Pressed && sites != null && _camera != null)
-            {
-                var world = ScreenToWorld(_localMouse, _camera.Zoom.X) / ViewScale.CellPixels;
-                if (_access is { Roads: true } roads)
-                {
-                    AccessLinkChosen?.Invoke(HitAccess(roads, world));
-                    return;
-                }
-                var parcel = TrafficParcel.Find(sites, world.X, world.Y);
-                if (parcel >= 0)
-                {
-                    int block=parcel;
-                    if (_access?.Areas is { } areas)
-                    {
-                        block=-1;
-                        foreach (int i in areas[parcel].Members)
-                        {
-                            var p=Session.City.Placements[i];
-                            if (world.X>=p.X && world.X<p.X+SimConstants.BlockCells &&
-                                world.Y>=p.Y && world.Y<p.Y+SimConstants.BlockCells)
-                            { block=i; break; }
-                        }
-                        if (areas[parcel].Members.Length==1) block=areas[parcel].Members[0];
-                    }
-                    ParcelChosen?.Invoke(parcel,block);
-                }
-            }
-
-            return;
-        }
-
-        if (_showTraffic && @event is InputEventMouseButton { ButtonIndex: MouseButton.Right })
             return;
 
         if (@event is InputEventMouseMotion motion && _selectDown)
@@ -1329,7 +1192,7 @@ public partial class WorldCanvas : Node2D
 
     private PerimeterRoad? FindStreet(Vector2 local)
     {
-        if (!_showInfrastructure || _showTraffic) return null;
+        if (!_showInfrastructure) return null;
         var point = ScreenToWorld(local, _camera.Zoom.X) / ViewScale.CellPixels;
         float best = 11 / (_camera.Zoom.X * ViewScale.CellPixels);
         best *= best;
@@ -1390,7 +1253,7 @@ public partial class WorldCanvas : Node2D
 
         foreach (var plant in Session.City.HydroPlants)
             DrawHydroMark(item, plant.X, plant.Y, pixels, zoom, 1f);
-        if (Session.Tool == PaintTool.Infrastructure && Session.PlacingInfrastructure == InfrastructureKind.SurfaceRoad && !_showTraffic)
+        if (Session.Tool == PaintTool.Infrastructure && Session.PlacingInfrastructure == InfrastructureKind.SurfaceRoad)
         {
             // The density mask can hide most of a placement, including the
             // street the player needs to meet. Show the real frontage.
@@ -1400,7 +1263,6 @@ public partial class WorldCanvas : Node2D
         }
         if (Session.Tool == PaintTool.Infrastructure)
             DrawKindNodes(item, Session.PlacingInfrastructure, pixels, zoom);
-        if (_showTraffic) return;
         if (Session.Tool == PaintTool.Perimeter) DrawStreets(item, pixels, zoom);
         foreach (var (site,offset,built,available) in _exitMarkers)
         {
@@ -1910,7 +1772,6 @@ public partial class WorldCanvas : Node2D
             _network?.QueueRedraw();
             _contourLabels?.QueueRedraw();
             _scaleRuler?.QueueRedraw();
-            _trafficLayer?.QueueRedraw();
         }
         else
         {
@@ -2608,8 +2469,7 @@ public partial class WorldCanvas : Node2D
 
     private void RebuildMeshes()
     {
-        _mapBlocks = TrafficDemand.CaptureParcels(Session.City,Session.Library);
-        _growthLayer.QueueRedraw();
+        _mapBlocks = MapParcels.CaptureParcels(Session.City,Session.Library);
         Textures.Trim(Session.Library);
         foreach (var node in _meshes.Values)
         {
@@ -3507,7 +3367,7 @@ public partial class WorldCanvas : Node2D
 
     private void UpdateHover(Vector2 local)
     {
-        if (Session.Mode == EditorMode.City && !_showTraffic && Session.Tool == PaintTool.Perimeter)
+        if (Session.Mode == EditorMode.City && Session.Tool == PaintTool.Perimeter)
         {
             HoverStreet(FindStreet(local));
             SetHover(!_showInfrastructure ? "Show infrastructure to edit streets." :
@@ -3530,20 +3390,6 @@ public partial class WorldCanvas : Node2D
 
         if (Session.Mode == EditorMode.City)
         {
-            if (_showTraffic)
-            {
-                if (_access != null)
-                {
-                    var world = ScreenToWorld(local, _camera.Zoom.X) / ViewScale.CellPixels;
-                    int i = HitAccess(_access, world);
-                    if (i != _hoverAccess)
-                    {
-                        _hoverAccess = i;
-                        AccessHover?.Invoke(_access.Roads ? _access.DescribeRoad(i) : _access.Describe(i));
-                    }
-                }
-                return;
-            }
             if (Session.Tool == PaintTool.HighwayExit)
             {
                 FindExit(local,out var hint);
@@ -3567,10 +3413,6 @@ public partial class WorldCanvas : Node2D
                     text+=$"\nBlock {i}   ·   {built:P0} built   ·   {stock.Residents:N0} residents   ·   {stock.ActiveJobs.Total:N0} jobs";
                     if (allowed<1)
                         text+=$"\n{allowed-built:P1} available   ·   {1-allowed:P1} excluded by density cap";
-                    if (stock.Last is { Growth: { } g } last)
-                        text+=$"\n{last.Year}   ·   {g.Net:+#,0;-#,0;0} residents   ·   {GrowthText.Homes(g)}   ·   {g.NetJobs:+#,0.0;-#,0.0;0} jobs" +
-                            GrowthText.Risk(g.HomesAtRisk);
-                    if (stock.ZonedResidents>0 && stock.ZonedBySize==null) text+="\nGrowth needs a saved residential zone design.";
                 }
             }
             SetHover(text);
@@ -4014,14 +3856,6 @@ public partial class WorldCanvas : Node2D
         _backdrop.QueueRedraw();
         _contourLabels?.QueueRedraw();
         _railwayTies?.QueueRedraw();
-        if (_showTraffic && _access?.Layer==AccessLayer.Pressure &&
-            !_pressureBounds.Encloses(PressureView())) _trafficLayer.QueueRedraw();
-    }
-
-    private Rect2 PressureView()
-    {
-        var size=ViewSize()/_camera.Zoom.X;
-        return new Rect2(_camera.Position-size/2,size);
     }
 
     private void RefreshInfrastructure()
@@ -4087,176 +3921,6 @@ public partial class WorldCanvas : Node2D
 
     private static Color ToColor(Rgba color) => new(color.R / 255f, color.G / 255f, color.B / 255f, color.A / 255f);
 
-    private void DrawAccess(CanvasItem item, AccessMap map)
-    {
-        var plan = map.Plan;
-        float unit = 1 / _camera.Zoom.X;
-        for (int i = 0; i < plan.Parcels.Length; i++)
-        {
-            var site=plan.Parcels[i];
-            if (site.Footprint==null) DrawSite(i,site);
-            else foreach (var p in site.Pieces()) DrawSite(i,p);
-        }
-
-        void DrawSite(int i,TrafficParcel p)
-        {
-            var rect = new Rect2(p.X, p.Y, p.Width, p.Height);
-            rect = new Rect2(rect.Position * ViewScale.CellPixels, rect.Size * ViewScale.CellPixels);
-            var side = Math.Min(rect.Size.X, rect.Size.Y);
-            if (map.Roads)
-            {
-                item.DrawRect(rect, new Color(UiKit.Window, .85f));
-                return;
-            }
-            // A neutral seam keeps zoning colours from showing through adjacent bands.
-            item.DrawRect(rect, UiKit.Window);
-            rect = rect.Grow(-Math.Min(side * .04f, unit * .55f));
-            item.DrawRect(rect, map.Fill(i));
-            if (map.Marker(i))
-            {
-                var radius = Math.Min(side * .12f, unit * 4);
-                item.DrawCircle(rect.GetCenter(), radius * 1.4f, UiKit.Window);
-                item.DrawCircle(rect.GetCenter(), radius, Colors.White);
-            }
-            if (i == map.Selected)
-            {
-                var border = Math.Min(side * .12f, unit * 3);
-                item.DrawRect(rect.Grow(-border), UiKit.Window, false, border * 1.75f);
-                item.DrawRect(rect.Grow(-border), UiKit.Accent, false, border);
-            }
-        }
-        if (map.Delays.Length > 0) DrawCommuteArrows(item, map, unit);
-        if (!map.Roads || plan.Congestion is not { } c) return;
-        if (map.Layer==AccessLayer.Pressure)
-        {
-            // Retain a margin so ordinary pans can reuse the draw commands.
-            _pressureBounds=PressureView().Grow(180*unit);
-            PressureOverlay.Draw(item,map,unit,_pressureBounds);
-            return;
-        }
-        float width = Math.Min(3.2f * unit, SimConstants.BlockCells * ViewScale.CellPixels * .085f);
-        float offset = .72f * width;
-        for (int l = 0; l < c.Critical.Length; l++)
-        {
-            double ratio = map.RoadRatio(l);
-            DrawTrafficLink(item, c.Graph, l, map.RoadColor(ratio),
-                width * (ratio > 1 ? 1 : .65f), offset, ViewScale.CellPixels, arrow: ratio >= .8 && width > unit * 2);
-        }
-        if (map.SelectedLink >= 0)
-        {
-            int l = map.SelectedLink;
-            DrawTrafficLink(item, c.Graph, l, Colors.White, width * 1.15f, offset, ViewScale.CellPixels, arrow: true);
-            var link = c.Graph.Links[l];
-            var a = c.Graph.Nodes[link.From];
-            var b = c.Graph.Nodes[link.To];
-            var center = new Vector2((float)(a.XCells + b.XCells), (float)(a.YCells + b.YCells)) * (.5f * ViewScale.CellPixels);
-            item.DrawArc(center, 14 * unit, 0, Mathf.Tau, 40, UiKit.Window, 5 * unit, true);
-            item.DrawArc(center, 14 * unit, 0, Mathf.Tau, 40, UiKit.Accent, 2 * unit, true);
-        }
-    }
-
-    private static void DrawCommuteArrows(CanvasItem item, AccessMap map, float unit)
-    {
-        Vector2 Center(int index)
-        {
-            var p = map.Plan.Parcels[index];
-            if (p.Footprint!=null) p=p.Pieces().First();
-            return new Vector2(p.X + p.Width * .5f, p.Y + p.Height * .5f) * ViewScale.CellPixels;
-        }
-
-        // Draw in pixels relative to the selection. Fan out similar bearings
-        // so that even three blocks in the same column have distinct arrows.
-        var center = Center(map.Selected);
-        var ends = map.Delays.Select(d =>
-            (Center(d.Home == map.Selected ? d.Job : d.Home) - center) / unit).ToArray();
-        item.DrawSetTransform(center, 0, Vector2.One * unit);
-        var ink = UiKit.Window;
-        var gold = UiKit.Accent;
-        for (int i = map.Delays.Length - 1; i >= 0; i--)
-        {
-            var delta = ends[i];
-            float length = delta.Length();
-            if (length < 1) continue;
-            float spread = 0;
-            for (int j = 0; j < ends.Length; j++)
-            {
-                if (i == j) continue;
-                float angle = ends[j].AngleTo(delta);
-                int side = angle == 0 ? i.CompareTo(j) : Math.Sign(angle);
-                spread += side * Math.Max(0, .6f - Math.Abs(angle));
-            }
-            var bend = new Vector2(-delta.Y, delta.X) * spread;
-            Vector2 Point(float t) => delta * t + bend * (t * (1 - t));
-            var path = new Vector2[25];
-            for (int k = 0; k < path.Length; k++) path[k] = Point(k / 24f);
-            float scale = Math.Min(1, length / 44);
-            item.DrawPolyline(path, ink, 6 * scale, true);
-            item.DrawPolyline(path, gold, 3 * scale, true);
-            bool outward = map.Delays[i].Home == map.Selected;
-            var tip = Point(outward ? .7f : .35f);
-            var dir = (tip - Point(outward ? .6f : .45f)).Normalized() * scale;
-            var wing = new Vector2(-dir.Y, dir.X);
-            void Head(float front, float back, float width, Color color)
-            {
-                var tail = tip - dir * back;
-                item.DrawColoredPolygon([tip + dir * front, tail + wing * width, tail - wing * width], color);
-            }
-            Head(3, 13, 9, ink);
-            Head(0, 11, 6, gold);
-        }
-        item.DrawCircle(Vector2.Zero, 6, ink, true, -1, true);
-        item.DrawCircle(Vector2.Zero, 4, gold, true, -1, true);
-        var font = ThemeDB.FallbackFont;
-        for (int i = 0; i < map.Delays.Length; i++)
-        {
-            var at = ends[i];
-            var radius = Math.Min(11, at.Length() * .31f);
-            for (int j = 0; j < ends.Length; j++)
-                if (j != i) radius = Math.Min(radius, Math.Max(2, at.DistanceTo(ends[j]) * .5f - 1));
-            item.DrawCircle(at, radius + 1.5f, ink, true, -1, true);
-            item.DrawCircle(at, radius, gold, true, -1, true);
-            if (radius < 4.5f) continue;
-            int size = Math.Clamp((int)(radius * 1.7f), 9, 15);
-            item.DrawString(font, at + new Vector2(-radius, size * .36f), (i + 1).ToString(),
-                HorizontalAlignment.Center, radius * 2, size, ink);
-        }
-        item.DrawSetTransform(Vector2.Zero);
-    }
-
-    private static void DrawTrafficLink(
-        CanvasItem item,
-        BoulevardGraph graph,
-        int index,
-        Color color,
-        float width,
-        float shift,
-        float pixels,
-        bool arrow)
-    {
-        var link = graph.Links[index];
-        var from = graph.Nodes[link.From];
-        var to = graph.Nodes[link.To];
-        var start = new Vector2((float)from.XCells, (float)from.YCells) * pixels;
-        var end = new Vector2((float)to.XCells, (float)to.YCells) * pixels;
-        var delta = end - start;
-        if (delta.LengthSquared() < 1f)
-            return;
-        var dir = delta.Normalized();
-        var right = new Vector2(-dir.Y, dir.X);
-        start += right * shift;
-        end += right * shift;
-        var half = right * (width * 0.5f);
-        item.DrawPolygon(
-            new[] { start - half, start + half, end + half, end - half },
-            new[] { color, color, color, color });
-        if (!arrow || delta.Length() < width * 2.5f)
-            return;
-        var tip = start.Lerp(end, 0.62f) + dir * width * 0.9f;
-        var back = tip - dir * width * 1.7f;
-        var wing = right * width * 0.95f;
-        item.DrawPolygon(new[] { tip, back + wing, back - wing }, new[] { color, color, color });
-    }
-
     private sealed partial class ViewLayer : Node2D
     {
         public enum LayerKind
@@ -4270,7 +3934,6 @@ public partial class WorldCanvas : Node2D
             Plate,
             Guides,
             Roads,
-            Traffic,
         }
 
         public WorldCanvas Host = null!;
@@ -4303,9 +3966,6 @@ public partial class WorldCanvas : Node2D
                     break;
                 case LayerKind.Roads:
                     Host.DrawRoadLayer(this);
-                    break;
-                case LayerKind.Traffic:
-                    if (Host._access != null) Host.DrawAccess(this, Host._access);
                     break;
                 default:
                     Host.DrawGuides(this);

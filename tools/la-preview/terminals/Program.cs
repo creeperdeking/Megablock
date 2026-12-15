@@ -87,7 +87,7 @@ Local((214,42),(215,42),(216,41));
 Local((100.5,229.5),(101,230));
 Local((256,159),(251,154),(251,145));
 Check(Ends().SetEquals(expected),"Lost or unexpected highway ends");
-var sites=TrafficDemand.CaptureParcels(city,session.Library);
+var sites=MapParcels.CaptureParcels(city,session.Library);
 var plan=HighwayPlan.Capture(city,sites);
 Check(plan.Exits.SequenceEqual(exits),"Lost original exits");
 var borders=PerimeterRoad.Edges(sites,city.PerimeterRoads);

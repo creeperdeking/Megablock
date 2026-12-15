@@ -74,8 +74,6 @@ public sealed class EditorSession
     public CityDocument City { get; private set; }
     public bool ZoneNewBlocks { get; set; }
 
-    internal void FinishTurn() => _history.Clear();
-
     public void SetStock(Guid id, double builtHousing, double occupied, double workplaces, double active,
         QualificationMix? skills = null)
     {
@@ -646,14 +644,14 @@ public sealed class EditorSession
         SetTool(PaintTool.ZonePlace);
     }
 
-    internal HighwayPlan ExitPlan() => HighwayPlan.Capture(City, TrafficDemand.CaptureParcels(City, Library));
+    internal HighwayPlan ExitPlan() => HighwayPlan.Capture(City, MapParcels.CaptureParcels(City, Library));
 
     public int DrawingStreetLanes { get; set; } = PerimeterRoad.DefaultLanes;
 
     internal bool SetPerimeterLanes(PerimeterRoad edge, int lanes)
     {
         if (Mode != EditorMode.City || lanes is < 1 or > 3 || edge.Lanes == lanes) return false;
-        var edges = PerimeterRoad.Edges(TrafficDemand.CaptureParcels(City, Library), City.PerimeterRoads);
+        var edges = PerimeterRoad.Edges(MapParcels.CaptureParcels(City, Library), City.PerimeterRoads);
         int i = edges.IndexOf(edge);
         if (i < 0) return false;
         NoteEdit();

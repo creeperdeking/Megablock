@@ -1,4 +1,4 @@
-using P = Megablock.SimulationParameters;
+using P = Megablock.EditorDefaults;
 using System.Text.Json.Serialization;
 
 namespace Megablock;
@@ -9,9 +9,6 @@ public readonly record struct HomeDivision(double Count,double Pending,double Fa
 {
     internal static bool Eligible(double m2) => double.IsFinite(m2) && HomeMix.Size(m2)==HomeSize.Family &&
         m2/2>=P.Housing.SplitMinimum && HomeMix.Size(m2/2)!=HomeSize.Family;
-
-    internal static double InitialRent(double m2,double familyAsk) =>
-        Math.Max(RentMarket.Reserve[(int)HomeMix.Size(m2/2)],familyAsk/Math.Sqrt(2));
 
     [JsonIgnore] internal HomeSize Size => HomeMix.Size(FamilyM2/2);
     [JsonIgnore] internal HomeMix Change => HomeMix.Units(Size,2*Count)+new HomeMix(0,0,-Count);

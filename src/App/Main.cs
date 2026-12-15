@@ -13,31 +13,18 @@ public partial class Main : Control
     private SubViewport _blockViewport = null!;
     private SubViewportContainer _mapHost = null!;
     private SubViewportContainer _blockHost = null!;
-    private SubViewport _trafficViewport = null!;
-    private SubViewportContainer _trafficHost = null!;
     private readonly List<int> _tabIds = new();
-    private TrafficPanel _trafficPanel = null!;
-    private BehaviourPanel? _report;
-    private TrafficStamp? _accessStamp;
     private Label _coords = null!;
     private PanelContainer _mapHover = null!;
     private Label _mapHoverText = null!;
     private Control _mapView = null!;
     private Label _year = null!;
-    private Button _previousTurn = null!;
-    private Button _nextTurn = null!;
-    private CancellationTokenSource? _turnRequest;
-    private EmploymentFeedback? _turnCache;
-    private TurnSnapshot? _previewSnapshot;
     private Label _population = null!;
     private CityCensusPanel _census = null!;
     private MapSaveMenu _mapsMenu = null!;
     private MapCatalog _maps = null!;
     private MapLayersPanel _layers = null!;
     private VBoxContainer _mapFrame = null!;
-    private VBoxContainer _trafficFrame = null!;
-    private Control _trafficBody = null!;
-    private HBoxContainer _cityHeader = null!;
     private bool _capturing;
     private int _captureFrame;
     private string? _capturePath;
@@ -51,7 +38,6 @@ public partial class Main : Control
     private ConfirmationDialog _leave = null!;
     private AcceptDialog _saveError = null!;
     private Action? _afterLeave;
-    private bool _closeRequested;
 
     public override void _EnterTree()
     {
@@ -154,7 +140,6 @@ public partial class Main : Control
         var mapHeader = new HBoxContainer();
         mapHeader.AddThemeConstantOverride("separation", 12);
         mapHeader.CustomMinimumSize = new Vector2(0, 40);
-        _cityHeader = mapHeader;
         _mapFrame.AddChild(mapHeader);
 
         _mapsMenu = new MapSaveMenu();
@@ -218,19 +203,6 @@ public partial class Main : Control
         _year.AddThemeFontSizeOverride("font_size", 22);
         _year.AddThemeColorOverride("font_color", UiKit.Accent);
         trailing.AddChild(_year);
-
-        _previousTurn = UiKit.MakeButton("Previous turn");
-        _previousTurn.ClipText = false;
-        _previousTurn.CustomMinimumSize = new Vector2(148, 36);
-        _previousTurn.Pressed += () => LoadHistory(rewind: true);
-        trailing.AddChild(_previousTurn);
-
-        _nextTurn = UiKit.MakeButton("Next turn");
-        _nextTurn.ClipText = false;
-        _nextTurn.CustomMinimumSize = new Vector2(132, 36);
-        _nextTurn.TooltipText = "Advance two years. Use Save game to keep the city and turn history after closing.";
-        _nextTurn.Pressed += () => RunTurn(true);
-        trailing.AddChild(_nextTurn);
 
         _mapView = new Control
         {
@@ -301,17 +273,8 @@ public partial class Main : Control
         var blockPictures = new TemplateTextureCache(roadPictures);
         _blocks = new BlockPalette(blockPictures);
         _blocks.FitRequested+=()=>_canvas.FitBlocks();
-        _census.LayerChanged+=layer=>_canvas?.ShowGrowth(layer);
         _blocks.Bind(_session);
         mapColumns.AddChild(_blocks);
-
-        _trafficFrame = new VBoxContainer
-        {
-            SizeFlagsHorizontal = SizeFlags.ExpandFill,
-            SizeFlagsVertical = SizeFlags.ExpandFill,
-        };
-        _trafficFrame.AddThemeConstantOverride("separation", 8);
-        AddTab(_trafficFrame, EditorTab.CitySimulation, "City simulation");
 
         var blockPage = new HBoxContainer();
         blockPage.SizeFlagsHorizontal = SizeFlags.ExpandFill;
@@ -371,32 +334,6 @@ public partial class Main : Control
 
         AddTab(new RoadEditor(_dataDirectory), EditorTab.Road, "Road editor");
         AddTab(new ZoneEditor(_dataDirectory), EditorTab.Zone, "Zone editor");
-
-        _trafficBody = new HBoxContainer
-        {
-            SizeFlagsHorizontal = SizeFlags.ExpandFill,
-            SizeFlagsVertical = SizeFlags.ExpandFill,
-        };
-        _trafficBody.AddThemeConstantOverride("separation", 8);
-        _trafficFrame.AddChild(_trafficBody);
-        _trafficPanel = new TrafficPanel();
-        _trafficPanel.Bind(_session.City.Traffic, MarkChanged);
-        _trafficBody.AddChild(_trafficPanel);
-        _trafficHost = new SubViewportContainer
-        {
-            Stretch = true,
-            MouseFilter = MouseFilterEnum.Stop,
-            FocusMode = FocusModeEnum.None,
-            SizeFlagsHorizontal = SizeFlags.ExpandFill,
-            SizeFlagsVertical = SizeFlags.ExpandFill,
-        };
-        _trafficBody.AddChild(_trafficHost);
-        _trafficViewport = new SubViewport
-        {
-            HandleInputLocally = false,
-            RenderTargetUpdateMode = SubViewport.UpdateMode.WhenParentVisible,
-        };
-        _trafficHost.AddChild(_trafficViewport);
 
         _canvas = new WorldCanvas
         {
@@ -475,7 +412,6 @@ public partial class Main : Control
             _tab = _tabIds[(int)index];
             if (!EditorTab.ShowsCity(_tab))
                 _mapsMenu.Dismiss();
-            PlaceCityHeader();
             if (previous == EditorTab.Zone && _tab != EditorTab.Zone)
                 _session.RefreshZonePopulation(_saves.Zones());
             if (previous==EditorTab.Road && _tab!=EditorTab.Road &&
@@ -483,7 +419,6 @@ public partial class Main : Control
             {
                 TemplateMath.RecomputeAll(_session.Library);
                 MarkChanged();
-                ClearAccess();
             }
             if (EditorTab.ShowsCity(_tab))
                 ShowCanvas(true);
@@ -505,7 +440,6 @@ public partial class Main : Control
         }
         _mapHost.GuiInput += Forward;
         _blockHost.GuiInput += Forward;
-        _trafficHost.GuiInput += Forward;
         _canvas.HoverChanged += text =>
         {
             if (_coords != null)
@@ -519,31 +453,6 @@ public partial class Main : Control
             _mapHoverText.Text = text;
             PlaceMapHover();
         };
-        _trafficPanel.Access.FeedbackRequested += () => RunTurn(false);
-        _trafficPanel.Access.ReportRequested += (turn,preview) =>
-        {
-            _report = new BehaviourPanel();
-            AddChild(_report);
-            _report.Open(turn,preview,CloseReport);
-        };
-        _trafficPanel.Access.SavedRequested += () => LoadHistory(rewind: false);
-        _trafficPanel.Access.HiringChanged += ClearAccess;
-        _trafficPanel.Access.ResetHiring();
-        _trafficPanel.Access.StockAt = i => _session.City.Placements[i].Stock;
-        _trafficPanel.Access.EditStock += (id,h,o,w,a,skills) =>
-        {
-            _session.SetStock(id,h,o,w,a,skills);
-            ClearAccess();
-            RunTurn(false);
-        };
-        _trafficPanel.Access.FitRequested += _canvas.FitAccess;
-        _trafficPanel.Access.FocusPressureRequested += _canvas.FocusPressure;
-        _trafficPanel.Access.Changed += UpdateAccessMap;
-        _trafficPanel.SettingsChanged += ClearAccess;
-        _canvas.AccessHover += _trafficPanel.Access.Hover;
-        _canvas.AccessLinkChosen += _trafficPanel.Access.SelectLink;
-        _canvas.ParcelChosen += _trafficPanel.Access.SelectBlock;
-
         _roads = new RoadPalette(_dataDirectory);
         _roads.Bind(_session);
         _roads.PicturesReady = () => _canvas.RedrawBlock();
@@ -556,31 +465,18 @@ public partial class Main : Control
         if (EditorTab.ShowsCity(_view.Tab) && _view.HasMapCamera)
             _canvas.RestoreMapView(new Vector2(_view.MapX!.Value, _view.MapY!.Value), _view.MapZoom!.Value);
         if (tabIndex <= 0)
+        {
+            _tab = EditorTab.Map;
             ShowCanvas(true);
+        }
         else
             _tabs.CurrentTab = tabIndex;
         if (loaded.CreatedDefault || loaded.Warnings.Count > 0) MarkChanged();
-        RefreshHistory();
-        GD.Print($"Megablock ready. Templates {_session.Library.Count}, city {_session.City.Width}x{_session.City.Height}, lattice corners {_session.City.Lattice.CornerWidth}x{_session.City.Lattice.CornerHeight}.");
-    }
-
-    private void CloseReport()
-    {
-        _report?.QueueFree();
-        _report=null;
+        GD.Print($"Megablock ready. Templates {_session.Library.Count}, city {_session.City.Width}x{_session.City.Height}.");
     }
 
     public override void _Input(InputEvent @event)
     {
-        if (_report!=null)
-        {
-            if (@event is InputEventKey { Pressed:true, Keycode:Key.Escape })
-            {
-                CloseReport();
-                GetViewport().SetInputAsHandled();
-            }
-            return;
-        }
         // Wheel presses grab GUI mouse focus. The matching release does not always clear it,
         // so later scrolls go to that control and the map ignores them until the cursor moves.
         if (@event is InputEventMouseButton wheel
@@ -628,10 +524,9 @@ public partial class Main : Control
 
             if (undo.ShiftPressed)
             {
-                if (!(_tab == EditorTab.CitySimulation && _trafficPanel.TryRedoCurves()))
-                    _session.TryRedo();
+                _session.TryRedo();
             }
-            else if (!(_tab == EditorTab.CitySimulation && _trafficPanel.TryUndoCurves()))
+            else
             {
                 _session.TryUndo();
             }
@@ -707,7 +602,6 @@ public partial class Main : Control
 
     public override void _UnhandledInput(InputEvent @event)
     {
-        if (_report!=null) return;
         if (@event is not InputEventKey key || !key.Pressed || key.Echo)
             return;
 
@@ -757,20 +651,13 @@ public partial class Main : Control
     public override void _Notification(int what)
     {
         if (what != NotificationWMCloseRequest || _capturing || _leave == null) return;
-        if (_turnRequest != null)
-        {
-            _closeRequested = true;
-            _turnRequest.Cancel();
-            return;
-        }
         ConfirmLeave(() => GetTree().Quit());
     }
 
     private void ShowCanvas(bool city)
     {
-        var traffic = city && _tab == EditorTab.CitySimulation;
-        var viewport = !city ? _blockViewport : traffic ? _trafficViewport : _mapViewport;
-        var host = !city ? _blockHost : traffic ? _trafficHost : _mapHost;
+        var viewport = !city ? _blockViewport : _mapViewport;
+        var host = !city ? _blockHost : _mapHost;
         if (_canvas.GetParent() != viewport)
         {
             _canvas.GetParent()?.RemoveChild(_canvas);
@@ -780,23 +667,6 @@ public partial class Main : Control
         _canvas.Host = host;
         _canvas.SetProcess(true);
         _canvas.UseView(city);
-        _canvas.ShowTraffic = traffic;
-    }
-
-    private void UpdateAccessMap() => _canvas.SetAccess(_trafficPanel.Access.Map);
-
-    private void ClearAccess()
-    {
-        _turnRequest?.Cancel();
-        _previewSnapshot = null;
-        _accessStamp = null;
-        _trafficPanel.Access.InvalidatePlan();
-    }
-
-    private void InvalidateChangedPlan()
-    {
-        if (_accessStamp is { } access && access != TrafficStamp.Capture(_session.City, _session.Library, _session.City.Traffic))
-            ClearAccess();
     }
 
     private void OnSessionChanged(SessionNotice notice)
@@ -805,7 +675,6 @@ public partial class Main : Control
         RefreshPopulation();
         _panel.Apply(notice);
         _canvas.Apply(notice);
-        InvalidateChangedPlan();
         if (notice.Persist) MarkChanged();
     }
 
@@ -836,200 +705,7 @@ public partial class Main : Control
 
     public override void _ExitTree()
     {
-        _turnRequest?.Cancel();
         _saves?.Dispose();
-    }
-
-    private void RefreshHistory()
-    {
-        var city = _session.City;
-        bool available = _saves.History.Available(city);
-        _previousTurn.Text = "Previous turn";
-        _previousTurn.Disabled = !available || _turnRequest != null;
-        _save.Disabled = _turnRequest != null;
-        if (_closeRequested && _turnRequest == null)
-        {
-            _closeRequested = false;
-            ConfirmLeave(() => GetTree().Quit());
-        }
-        _previousTurn.TooltipText = available
-            ? $"Restore {city.PreviousTurn!.Year} including the edits made before Next turn. Replaces later edits and clears editor undo."
-            : city.PreviousTurn == null ? "Advance a turn to enable rewind." : "This map's turn archive is missing or invalid.";
-        _trafficPanel.Access.SavedYear(available ? city.Year : null);
-    }
-
-    private void WaitingForSave()
-    {
-        const string message = "Waiting for access to the save file. Retrying automatically…";
-        _census.ShowMessage(message);
-        _trafficPanel.Access.HistoryStatus(message);
-    }
-
-    private async void LoadHistory(bool rewind)
-    {
-        if (_turnRequest != null) return;
-        var history = _saves.History;
-        var city = _session.City;
-        var panel = _trafficPanel.Access;
-        if (!history.Available(city)) { RefreshHistory(); return; }
-        using var request = new CancellationTokenSource();
-        _turnRequest = request;
-        _save.Disabled = true;
-        _nextTurn.Text = "Cancel";
-        _previousTurn.Disabled = true;
-        string? failure = null;
-        bool restored = false;
-        try
-        {
-            _session.EndStroke();
-            _previewSnapshot = null;
-            _accessStamp = null;
-            panel.BeginFeedback(false);
-            if (rewind)
-            {
-                _previousTurn.Text = $"Restoring {city.PreviousTurn!.Year}…";
-                panel.HistoryStatus(_previousTurn.Text);
-                city = await history.PreviousAsync(_session, request.Token, WaitingForSave);
-                restored = true;
-                MarkChanged();
-                BindCurrentCity(city);
-            }
-            if (city.PreviousTurn is not { } link)
-            {
-                panel.InvalidatePlan();
-                return;
-            }
-            panel.HistoryStatus($"Reading {city.Year} results…");
-            _accessStamp = TrafficStamp.Capture(city, _session.Library, city.Traffic);
-            var report = await Task.Run(() => history.ReadReport(link, request.Token), request.Token);
-            request.Token.ThrowIfCancellationRequested();
-            if (!IsInsideTree() || _session.City != city) return;
-            if (!report.ArchivedBlocks!.SequenceEqual(city.Placements.Select(p => p.Stock!.Id)))
-            {
-                panel.HistoryStatus($"The block layout has changed since {city.Year}. Preview the edited city to see its results.");
-                return;
-            }
-            panel.ShowFeedback(report, city.Year);
-            if (_tab == EditorTab.CitySimulation) _canvas.FitAccess();
-        }
-        catch (OperationCanceledException)
-        {
-            failure = restored ? $"Restored {city.Year}. Loading the report was cancelled." : "Cancelled.";
-        }
-        catch (Exception ex)
-        {
-            failure = (restored ? $"Restored {city.Year}. " : "") + ex.Message;
-            GD.PushError(ex.ToString());
-        }
-        finally
-        {
-            _turnRequest = null;
-            if (IsInsideTree())
-            {
-                _nextTurn.Text = "Next turn";
-                RefreshHistory();
-                panel.EndFeedback(failure);
-                if (failure != null && city == _session.City) _census.ShowMessage(failure);
-            }
-        }
-    }
-
-    private async void RunTurn(bool advance)
-    {
-        if (_turnRequest != null)
-        {
-            _turnRequest.Cancel();
-            return;
-        }
-        var panel = _trafficPanel.Access;
-        var city = _session.City;
-        var (networkMode, fractional) = panel.HiringChoice;
-        using var request = new CancellationTokenSource();
-        _turnRequest = request;
-        _save.Disabled = true;
-        _nextTurn.Text = "Cancel";
-        _previousTurn.Disabled = true;
-        string? failure = null;
-        try
-        {
-            panel.BeginFeedback(advance);
-            var input = advance && _previewSnapshot?.Current(city, _session.Library) == true
-                ? _previewSnapshot : new TurnSnapshot(city, _session.Library);
-            _accessStamp = TrafficStamp.Capture(city, _session.Library, city.Traffic);
-            var cache = _turnCache;
-            bool reuse=input==_previewSnapshot && cache!=null &&
-                cache.NetworkMode==networkMode && cache.Fractional==fractional;
-            EmploymentFeedback Calculate() => input.CalculateTurn(cache,request.Token,(networkMode,fractional));
-
-            var profile=!reuse && OS.GetCmdlineUserArgs().Contains("--profile-turn") ? new SimulationProfile() : null;
-            EmploymentFeedback feedback;
-            try
-            {
-                feedback=reuse ? cache! : await Task.Run(
-                    () => profile==null ? Calculate() : profile.Measure(Calculate),request.Token);
-            }
-            finally
-            {
-                if (profile!=null) GD.Print(profile.ToString());
-            }
-            request.Token.ThrowIfCancellationRequested();
-            if (!IsInsideTree()) return;
-            if (!input.Current(_session.City, _session.Library))
-            {
-                failure = "The city changed. Discarded the calculation.";
-                return;
-            }
-            if (advance)
-            {
-                panel.HistoryStatus($"Preparing {city.Year} and the turn results…");
-                if (!await _saves.History.AdvanceAsync(_session, input, feedback, request.Token, WaitingForSave))
-                {
-                    failure = "The city changed. The turn has not advanced.";
-                    return;
-                }
-                MarkChanged();
-                _canvas.Apply(new SessionNotice(false,true,false,false));
-                _accessStamp = TrafficStamp.Capture(city, _session.Library, city.Traffic);
-                InvalidateChangedPlan();
-                _year.Text = city.Year.ToString();
-                RefreshPopulation();
-            }
-            _turnCache = feedback;
-            _previewSnapshot = advance ? null : input;
-            panel.ShowFeedback(feedback, advance ? city.Year : null);
-            if (_tab == EditorTab.CitySimulation) _canvas.FitAccess();
-        }
-        catch (OperationCanceledException) { failure = "Cancelled. The turn has not advanced."; }
-        catch (Exception ex) { failure = ex.Message; GD.PushError(ex.ToString()); }
-        finally
-        {
-            _turnRequest = null;
-            if (IsInsideTree())
-            {
-                _nextTurn.Text = "Next turn";
-                RefreshHistory();
-                panel.EndFeedback(failure);
-                if (failure != null && city == _session.City) _census.ShowMessage(failure);
-            }
-        }
-    }
-
-    private void PlaceCityHeader()
-    {
-        if (_cityHeader == null || _mapFrame == null || _trafficFrame == null)
-            return;
-        var onTraffic = _tab == EditorTab.CitySimulation;
-        var frame = onTraffic ? _trafficFrame : _mapFrame;
-        if (_cityHeader.GetParent() != frame)
-        {
-            _cityHeader.GetParent()?.RemoveChild(_cityHeader);
-            frame.AddChild(_cityHeader);
-            frame.MoveChild(_cityHeader, 0);
-        }
-
-        var host = onTraffic ? _trafficBody : _mapView;
-        if (host != null)
-            _mapsMenu.UseHost(host);
     }
 
     private void BuildSaveControls()
@@ -1049,7 +725,7 @@ public partial class Main : Control
         _save = UiKit.MakeButton("Save game");
         _save.FocusMode = FocusModeEnum.None;
         _save.CustomMinimumSize = new Vector2(114, 32);
-        _save.TooltipText = "Save this map, block templates, turn history and view (Ctrl+S).";
+        _save.TooltipText = "Save this map, block templates and view (Ctrl+S).";
         _save.Pressed += () => SaveGame();
         bar.AddChild(_save);
 
@@ -1083,7 +759,7 @@ public partial class Main : Control
 
     private bool SaveGame()
     {
-        if (_capturing || _turnRequest != null) return false;
+        if (_capturing) return false;
         try
         {
             _session.EndStroke();
@@ -1114,7 +790,7 @@ public partial class Main : Control
             return;
         }
         _afterLeave = action;
-        _leave.DialogText = $"Save changes to {_maps.Current.Name} before leaving?\nDiscard also removes unsaved turns and block edits.";
+        _leave.DialogText = $"Save changes to {_maps.Current.Name} before leaving?\nDiscard also removes unsaved map and block edits.";
         _leave.PopupCentered();
     }
 
@@ -1127,11 +803,6 @@ public partial class Main : Control
 
     private void ChangeMaps(Action action, bool leaving)
     {
-        if (_turnRequest != null)
-        {
-            ShowFileError("Finish or cancel the current calculation before changing maps.");
-            return;
-        }
         void Apply()
         {
             try
@@ -1165,7 +836,6 @@ public partial class Main : Control
 
     private void OpenCurrentMap()
     {
-        ClearAccess();
         bool discard = _saves.Dirty;
         _saves.Dispose();
         _saves = new GameSaveSession(_dataDirectory, _maps);
@@ -1198,14 +868,9 @@ public partial class Main : Control
 
     private void BindCurrentCity(CityDocument city)
     {
-        _turnCache = null;
-        _trafficPanel.Access.ResetHiring();
         _year.Text = city.Year.ToString();
         RefreshPopulation();
-        _trafficPanel.Bind(city.Traffic, MarkChanged);
         _canvas.Apply(new SessionNotice(false, true, false, true));
-        InvalidateChangedPlan();
-        RefreshHistory();
     }
 
     private static string ResolveDataDirectory()

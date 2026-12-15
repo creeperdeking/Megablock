@@ -812,14 +812,15 @@ public partial class BlockPalette : PanelContainer
         title.AddChild(fit);
         box.AddChild(title);
         var placing = new OptionButton();
-        placing.AddItem("Zone for growth");
+        placing.AddItem("Zone only");
         placing.AddItem("Place fully built");
         _session.ZoneNewBlocks = true;
-        var help = UiKit.Body("Faded blocks fill as demand grows. Right-click clears the brush.",true);
+        const string zoneHelp = "Faded blocks stay empty. Right-click clears the brush.";
+        var help = UiKit.Body(zoneHelp,true);
         placing.ItemSelected += index =>
         {
             _session.ZoneNewBlocks = index==0;
-            help.Text = index==0 ? "Faded blocks fill as demand grows. Right-click clears the brush." :
+            help.Text = index==0 ? zoneHelp :
                 "Place all homes and jobs immediately. Right-click clears the brush.";
         };
         box.AddChild(placing);

@@ -109,56 +109,19 @@ public static partial class ProjectStore
         }
     }
 
-    // A Windows reader can permit reads and still deny replacement. Retry
-    // just the rename, keeping both the old save and the complete temp file.
-    internal static async Task WriteTurnCityAsync(string directory, string json, Action revalidate,
-        Action? waiting, CancellationToken token)
-    {
-        token.ThrowIfCancellationRequested();
-        using var save = new PendingCity(directory);
-        save.Write(json);
-        var clock = System.Diagnostics.Stopwatch.StartNew();
-        int delay = 100;
-        const int timeout = 15_000;
-        while (true)
-        {
-            token.ThrowIfCancellationRequested();
-            try
-            {
-                save.Publish();
-                return;
-            }
-            catch (Exception ex) when (IsBusy(ex))
-            {
-                long remaining = timeout - clock.ElapsedMilliseconds;
-                if (remaining <= 0)
-                    throw new IOException($"Could not replace {save.Target} after 15 seconds. The year is unchanged.", ex);
-                if (delay == 100) waiting?.Invoke();
-                await Task.Delay((int)Math.Min(delay, remaining), token);
-                delay = Math.Min(1_000, delay * 2);
-                // Continue on the editor context. Edits and map switches
-                // may have happened while the file was unavailable.
-                revalidate();
-            }
-        }
-
-        static bool IsBusy(Exception ex) => OperatingSystem.IsWindows() &&
-            (ex is UnauthorizedAccessException || ex is IOException && (ex.HResult & 0xffff) is 32 or 33 or 1224);
-    }
-
-    internal static string CityJson(CityDocument city, TurnOutcome? next = null, TurnLink? previous = null)
+    internal static string CityJson(CityDocument city)
     {
         var cityDto = new CityDto
         {
             Version = CityVersion,
             Displaced = city.Displaced,
-            LastTurn = next?.LastTurn ?? city.LastTurn,
-            Expectations = next?.Expectations ?? city.Expectations,
-            PreviousTurn = next == null ? city.PreviousTurn : previous,
+            LastTurn = city.LastTurn,
+            Expectations = city.Expectations,
+            PreviousTurn = city.PreviousTurn,
             Width = city.Width,
             Height = city.Height,
-            Year = next?.LastTurn.Year ?? city.Year,
-            Placements = (next?.Placements.AsEnumerable() ?? city.Placements).Select(ToPlacementDto).ToArray(),
+            Year = city.Year,
+            Placements = city.Placements.Select(ToPlacementDto).ToArray(),
             Zones = city.Zones.Count == 0
                 ? null
                 : city.Zones.Select(zone => new CityZoneDto
@@ -1131,8 +1094,8 @@ public static partial class ProjectStore
     private sealed class CityDto
     {
         public Displacement Displaced { get; set; }
-        public TurnSummary? LastTurn { get; set; }
-        public TravelExpectations? Expectations { get; set; }
+        public JsonElement? LastTurn { get; set; }
+        public JsonElement? Expectations { get; set; }
         public TurnLink? PreviousTurn { get; set; }
         public int Version { get; set; }
         public int Width { get; set; }

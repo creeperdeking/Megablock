@@ -13,7 +13,7 @@ public sealed class EditHistory
     internal bool RejectExitConflict(CityDocument city, TemplateLibrary library)
     {
         if (_pending is not { } before || city.HighwayExits.Count == 0) return false;
-        var plan = HighwayPlan.Capture(city,TrafficDemand.CaptureParcels(city,library));
+        var plan = HighwayPlan.Capture(city,MapParcels.CaptureParcels(city,library));
         if (plan.Exits.Count() == city.HighwayExits.Count) return false;
         city.Infrastructure.Restore(before.InfrastructureNodes,before.InfrastructureEdges);
         city.HighwayJunctions.Clear();

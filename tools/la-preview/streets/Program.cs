@@ -61,7 +61,7 @@ File.WriteAllText(stage+"/city.json",json);
 
 var reload=Load();
 Check(ProjectStore.CityJson(reload.City)==json,"Reload changed saved geometry");
-var parcels=TrafficDemand.CaptureParcels(reload.City,reload.Library);
+var parcels=MapParcels.CaptureParcels(reload.City,reload.Library);
 Check(parcels.Length==12726,"Missing block gates");
 var plan=HighwayPlan.Capture(reload.City,parcels);
 Check(plan.Exits.SequenceEqual(city.HighwayExits),"Lost or changed a freeway exit");

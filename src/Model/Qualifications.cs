@@ -1,4 +1,4 @@
-using P = Megablock.SimulationParameters;
+using P = Megablock.EditorDefaults;
 using System.Text.Json.Serialization;
 
 namespace Megablock;
@@ -77,33 +77,5 @@ public sealed record QualificationPlan(Levels Workers, Levels Required, Levels O
         double top = w.VeryHigh + w.High;
         return Math.Clamp(r.Unskilled + r.Low*(top+w.Medium+w.Low) + r.Medium*(top+w.Medium) +
             r.High*top + r.VeryHigh*w.VeryHigh,0,1);
-    }
-}
-
-public sealed record SkillEmployment(Levels Workers, Levels Employed, Levels Jobs, Levels Filled, Levels Earnings);
-
-/// <summary>Lower bound on unfillable jobs with these stocks even if every
-/// commute were possible. The pools overlap, so use the largest deficit.</summary>
-public readonly record struct QualificationGap(int Minimum,double Required,double Available)
-{
-    public double Vacancies => Math.Max(0,Required-Available);
-
-    public static QualificationGap City(IEnumerable<SkillEmployment> sites)
-    {
-        Levels workers = default, jobs = default;
-        foreach (var site in sites)
-        {
-            workers += site.Workers;
-            jobs += site.Jobs;
-        }
-        var bound = new QualificationGap(0,jobs.Total,workers.Total);
-        double demand = 0, supply = 0;
-        for (int q=Levels.Count-1;q>0;q--)
-        {
-            demand += jobs[q];
-            supply += workers[q];
-            if (demand-supply > bound.Vacancies+1e-7) bound = new(q,demand,supply);
-        }
-        return bound;
     }
 }

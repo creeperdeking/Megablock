@@ -22,18 +22,16 @@ public sealed class PerimeterRoadTests
     {
         var s = Pair();
         var city = s.City;
-        var parcels = TrafficDemand.CaptureParcels(city, s.Library);
+        var parcels = MapParcels.CaptureParcels(city, s.Library);
         var original = BoulevardGraph.FromParcels(parcels, city.Traffic);
         Assert.Equal(7, PerimeterRoad.Edges(parcels, null).Count);
         Assert.DoesNotContain("perimeterRoads", ProjectStore.CityJson(city));
-        var input = new TurnSnapshot(city, s.Library);
         var edge = Shared;
         foreach (int lanes in new[] { 1, 3, 2 })
         {
             Assert.True(s.SetPerimeterLanes(edge, lanes));
             edge = edge with { Lanes = lanes };
             Assert.False(s.SetPerimeterLanes(edge, lanes));
-            Assert.Equal(lanes == 2, input.Current(city, s.Library));
             var graph = BoulevardGraph.FromParcels(parcels, city.Traffic, null, city.PerimeterRoads);
             Assert.Equal(original.Nodes, graph.Nodes);
             Assert.Equal(original.Links.Length, graph.Links.Length);
@@ -68,7 +66,7 @@ public sealed class PerimeterRoadTests
         Assert.True(s.SetPerimeterLanes(Shared, 3));
         Assert.True(s.City.Infrastructure.TryConnect(InfrastructureKind.Highway, 0, 64, 1024, 64));
         Assert.True(s.ToggleHighwayExit(new(256,64,1,0)));
-        var graph = BoulevardGraph.FromParcels(TrafficDemand.CaptureParcels(s.City, s.Library),
+        var graph = BoulevardGraph.FromParcels(MapParcels.CaptureParcels(s.City, s.Library),
             s.City.Traffic, s.ExitPlan(), s.City.PerimeterRoads);
         var shared = graph.Links.Where(l => l.Kind == RoadKind.Boulevard &&
             graph.Nodes[l.From].XCells == 256 && graph.Nodes[l.To].XCells == 256).ToArray();

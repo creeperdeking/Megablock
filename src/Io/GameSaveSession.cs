@@ -2,14 +2,13 @@ using System.Security.Cryptography;
 
 namespace Megablock;
 
-/// <summary>Unsaved turns and restored designs live only in this session's scratch directory.
+/// <summary>Unsaved designs live only in this session's scratch directory.
 /// The active city, named slot and shared templates are published together on Save.</summary>
 internal sealed class GameSaveSession : IDisposable
 {
     private readonly string _root, _slot, _scratch;
     private readonly MapCatalog _maps;
     private Dictionary<string,string> _opened;
-    internal TurnHistory History { get; }
     internal bool Dirty { get; private set; }
 
     internal GameSaveSession(string root, MapCatalog maps)
@@ -19,7 +18,6 @@ internal sealed class GameSaveSession : IDisposable
         _slot = Path.Combine("maps", maps.CurrentId);
         _opened = Snapshot();
         _scratch = Directory.CreateTempSubdirectory("megablock-session-").FullName;
-        History = new TurnHistory(_scratch, maps.CurrentId, root);
     }
 
     internal void MarkChanged() => Dirty = true;
@@ -71,11 +69,9 @@ internal sealed class GameSaveSession : IDisposable
         ProjectStore.SaveView(output, view);
         _maps.Store(output);
 
-        // Only publish completed archives. A rewind can also produce a recovery
-        // city and new road/zone IDs. ProjectStore.Save already stages all blocks.
         var files = Directory.EnumerateFiles(output, "*.json", SearchOption.AllDirectories)
             .ToDictionary(f => Path.GetRelativePath(output, f), f => f, StringComparer.OrdinalIgnoreCase);
-        foreach (var folder in new[] { "roads", "zones", Path.Combine(_slot, "turns") })
+        foreach (var folder in new[] { "roads", "zones" })
         {
             string source = Path.Combine(_scratch, folder);
             if (!Directory.Exists(source)) continue;
@@ -87,8 +83,7 @@ internal sealed class GameSaveSession : IDisposable
         Publish(files);
         _opened = Snapshot();
         Dirty = false;
-        // The archive reader now falls back to the saved chain. Keeping the
-        // overlay would republish old archives and shadow later road edits.
+        // Keeping the overlay would shadow later road edits.
         ClearScratch();
     }
 
@@ -100,7 +95,7 @@ internal sealed class GameSaveSession : IDisposable
         var suffix = "." + Guid.NewGuid().ToString("N");
         try
         {
-            // Install history and designs before the city that references them.
+            // Install designs before the city that references them.
             var removed = _opened.Keys.Where(p => Path.GetDirectoryName(p) == "templates" && !files.ContainsKey(p));
             var ordered = files.Keys.OrderBy(p => p == "city.json" || p == Path.Combine(_slot, "city.json"));
             foreach (var relative in ordered.Concat(removed))

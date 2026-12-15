@@ -26,15 +26,8 @@ public class IntersectionTests
         Assert.Empty(IntersectionModel.Build(straight));
 
         var graph = Plus();
-        var routes = new AccessRoutes(graph, default);
-        var junction = Assert.Single(routes.Junctions);
+        var junction = Assert.Single(IntersectionModel.Build(graph));
         Assert.Equal(4, junction.Approaches.Length);
-        int east = junction.Approaches.Single(a => a.Heading == 0).IncomingLink;
-        int Gate(int to) => routes.Movement(east, graph.Outgoing[junction.Node].Single(i => graph.Links[i].To == to));
-        Assert.Equal(routes.Left(east), Gate(3));
-        Assert.Equal(routes.Left(east), Gate(0));
-        Assert.Equal(routes.Through(east), Gate(2));
-        Assert.Equal(routes.Through(east), Gate(4));
     }
 
     [Fact]

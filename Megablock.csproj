@@ -6,10 +6,11 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>Megablock</RootNamespace>
-    <DefaultItemExcludes>$(DefaultItemExcludes);tests/**;tools/**</DefaultItemExcludes>
+    <DefaultItemExcludes>$(DefaultItemExcludes);tests/**;tools/**;Simulation 1st attempt archive/**</DefaultItemExcludes>
   </PropertyGroup>
   <ItemGroup>
     <Compile Remove="tests/**" />
     <Compile Remove="tools/**" />
+    <Compile Remove="Simulation 1st attempt archive/**" />
   </ItemGroup>
 </Project>

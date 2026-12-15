@@ -26,28 +26,4 @@ public class PlacementDensityTests
         Assert.Throws<ArgumentOutOfRangeException>(()=>new PlacementDensity(double.NaN,1));
         Assert.Throws<ArgumentOutOfRangeException>(()=>new PlacementDensity(1,1.1));
     }
-
-    [Fact]
-    public void CappedOpening()
-    {
-        var s=ReferenceCities.Start(2,1);
-        for (int i=0;i<2;i++) ReferenceCities.Place(s,i,0,residents:120,offices:80,shops:20,homes:100);
-        var p=s.City.Placements[0];
-        var stats=s.Library.Find(p.TemplateId)!.Stats;
-        s.City.Placements[0]=p with {Stock=BlockStock.Full(stats,2020,new(.5,.25)) with {Residents=120}};
-        var warnings=new List<string>();
-        var city=ProjectStore.ParseCity(ProjectStore.CityJson(s.City),warnings);
-        Assert.Empty(warnings);
-        city.Reconcile(s.Library);
-        var capped=city.Placements[0].Stock!;
-        Assert.Equal(s.City.Placements[0].Stock,capped);
-        Assert.Equal(50,capped.BuiltHomes);
-        Assert.Equal(25,capped.ZonedJobs.Total);
-        Assert.Null(city.Placements[1].Stock!.Density);
-        Assert.Equal(100,city.Placements[1].Stock!.ZonedHomes);
-        var turn=new TurnSnapshot(city,s.Library).Calculate(evolve:true);
-        Assert.True(turn.Fractional && turn.NetworkMode==NetworkMode.Spillback && turn.Parameters!.ShoppingFeedback);
-        Assert.Equal(0,turn.Growth!.Total.HomesBuilt);
-        Assert.Equal(0,turn.Growth.Changes[0].JobsBuilt);
-    }
 }

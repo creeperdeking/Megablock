@@ -85,7 +85,7 @@ var test = reloaded.Session.City;
 Check(test.Placements.Count==12726 && test.Placements.Select(p=>p.TemplateId).Distinct().Count()==17,"Missing blocks");
 Check(test.Placements.All(p=>p.Stock!=null) && test.Displaced==default,"Invalid stock");
 Check(test.Infrastructure.Links().Length==819 && test.HighwayJunctions.Count==84 && test.HighwayExits.Count==0,"Highway change");
-Check(TrafficDemand.CaptureParcels(test,reloaded.Session.Library).Length==12726,"Parcel capture failed");
+Check(MapParcels.CaptureParcels(test,reloaded.Session.Library).Length==12726,"Parcel capture failed");
 var stocks = test.Placements.Select(p=>p.Stock!).ToArray();
 Check(stocks.All(s=>s.Density!=null && s.ZonedResidents==s.BuiltResidents &&
     s.ZonedJobs==s.BuiltJobs && s.BuiltJobs==s.ActiveJobs),"Unused opening capacity");

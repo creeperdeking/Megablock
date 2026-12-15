@@ -1,4 +1,4 @@
-using P = Megablock.SimulationParameters;
+using P = Megablock.EditorDefaults;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 

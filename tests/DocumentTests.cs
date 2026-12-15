@@ -555,7 +555,7 @@ public class DocumentTests
     }
 
     [Fact]
-    public void City_placements_sum_template_stats_and_leave_the_lattice_idle()
+    public void City_placements_sum_template_stats()
     {
         var session = new EditorSession(new CityDocument(8, 6));
         var block = new BlockTemplate("row", "Row", 2, 1);
@@ -567,15 +567,6 @@ public class DocumentTests
         Assert.True(session.TryStamp(2, 0));
 
         Assert.Equal(block.Stats.RoadCapacityPerHour * 2, session.City.SumPlacements(session.Library).RoadCapacityPerHour, 3);
-        Assert.Equal(9 * 7, session.City.Lattice.Density.Length);
-        Assert.Equal(8 * 7, session.City.Lattice.FlowX.Length);
-        Assert.Equal(9 * 6, session.City.Lattice.FlowY.Length);
-        Assert.All(session.City.Lattice.Density, value => Assert.Equal(0f, value));
-        Assert.All(session.City.Lattice.FlowX, value => Assert.Equal(0f, value));
-        Assert.All(session.City.Lattice.Production, value => Assert.Equal(0f, value));
-        Assert.Equal(0, session.City.Lattice.Density[session.City.Lattice.DensityIndex(8, 6)]);
-        Assert.Equal(0, session.City.Lattice.FlowX[session.City.Lattice.FlowXIndex(7, 6)]);
-        Assert.Equal(0, session.City.Lattice.FlowY[session.City.Lattice.FlowYIndex(8, 5)]);
     }
 
     [Fact]
@@ -670,7 +661,6 @@ public class DocumentTests
             Assert.Single(loaded.Session.City.Placements);
             Assert.Equal(parent.Id, loaded.Session.City.Placements[0].TemplateId);
             Assert.Equal(640, loaded.Session.City.Width);
-            Assert.All(loaded.Session.City.Lattice.Attraction, value => Assert.Equal(0f, value));
         }
         finally
         {
@@ -705,7 +695,7 @@ public class DocumentTests
             File.WriteAllText(Path.Combine(directory, "view.json"), """{"tab":0,"mapX":1200,"mapY":-40,"mapZoom":0.25}""");
             Assert.Equal(MapLayers.All, ProjectStore.Load(directory).View.ShownLayers);
 
-            // City simulation keeps its original save ID even though it is now the second tab.
+            // Legacy simulation views still supply the camera for the map.
             ProjectStore.SaveView(directory, new EditorView(EditorTab.CitySimulation, 3600f, 720f, 0.5f));
             var simulation = ProjectStore.Load(directory).View;
             Assert.Equal(4, simulation.Tab);
@@ -2324,8 +2314,6 @@ public class DocumentTests
             Assert.Equal(SimConstants.DefaultTemplateSize, block.Height);
             Assert.Equal(SimConstants.DefaultCitySize, loaded.Session.City.Width);
             Assert.Equal(SimConstants.MapBlocks, loaded.Session.City.Width / SimConstants.BlockCells);
-            Assert.Empty(loaded.Session.City.Lattice.Density);
-            Assert.Empty(loaded.Session.City.Lattice.FlowY);
         }
         finally
         {

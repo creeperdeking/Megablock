@@ -8,15 +8,17 @@ public sealed class SurfaceRoadTests
 
     private static EditorSession District()
     {
-        var s=ReferenceCities.Start(4,2);
-        ReferenceCities.Place(s,0,0,residents:500,homes:200);
-        ReferenceCities.Place(s,3,0,offices:300,shops:50);
+        var s=new EditorSession(new CityDocument(1024,1024));
+        s.Library.Add(new BlockTemplate("square","Square",256,256));
+        s.City.Placements.Add(new("square",0,0));
+        s.City.Placements.Add(new("square",768,0));
+        s.SetMode(EditorMode.City);
         s.UseInfrastructure(Road);
         return s;
     }
 
     private static BoulevardGraph Graph(EditorSession s) =>
-        BoulevardGraph.FromParcels(TrafficDemand.CaptureParcels(s.City,s.Library),s.City.Traffic,s.ExitPlan(),s.City.PerimeterRoads);
+        BoulevardGraph.FromParcels(MapParcels.CaptureParcels(s.City,s.Library),s.City.Traffic,s.ExitPlan(),s.City.PerimeterRoads);
 
     private static double Travel(BoulevardGraph g,int from=0,int to=1) => g.TimeTo(g.Route(from,false),to);
 
@@ -24,31 +26,20 @@ public sealed class SurfaceRoadTests
     public void ConnectDistricts()
     {
         var s=District();
-        var before=new TurnSnapshot(s.City,s.Library);
-        var closed=before.Calculate(evolve:true);
         Assert.True(double.IsPositiveInfinity(Travel(Graph(s))));
-        Assert.Equal(0,closed.Review!.Filled);
         s.DrawingStreetLanes=1;
         Assert.True(s.TryTraceInfrastructure(251,132));
         Assert.True(s.TryTraceInfrastructure(770,128));
         Assert.True(s.FinishTrace());
         var graph=Graph(s);
-        Assert.False(before.Current(s.City,s.Library));
         Assert.True(double.IsFinite(Travel(graph)));
         Assert.Equal(Travel(graph),Travel(graph,1,0),6);
         Assert.Equal(2,IntersectionModel.Build(graph).Length);
         var link=Assert.Single(graph.Links,l=>l.LengthMeters==1536 && l.From<l.To);
         Assert.Equal(1800,link.CapacityPerHour);
         Assert.Equal(1536*3.6/s.City.Traffic.BoulevardSpeedKmh,link.TimeSeconds,6);
-        var snapshot=new TurnSnapshot(s.City,s.Library);
-        var open=snapshot.Calculate(closed,evolve:true);
-        Assert.True(open.Fractional && open.NetworkMode==NetworkMode.Spillback && open.Parameters!.ShoppingFeedback);
-        Assert.True(open.Review!.Filled>0);
-        Assert.InRange(open.Plan.Congestion!.MaxServiceExcess,0,1e-7);
-        Assert.NotEqual(open.Expectations.Network,closed.Expectations.Network);
         s.DrawingStreetLanes=3;
         Assert.True(s.SetSurfaceLanes(s.City.Infrastructure.Links().Single()));
-        Assert.False(snapshot.Current(s.City,s.Library));
         Assert.Equal(2,Graph(s).Links.Count(l=>l.CapacityPerHour==5400));
         Assert.True(s.TryUndo());
         Assert.Equal(graph.Links,Graph(s).Links);

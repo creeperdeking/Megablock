@@ -30,7 +30,7 @@ Check(city.Year==2019 && city.Placements.Count==12726 && city.HighwayExits.Count
     city.Infrastructure.Links().Length==819 && city.HighwayJunctions.Count==84 &&
     city.PreviousTurn==null && city.PerimeterRoads.Count==0,"Expected populated unedited opening");
 Check(File.ReadAllText(path)==ProjectStore.CityJson(city),"Opening changed on load");
-var parcels=TrafficDemand.CaptureParcels(city,input.Session.Library);
+var parcels=MapParcels.CaptureParcels(city,input.Session.Library);
 var sites=File.ReadLines(root+"/highways/exits.csv").Skip(1).Select(line=>
 {
     var values=line.Split(',').Skip(1).Take(8).Select(int.Parse).ToArray();

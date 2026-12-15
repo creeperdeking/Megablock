@@ -14,7 +14,7 @@ public partial class SidePanel : VBoxContainer
     private LineEdit _name = null!;
     private VBoxContainer _cards = null!;
     private Label _stats = null!;
-    private Label _lattice = null!;
+    private Label _blockCount = null!;
     private Label _status = null!;
     private ConfirmationDialog _confirm = null!;
 
@@ -70,8 +70,8 @@ public partial class SidePanel : VBoxContainer
 
         _stats = UiKit.Body("");
         AddChild(_stats);
-        _lattice = UiKit.Body("", muted: true);
-        AddChild(_lattice);
+        _blockCount = UiKit.Body("", muted: true);
+        AddChild(_blockCount);
         AddChild(new HSeparator());
 
         _name = new LineEdit { PlaceholderText = "Block name" };
@@ -275,10 +275,7 @@ public partial class SidePanel : VBoxContainer
             $"{stats.Parking.Street:N0} curbside  ·  {stats.Parking.Homes:N0} homes\n" +
             $"{stats.Parking.Jobs.Total:N0} from jobs  ·  {stats.Parking.CommercialFloor:N0} from retail floor";
 
-        var lattice = _session.City.Lattice;
-        _lattice.Text = _session.Mode == EditorMode.City
-            ? $"Traffic lattice {lattice.CornerWidth}×{lattice.CornerHeight} corners. Flows are idle."
-            : $"{_session.City.Placements.Count} blocks placed in the city.";
+        _blockCount.Text = $"{_session.City.Placements.Count} blocks placed in the city.";
         _status.Text = _session.Status;
     }
 

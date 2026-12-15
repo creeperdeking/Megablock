@@ -1,7 +1,7 @@
 namespace Megablock;
 
 /// <summary>
-/// The city is a grid of placed templates, plus an idle intersection lattice.
+/// The city is a grid of placed templates.
 /// </summary>
 public sealed class CityDocument
 {
@@ -12,7 +12,6 @@ public sealed class CityDocument
 
         Width = width;
         Height = height;
-        Lattice = new IntersectionLattice(width, height);
     }
 
     public const int StartYear = 1950;
@@ -50,14 +49,14 @@ public sealed class CityDocument
     internal void PrunePerimeterRoads(TemplateLibrary library)
     {
         if (PerimeterRoads.Count == 0) return;
-        var edges = PerimeterRoad.Edges(TrafficDemand.CaptureParcels(this, library), PerimeterRoads);
+        var edges = PerimeterRoad.Edges(MapParcels.CaptureParcels(this, library), PerimeterRoads);
         PerimeterRoad.Store(PerimeterRoads, edges);
     }
 
     internal int PruneHighwayExits(TemplateLibrary library)
     {
         if (HighwayExits.Count == 0) return 0;
-        var valid = HighwayPlan.Capture(this, TrafficDemand.CaptureParcels(this, library)).Exits;
+        var valid = HighwayPlan.Capture(this, MapParcels.CaptureParcels(this, library)).Exits;
         int previous = HighwayExits.Count;
         HighwayExits.Clear();
         HighwayExits.AddRange(valid);
@@ -67,10 +66,10 @@ public sealed class CityDocument
     public List<HydroVertex> HydroConduits { get; } = new();
     public HalfBlockAltitudes? HalfBlockAltitudes { get; set; }
     public TrafficSettings Traffic { get; } = new();
-    public IntersectionLattice Lattice { get; }
     public Displacement Displaced { get; internal set; }
-    public TravelExpectations? Expectations { get; internal set; }
-    public TurnSummary? LastTurn { get; internal set; }
+    // Preserve archived reports and travel tables without running the retired model.
+    public System.Text.Json.JsonElement? Expectations { get; internal set; }
+    public System.Text.Json.JsonElement? LastTurn { get; internal set; }
     public TurnLink? PreviousTurn { get; internal set; }
 
     public void Reconcile(TemplateLibrary library)

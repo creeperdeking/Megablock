@@ -1,4 +1,4 @@
-using P = Megablock.SimulationParameters;
+using P = Megablock.EditorDefaults;
 namespace Megablock;
 
 public enum TurnKind

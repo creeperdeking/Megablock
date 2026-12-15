@@ -1,5 +1,5 @@
 using System.Text.Json.Serialization;
-using P = Megablock.SimulationParameters;
+using P = Megablock.EditorDefaults;
 namespace Megablock;
 
 /// <summary>Direction identifies the carriageway even at a separated crossing.
