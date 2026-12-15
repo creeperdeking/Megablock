@@ -650,17 +650,16 @@ public class DocumentTests
     }
 
     [Fact]
-    public void View_remembers_the_tab_and_the_map_camera()
+    public void View_remembers_map_camera_and_layers()
     {
         var directory = Path.Combine(Path.GetTempPath(), "megablock-tests", Guid.NewGuid().ToString("N"));
         try
         {
             var session = new EditorSession(new CityDocument(64, 64));
             ProjectStore.Save(session, directory);
-            ProjectStore.SaveView(directory, new EditorView(0, 1200f, -40f, 0.25f));
+            ProjectStore.SaveView(directory, new EditorView(1200f, -40f, 0.25f));
 
             var map = ProjectStore.Load(directory);
-            Assert.Equal(0, map.View.Tab);
             Assert.True(map.View.HasMapCamera);
             Assert.Equal(1200f, map.View.MapX);
             Assert.Equal(-40f, map.View.MapY);
@@ -668,19 +667,25 @@ public class DocumentTests
             Assert.Equal(MapLayers.All, map.View.ShownLayers);
 
             var hidden = new MapLayers(true, false, true, false, true, true);
-            ProjectStore.SaveView(directory, new EditorView(0, 1200f, -40f, 0.25f, hidden.ToMask()));
+            ProjectStore.SaveView(directory, new EditorView(1200f, -40f, 0.25f, hidden.ToMask()));
             var layers = ProjectStore.Load(directory);
             Assert.Equal(hidden, layers.View.ShownLayers);
 
             File.WriteAllText(Path.Combine(directory, "view.json"), """{"tab":0,"mapX":1200,"mapY":-40,"mapZoom":0.25}""");
             Assert.Equal(MapLayers.All, ProjectStore.Load(directory).View.ShownLayers);
 
-            ProjectStore.SaveView(directory, new EditorView(1, 1200f, -40f, 0.25f));
-            var block = ProjectStore.Load(directory);
-            Assert.Equal(1, block.View.Tab);
-            Assert.False(block.View.HasMapCamera);
+            // The former block, road and zone editors shared the map's layer preferences.
+            foreach (int tab in new[] { 1, 2, 3 })
+            {
+                string legacy = $$"""{"tab":{{tab}},"mapX":12,"mapY":15,"mapZoom":0.2,"layers":{{hidden.ToMask()}}}""";
+                File.WriteAllText(Path.Combine(directory, "view.json"), legacy);
+                var reopened = ProjectStore.Load(directory);
+                Assert.False(reopened.View.HasMapCamera);
+                Assert.Equal(hidden, reopened.View.ShownLayers);
+                Assert.Equal(legacy, File.ReadAllText(Path.Combine(directory, "view.json")));
+            }
 
-            Assert.Equal(0, ProjectStore.Load(Path.Combine(directory, "missing")).View.Tab);
+            Assert.Equal(EditorView.Default, ProjectStore.Load(Path.Combine(directory, "missing")).View);
         }
         finally
         {

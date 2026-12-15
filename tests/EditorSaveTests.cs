@@ -35,7 +35,7 @@ public sealed class EditorSaveTests : IDisposable
         string active = Path.Combine(_root, "city.json");
         string slot = Path.Combine(_root, "maps", _maps.CurrentId, "city.json");
         string original = File.ReadAllText(active);
-        var view = new EditorView(EditorTab.Map, 30, 70, .5f, 19);
+        var view = new EditorView(30, 70, .5f, 19);
         using (var play = new GameSaveSession(_root, _maps))
         {
             _session.CreateTemplate("Temporary", 256);

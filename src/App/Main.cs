@@ -5,16 +5,8 @@ namespace Megablock;
 public partial class Main : Control
 {
     private EditorSession _session = null!;
-    private SidePanel _panel = null!;
-    private RoadPalette _roads = null!;
-    private BlockPalette _blocks = null!;
     private WorldCanvas _canvas = null!;
-    private SubViewport _mapViewport = null!;
-    private SubViewport _blockViewport = null!;
     private SubViewportContainer _mapHost = null!;
-    private SubViewportContainer _blockHost = null!;
-    private readonly List<int> _tabIds = new();
-    private Label _coords = null!;
     private PanelContainer _mapHover = null!;
     private Label _mapHoverText = null!;
     private Control _mapView = null!;
@@ -25,14 +17,11 @@ public partial class Main : Control
     private MapSaveMenu _mapsMenu = null!;
     private MapCatalog _maps = null!;
     private MapLayersPanel _layers = null!;
-    private VBoxContainer _mapFrame = null!;
     private bool _capturing;
     private int _captureFrame;
     private string? _capturePath;
-    private TabContainer _tabs = null!;
     private EditorView _view = EditorView.Default;
     private string _dataDirectory = "";
-    private int _tab;
     private GameSaveSession _saves = null!;
     private Label _saveState = null!;
     private Button _save = null!;
@@ -60,15 +49,13 @@ public partial class Main : Control
 
     public override void _Process(double delta)
     {
-        if (!_capturing || _capturePath == null || _tabs == null)
+        if (!_capturing || _capturePath == null)
             return;
         var window = GetWindow();
         window.Unfocusable = true;
         window.Mode = Window.ModeEnum.Windowed;
         window.Position = new Vector2I(-3200, -3200);
         _captureFrame++;
-        if (_captureFrame == 4)
-            _tabs.CurrentTab = _tabIds.IndexOf(EditorTab.Block);
         if (_captureFrame < 12)
             return;
         var image = GetViewport().GetTexture().GetImage();
@@ -76,13 +63,6 @@ public partial class Main : Control
         _capturePath = null;
         image.SavePng(path);
         GetTree().Quit();
-    }
-
-    private void AddTab(Control page, int id, string title)
-    {
-        _tabs.AddChild(page);
-        _tabs.SetTabTitle(_tabIds.Count, title);
-        _tabIds.Add(id);
     }
 
     public override void _Ready()
@@ -100,6 +80,8 @@ public partial class Main : Control
         _saves = new GameSaveSession(_dataDirectory, _maps);
         var loaded = ProjectStore.Load(_dataDirectory);
         _session = loaded.Session;
+        _session.SetMode(EditorMode.City);
+        _session.UseSelect();
         _view = loaded.View;
 
         var background = new ColorRect
@@ -118,27 +100,22 @@ public partial class Main : Control
         margin.AddThemeConstantOverride("margin_bottom", 10);
         AddChild(margin);
 
-        _tabs = new TabContainer();
-        _tabs.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-        _tabs.SizeFlagsVertical = SizeFlags.ExpandFill;
-        margin.AddChild(_tabs);
-
         var mapColumns = new HBoxContainer();
         mapColumns.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         mapColumns.SizeFlagsVertical = SizeFlags.ExpandFill;
         mapColumns.AddThemeConstantOverride("separation", 10);
-        AddTab(mapColumns, EditorTab.Map, "Map");
+        margin.AddChild(mapColumns);
 
-        _mapFrame = new VBoxContainer();
-        _mapFrame.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-        _mapFrame.SizeFlagsVertical = SizeFlags.ExpandFill;
-        _mapFrame.AddThemeConstantOverride("separation", 8);
-        mapColumns.AddChild(_mapFrame);
+        var mapFrame = new VBoxContainer();
+        mapFrame.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        mapFrame.SizeFlagsVertical = SizeFlags.ExpandFill;
+        mapFrame.AddThemeConstantOverride("separation", 8);
+        mapColumns.AddChild(mapFrame);
 
         var mapHeader = new HBoxContainer();
         mapHeader.AddThemeConstantOverride("separation", 12);
         mapHeader.CustomMinimumSize = new Vector2(0, 40);
-        _mapFrame.AddChild(mapHeader);
+        mapFrame.AddChild(mapHeader);
 
         _mapsMenu = new MapSaveMenu();
         _mapsMenu.SizeFlagsVertical = SizeFlags.ShrinkCenter;
@@ -208,7 +185,7 @@ public partial class Main : Control
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
             SizeFlagsVertical = SizeFlags.ExpandFill,
         };
-        _mapFrame.AddChild(_mapView);
+        mapFrame.AddChild(_mapView);
         _mapsMenu.Attach(_mapView);
 
         _mapHost = new SubViewportContainer
@@ -260,84 +237,28 @@ public partial class Main : Control
             PlaceMapHover();
         };
         PlaceTools();
-        _mapViewport = new SubViewport
+        var mapViewport = new SubViewport
         {
             HandleInputLocally = false,
             RenderTargetUpdateMode = SubViewport.UpdateMode.WhenParentVisible,
         };
-        _mapHost.AddChild(_mapViewport);
+        _mapHost.AddChild(mapViewport);
 
         var roadPictures = new RoadTextureCache(Path.Combine(_dataDirectory, "roads"));
         var blockPictures = new TemplateTextureCache(roadPictures);
-        _blocks = new BlockPalette(blockPictures);
-        _blocks.FitRequested+=()=>_canvas.FitBlocks();
-        _blocks.Bind(_session);
-        mapColumns.AddChild(_blocks);
-
-        var blockPage = new HBoxContainer();
-        blockPage.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-        blockPage.SizeFlagsVertical = SizeFlags.ExpandFill;
-        blockPage.AddThemeConstantOverride("separation", 10);
-        AddTab(blockPage, EditorTab.Block, "Block editor");
-
-        var panelWrap = new PanelContainer
-        {
-            CustomMinimumSize = new Vector2(380, 0),
-        };
-        panelWrap.SizeFlagsVertical = SizeFlags.ExpandFill;
-        panelWrap.AddThemeStyleboxOverride("panel", UiKit.PanelStyle());
-        blockPage.AddChild(panelWrap);
-
-        var scroll = new ScrollContainer
-        {
-            HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
-        };
-        scroll.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-        scroll.SizeFlagsVertical = SizeFlags.ExpandFill;
-        panelWrap.AddChild(scroll);
-
-        _panel = new SidePanel { Session = _session, Textures = blockPictures };
-        _panel.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-        scroll.AddChild(_panel);
-
-        var blockColumn = new VBoxContainer();
-        blockColumn.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-        blockColumn.SizeFlagsVertical = SizeFlags.ExpandFill;
-        blockColumn.AddThemeConstantOverride("separation", 6);
-        blockPage.AddChild(blockColumn);
-
-        var blockFrame = new Control();
-        blockFrame.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-        blockFrame.SizeFlagsVertical = SizeFlags.ExpandFill;
-        blockColumn.AddChild(blockFrame);
-
-        _blockHost = new SubViewportContainer
-        {
-            Stretch = true,
-            MouseFilter = MouseFilterEnum.Stop,
-            FocusMode = FocusModeEnum.None,
-        };
-        _blockHost.SetAnchorsPreset(LayoutPreset.FullRect);
-        blockFrame.AddChild(_blockHost);
-        _blockViewport = new SubViewport
-        {
-            HandleInputLocally = false,
-            RenderTargetUpdateMode = SubViewport.UpdateMode.WhenParentVisible,
-        };
-        _blockHost.AddChild(_blockViewport);
-
-        _coords = new Label { Text = "—", CustomMinimumSize = new Vector2(120, 0) };
-        _coords.AddThemeColorOverride("font_color", UiKit.Accent);
-        blockColumn.AddChild(_coords);
-
-        AddTab(new RoadEditor(_dataDirectory), EditorTab.Road, "Road editor");
-        AddTab(new ZoneEditor(_dataDirectory), EditorTab.Zone, "Zone editor");
+        var sidebar = new VBoxContainer { SizeFlagsVertical = SizeFlags.ExpandFill };
+        sidebar.AddThemeConstantOverride("separation", 8);
+        mapColumns.AddChild(sidebar);
+        BuildSaveControls(sidebar);
+        var blocks = new BlockPalette(blockPictures);
+        blocks.FitRequested += () => _canvas.FitBlocks();
+        blocks.Bind(_session);
+        sidebar.AddChild(blocks);
 
         _canvas = new WorldCanvas
         {
             Session = _session,
             Textures = blockPictures,
-            RoadTextures = roadPictures,
             Host = _mapHost,
         };
         var junctions = new HighwayJunctionMenu { Session = _session };
@@ -351,7 +272,7 @@ public partial class Main : Control
         hydro.PowerChanged += (x, y, megawatts) => _session.SetHydroPower(x, y, megawatts);
         _mapHost.AddChild(hydro);
         _canvas.HydroMenu = hydro;
-        _mapViewport.AddChild(_canvas);
+        mapViewport.AddChild(_canvas);
         _canvas.ApplyLayers(_view.ShownLayers);
         _layers = new MapLayersPanel();
         _layers.Bind(_canvas, _view.ShownLayers);
@@ -404,71 +325,24 @@ public partial class Main : Control
         _mapView.Resized += PlaceFps;
         fpsLabel.Resized += PlaceFps;
         PlaceFps();
-        _tabs.TabChanged += index =>
-        {
-            var previous = _tab;
-            _tab = _tabIds[(int)index];
-            if (!EditorTab.ShowsCity(_tab))
-                _mapsMenu.Dismiss();
-            if (previous == EditorTab.Zone && _tab != EditorTab.Zone)
-                _session.RefreshZoneDesigns(_saves.Zones());
-            if (previous==EditorTab.Road && _tab!=EditorTab.Road &&
-                _session.Library.UpdateRoads(_saves.Roads()))
-            {
-                TemplateMath.RecomputeAll(_session.Library);
-                MarkChanged();
-            }
-            if (EditorTab.ShowsCity(_tab))
-                ShowCanvas(true);
-            else if (_tab == EditorTab.Block)
-                ShowCanvas(false);
-            else
-                _canvas.SetProcess(false);
-            if (_tab != EditorTab.Road)
-                _roads.Reload();
-            if (_tab == EditorTab.Block)
-                _roads.ReloadZones();
-            if (_tab == EditorTab.Map)
-                _blocks.Reload();
-        };
-        void Forward(InputEvent @event)
+        _mapHost.GuiInput += @event =>
         {
             _canvas.HandleGuiInput(@event);
             GetViewport().SetInputAsHandled();
-        }
-        _mapHost.GuiInput += Forward;
-        _blockHost.GuiInput += Forward;
+        };
         _canvas.HoverChanged += text =>
         {
-            if (_coords != null)
-                _coords.Text = text;
-            if (_mapHover == null || _mapHoverText == null)
-                return;
-            var show = _session.Mode == EditorMode.City && text != "—";
+            var show = text != "—";
             _mapHover.Visible = show;
             if (!show)
                 return;
             _mapHoverText.Text = text;
             PlaceMapHover();
         };
-        _roads = new RoadPalette(_dataDirectory);
-        _roads.Bind(_session);
-        _roads.PicturesReady = () => _canvas.RedrawBlock();
-        blockPage.AddChild(_roads);
 
-        BuildSaveControls();
         _session.Changed += OnSessionChanged;
-        _panel.Apply(new SessionNotice(true, false, false, true));
-        var tabIndex = _tabIds.IndexOf(_view.Tab);
-        if (EditorTab.ShowsCity(_view.Tab) && _view.HasMapCamera)
-            _canvas.RestoreMapView(new Vector2(_view.MapX!.Value, _view.MapY!.Value), _view.MapZoom!.Value);
-        if (tabIndex <= 0)
-        {
-            _tab = EditorTab.Map;
-            ShowCanvas(true);
-        }
-        else
-            _tabs.CurrentTab = tabIndex;
+        _canvas.ShowMapView(_view);
+        _canvas.Apply(new SessionNotice(false, true, false, true));
         if (loaded.CreatedDefault || loaded.Warnings.Count > 0) MarkChanged();
         GD.Print($"Megablock ready. Templates {_session.Library.Count}, city {_session.City.Width}x{_session.City.Height}.");
     }
@@ -479,7 +353,6 @@ public partial class Main : Control
         // so later scrolls go to that control and the map ignores them until the cursor moves.
         if (@event is InputEventMouseButton wheel
             && wheel.ButtonIndex is MouseButton.WheelUp or MouseButton.WheelDown
-            && (EditorTab.ShowsCity(_tab) || _tab == EditorTab.Block)
             && _canvas.ContainsScreenPoint(wheel.GlobalPosition)
             && !_canvas.PointerOverValue(wheel.GlobalPosition)
             && !_mapsMenu.IsOpen)
@@ -532,12 +405,6 @@ public partial class Main : Control
             return;
         }
 
-        if (@event is InputEventKey { Pressed: true, Echo: false, Keycode: Key.Escape } && _panel != null && _panel.CancelRename())
-        {
-            GetViewport().SetInputAsHandled();
-            return;
-        }
-
         if (@event is InputEventKey { Pressed: true, Echo: false, Keycode: Key.Escape } && _mapsMenu.CancelRename())
         {
             GetViewport().SetInputAsHandled();
@@ -546,13 +413,12 @@ public partial class Main : Control
 
         if (@event is InputEventKey { Pressed: true, Echo: false, Keycode: Key.Escape } && _canvas.CloseJunctionMenu())
         {
-            if (_tab == EditorTab.Map)
-                _session.UseSelect();
+            _session.UseSelect();
             GetViewport().SetInputAsHandled();
             return;
         }
 
-        if (@event is InputEventKey { Pressed: true, Echo: false, Keycode: Key.Escape } && _tab == EditorTab.Map)
+        if (@event is InputEventKey { Pressed: true, Echo: false, Keycode: Key.Escape })
         {
             if (_session.Tool == PaintTool.Select && (_canvas.CloseHydroMenu() || _canvas.CloseInfo()))
             {
@@ -565,35 +431,6 @@ public partial class Main : Control
             return;
         }
 
-        if (@event is InputEventKey { Pressed: true, Echo: false, Keycode: Key.Escape }
-            && (_session.HasRoadOrigin || _session.HasSurveyOrigin || _canvas.IsPlacingZone || _session.HasMeasure || _session.HasTraceOrigin || _session.HasDamOrigin || _session.HasAreaOrigin))
-        {
-            if (_canvas.IsPlacingZone)
-            {
-                _canvas.CancelBuildingArea();
-                _session.SetStatus("Zone cancelled.");
-            }
-            else if (_session.HasRoadOrigin || _session.HasSurveyOrigin)
-            {
-                _session.CancelRoad();
-            }
-            else if (_session.HasTraceOrigin || _session.HasDamOrigin)
-            {
-                _session.CancelTrace();
-            }
-            else if (_session.HasAreaOrigin)
-            {
-                _session.CancelArea();
-            }
-            else
-            {
-                _session.CancelMeasure();
-            }
-
-            GetViewport().SetInputAsHandled();
-            return;
-        }
-
         if (@event is InputEventMouseButton { Pressed: false } released)
             _canvas.ReleaseButton(released.ButtonIndex);
     }
@@ -601,9 +438,6 @@ public partial class Main : Control
     public override void _UnhandledInput(InputEvent @event)
     {
         if (@event is not InputEventKey key || !key.Pressed || key.Echo)
-            return;
-
-        if (_tab is not (EditorTab.Map or EditorTab.Block) && !(key.Keycode == Key.S && key.CtrlPressed))
             return;
 
         if (key.Keycode == Key.S && key.CtrlPressed)
@@ -622,17 +456,8 @@ public partial class Main : Control
             case Key.Key1:
                 _session.SetTool(PaintTool.Empty);
                 break;
-            case Key.Key2:
-                _session.SetTool(PaintTool.Road);
-                break;
             case Key.Key3:
                 _session.UseMeasure();
-                break;
-            case Key.Key4:
-                _session.SetTool(PaintTool.Building);
-                break;
-            case Key.Key7:
-                _session.SetTool(PaintTool.Survey);
                 break;
             case Key.Key5:
                 var stampId = _session.StampTemplateId ?? _session.Editing?.Id;
@@ -652,25 +477,9 @@ public partial class Main : Control
         ConfirmLeave(() => GetTree().Quit());
     }
 
-    private void ShowCanvas(bool city)
-    {
-        var viewport = !city ? _blockViewport : _mapViewport;
-        var host = !city ? _blockHost : _mapHost;
-        if (_canvas.GetParent() != viewport)
-        {
-            _canvas.GetParent()?.RemoveChild(_canvas);
-            viewport.AddChild(_canvas);
-        }
-
-        _canvas.Host = host;
-        _canvas.SetProcess(true);
-        _canvas.UseView(city);
-    }
-
     private void OnSessionChanged(SessionNotice notice)
     {
         RefreshCounts();
-        _panel.Apply(notice);
         _canvas.Apply(notice);
         if (notice.Persist) MarkChanged();
     }
@@ -688,16 +497,15 @@ public partial class Main : Control
         _saves?.Dispose();
     }
 
-    private void BuildSaveControls()
+    private void BuildSaveControls(VBoxContainer sidebar)
     {
         GetTree().AutoAcceptQuit = false;
-        var bar = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.End, ZIndex = 8 };
-        AddChild(bar);
-        bar.SetAnchorsPreset(LayoutPreset.TopRight);
-        bar.OffsetLeft = -266;
-        bar.OffsetRight = -10;
-        bar.OffsetTop = 9;
-        bar.OffsetBottom = 42;
+        var bar = new HBoxContainer
+        {
+            Alignment = BoxContainer.AlignmentMode.End,
+            CustomMinimumSize = new Vector2(0, 40),
+        };
+        sidebar.AddChild(bar);
         bar.AddThemeConstantOverride("separation", 12);
         _saveState = new Label { VerticalAlignment = VerticalAlignment.Center };
         _saveState.AddThemeFontSizeOverride("font_size", 15);
@@ -705,7 +513,7 @@ public partial class Main : Control
         _save = UiKit.MakeButton("Save game");
         _save.FocusMode = FocusModeEnum.None;
         _save.CustomMinimumSize = new Vector2(114, 32);
-        _save.TooltipText = "Save this map, block templates and view (Ctrl+S).";
+        _save.TooltipText = "Save this map and view (Ctrl+S).";
         _save.Pressed += () => SaveGame();
         bar.AddChild(_save);
 
@@ -744,9 +552,7 @@ public partial class Main : Control
         {
             _session.EndStroke();
             var layers = _canvas.Layers.ToMask();
-            var view = EditorTab.ShowsCity(_tab)
-                ? new EditorView(_tab, _canvas.CameraPosition.X, _canvas.CameraPosition.Y, _canvas.CameraZoom, layers)
-                : new EditorView(_tab, null, null, null, layers);
+            var view = new EditorView(_canvas.CameraPosition.X, _canvas.CameraPosition.Y, _canvas.CameraZoom, layers);
             _saves.Save(_session, view);
             _saveState.Text = "Saved";
             _saveState.AddThemeColorOverride("font_color", UiKit.Muted);
@@ -770,7 +576,7 @@ public partial class Main : Control
             return;
         }
         _afterLeave = action;
-        _leave.DialogText = $"Save changes to {_maps.Current.Name} before leaving?\nDiscard also removes unsaved map and block edits.";
+        _leave.DialogText = $"Save changes to {_maps.Current.Name} before leaving?\nDiscard loses your unsaved changes.";
         _leave.PopupCentered();
     }
 

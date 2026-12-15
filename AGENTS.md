@@ -24,7 +24,7 @@ The Godot binary is `C:\Program Files (x86)\Godot_v4.7.2-stable_mono_win64\Godot
 
 ## Capture
 
-`Main` reads a user argument, `--capture`, followed by a PNG path. Arguments after `--` are user arguments. While that path is set, the window is forced to 1440×900 at (-3200, -3200), the block editor tab is selected, and after a few frames the root viewport is saved. The process then quits and does not write `city.json`.
+`Main` reads a user argument, `--capture`, followed by a PNG path. Arguments after `--` are user arguments. While that path is set, the window is forced to 1440×900 at (-3200, -3200). The game opens the metropolitan map and saves the root viewport after a few frames. The process then quits and does not write `city.json`.
 
 ```powershell
 $shot = Join-Path $env:TEMP "megablock-capture.png"
@@ -43,7 +43,7 @@ Get-Item $shot
 
 The PNG is the result. Read that file to check the layout. A nonzero exit after the file exists can still be a finished capture, because the process is quitting. If the file is missing, the capture failed.
 
-The current capture always opens the Block editor tab. To check the map, or another tab, change the tab selected in `Main._Process` before running it again.
+The map uses the saved camera and layers. Views from the shelved block, road and zone editors open on the map with their saved layers.
 
 ## Panning and zooming
 

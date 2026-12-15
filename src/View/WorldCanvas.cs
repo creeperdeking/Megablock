@@ -73,9 +73,6 @@ public partial class WorldCanvas : Node2D
     private bool _showElevations = true;
     private bool _showBlocks = true;
     private bool _showInfrastructure = true;
-    private ViewLayer _plate = null!;
-    private ViewLayer _guides = null!;
-    private ViewLayer _roads = null!;
     private StampOverlay _overlay = null!;
     public HighwayJunctionMenu? JunctionMenu { get; set; }
     public InfrastructureInfo? Info { get; set; }
@@ -83,46 +80,30 @@ public partial class WorldCanvas : Node2D
     private bool _selectDown;
     private bool _selectMoved;
     private Vector2 _selectArm;
-    private (int X, int Y, int Tool, int RoadX, int RoadY, int BuildX, int BuildY, int MeasureX, int MeasureY, int TapeX, int TapeY, int TraceX, int TraceY, int AimX, int AimY, int DamX, int DamY, int Brush, int BrushSize) _ghostKey;
+    private (int X, int Y, int Tool, int MeasureX, int MeasureY, int TapeX, int TapeY, int TraceX, int TraceY, int AimX, int AimY, int DamX, int DamY, int Brush, int BrushSize) _ghostKey;
     private readonly List<(int X, int Y)> _brushCells = new();
     private bool _ghostValid;
     private string _hover = "";
     private bool _painting;
     private bool _panning;
     private bool _hasMouse;
-    private bool _initialized;
     private bool _framePending = true;
     private bool _autoFrame = true;
-    private bool _showCity;
-    private bool _blockFramed;
-    private bool _coarse;
+    // The map opens at regional scale. Reuse palette textures until the first
+    // camera update tells us that the saved zoom needs fine block detail.
+    private bool _coarse = true;
     private Vector2 _lastViewSize;
     private (Vector2 Position, float Zoom)? _restoreMap;
     private Vector2 _localMouse;
-    private Vector2I _lastCell = new(-9999, -9999);
-    private GridCell? _buildingStart;
-    private bool _revertStationaryClick;
     private readonly MapRulerState _rulers = new();
     private bool _rulerDragging;
-    private bool _rulerEditOpen;
     private bool _rulerHorizontal;
     private int _rulerStartOrigin;
     private int _rulerStartCell;
-    private EditorMode _seenMode;
-    private string _seenEditingId = "";
     public EditorSession Session { get; set; } = null!;
     public TemplateTextureCache Textures { get; set; } = null!;
-    public RoadTextureCache RoadTextures { get; set; } = null!;
     public Control? Host { get; set; }
     public event Action<string>? HoverChanged;
-
-    public void RedrawBlock()
-    {
-        _plate?.QueueRedraw();
-        _guides?.QueueRedraw();
-        _roads?.QueueRedraw();
-        _overlay?.QueueRedraw();
-    }
 
     public float CameraZoom => _camera == null ? 1f : _camera.Zoom.X;
 
@@ -160,7 +141,7 @@ public partial class WorldCanvas : Node2D
 
     public override void _Ready()
     {
-        if (Session == null || Textures == null || RoadTextures == null)
+        if (Session == null || Textures == null)
             throw new InvalidOperationException("WorldCanvas is missing its session.");
 
         TextureFilter = TextureFilterEnum.Nearest;
@@ -243,23 +224,6 @@ public partial class WorldCanvas : Node2D
         _network = new ViewLayer { Name = "Network", Host = this, Kind = ViewLayer.LayerKind.Network, ZIndex = 1 };
         AddChild(_network);
 
-        _plate = new ViewLayer { Name = "Plate", Host = this, Kind = ViewLayer.LayerKind.Plate };
-        AddChild(_plate);
-
-        _guides = new ViewLayer { Name = "Guides", Host = this, Kind = ViewLayer.LayerKind.Guides, ZIndex = 2 };
-        AddChild(_guides);
-
-        _roads = new ViewLayer
-        {
-            Name = "Roads",
-            Host = this,
-            Kind = ViewLayer.LayerKind.Roads,
-            ZIndex = 3,
-            TextureFilter = TextureFilterEnum.LinearWithMipmaps,
-        };
-        AddChild(_roads);
-
-
         _scaleRuler = new ViewLayer { Name = "ScaleRuler", Host = this, Kind = ViewLayer.LayerKind.ScaleRuler, ZIndex = 8 };
         AddChild(_scaleRuler);
 
@@ -267,11 +231,7 @@ public partial class WorldCanvas : Node2D
         _overlay.TextureFilter = TextureFilterEnum.Nearest;
         AddChild(_overlay);
         _ = TerrainBackdrop.Texture;
-        _rulers.Changed += () =>
-        {
-            _guides.QueueRedraw();
-            _scaleRuler?.QueueRedraw();
-        };
+        _rulers.Changed += () => _scaleRuler.QueueRedraw();
     }
 
     public override void _Process(double delta)
@@ -329,32 +289,12 @@ public partial class WorldCanvas : Node2D
 
     public void Apply(SessionNotice notice)
     {
-        var editingId = Session.Editing?.Id ?? "";
-        var contextChanged = !_initialized || _seenMode != Session.Mode || _seenEditingId != editingId;
-        if (_initialized && _seenMode == EditorMode.City && Session.Mode != EditorMode.City && _camera != null)
-            _restoreMap = (_camera.Position, _camera.Zoom.X);
-        var keepMap = contextChanged && Session.Mode == EditorMode.City && _restoreMap != null;
-        _initialized = true;
-        _seenMode = Session.Mode;
-        _seenEditingId = editingId;
-        if (keepMap)
-        {
-            _autoFrame = false;
-            _framePending = false;
-        }
-        else if (contextChanged)
-        {
-            _autoFrame = true;
-            _framePending = true;
-        }
-        if (contextChanged || Session.Tool is not (PaintTool.Building or PaintTool.Empty))
-            _buildingStart = null;
         if (Session.Mode != EditorMode.City || Session.Tool != PaintTool.Select)
         {
             CloseInfo();
             CloseHydroMenu();
         }
-        if (notice.RebuildCity || contextChanged)
+        if (notice.RebuildCity)
             RebuildMeshes();
         EnsureTerrain();
         EnsureReservoir();
@@ -368,8 +308,6 @@ public partial class WorldCanvas : Node2D
         _hoverStreet = null;
         _streets = Session.Mode == EditorMode.City && Session.Tool == PaintTool.Perimeter
             ? PerimeterRoad.Edges(_mapBlocks, Session.City.PerimeterRoads) : [];
-        _plate.QueueRedraw();
-        _roads.QueueRedraw();
         _backdrop.QueueRedraw();
         RefreshInfrastructure();
         RefreshZoomLayers();
@@ -421,57 +359,17 @@ public partial class WorldCanvas : Node2D
         Present();
     }
 
-    public void UseView(bool city)
-    {
-        // Keep the map camera when returning from another tab.
-        if (city && _showCity && !_framePending)
-            _autoFrame = false;
-        var frameBlock = !city && (_showCity || !_blockFramed || BlockCameraIsLost());
-        _showCity = city;
-        var mode = city ? EditorMode.City : EditorMode.Block;
-        if (Session.Mode != mode)
-            Session.SetMode(mode);
-        Present();
-        _scaleRuler?.QueueRedraw();
-        if (!frameBlock)
-            return;
-        _autoFrame = true;
-        _framePending = true;
-    }
-
-    private bool BlockCameraIsLost()
-    {
-        if (_camera == null || Session.Editing == null)
-            return true;
-        var view = Host?.Size ?? Vector2.Zero;
-        if (view.X < 10 || view.Y < 10)
-            return !_blockFramed;
-        var blockPixels = Math.Max(Session.Editing.Width, Session.Editing.Height) * ViewScale.CellPixels;
-        var shown = Math.Min(view.X, view.Y) / Math.Max(_camera.Zoom.X, 0.0001f);
-        return shown > blockPixels * 2.5f;
-    }
-
     private void Present()
     {
-        var city = _showCity;
-        SetVisible(_terrain, city && _showAltitude);
-        SetVisible(_reservoir, city);
-        SetVisible(_dryReservoir, city);
-        SetVisible(_backdrop, city);
-        SetVisible(_scaleRuler, city || Session.Editing != null);
-        SetVisible(_contours, city && _showContours);
-        SetVisible(_contourLabels, city && _showContours && _showElevations);
-        SetVisible(_seaLevel, city && _showContours);
-        SetVisible(_rivers, city && _showRivers);
-        SetVisible(_cityRoot, city && _showBlocks);
-        SetVisible(_junctions, city && _showInfrastructure);
-        SetVisible(_infraRoot, city && _showInfrastructure);
-        SetVisible(_network, city);
-        SetVisible(_railwayTies, city && _showInfrastructure);
-        var block = !city;
-        SetVisible(_plate, block);
-        SetVisible(_guides, block && Session.Editing != null);
-        SetVisible(_roads, block && Session.Editing != null);
+        SetVisible(_terrain, _showAltitude);
+        SetVisible(_contours, _showContours);
+        SetVisible(_contourLabels, _showContours && _showElevations);
+        SetVisible(_seaLevel, _showContours);
+        SetVisible(_rivers, _showRivers);
+        SetVisible(_cityRoot, _showBlocks);
+        SetVisible(_junctions, _showInfrastructure);
+        SetVisible(_infraRoot, _showInfrastructure);
+        SetVisible(_railwayTies, _showInfrastructure);
     }
 
     public void FitBlocks() => Fit(_mapBlocks);
@@ -492,7 +390,7 @@ public partial class WorldCanvas : Node2D
 
     private void EnsureTerrain()
     {
-        var grid = _showCity && Session.Mode == EditorMode.City ? Session.City.HalfBlockAltitudes : null;
+        var grid = Session.City.HalfBlockAltitudes;
         if (ReferenceEquals(grid, _terrainSource))
         {
             if (grid == null && _terrain.Mesh != null)
@@ -787,14 +685,7 @@ public partial class WorldCanvas : Node2D
                     return;
                 }
 
-                if (button.DoubleClick && Session.Tool == PaintTool.Empty)
-                {
-                    HandleDoubleClick(Host != null ? Host.GetLocalMousePosition() : _localMouse);
-                    return;
-                }
-
                 _painting = true;
-                _lastCell = new Vector2I(-9999, -9999);
                 if (Host != null)
                     ApplyPrimary(Host.GetLocalMousePosition());
             }
@@ -803,25 +694,8 @@ public partial class WorldCanvas : Node2D
                 EndRulerDrag();
                 ReleasePaint();
             }
-
-            return;
-        }
-
-        if (button.ButtonIndex == MouseButton.Right && button.Pressed)
-        {
-            if (Session.HasRoadOrigin || Session.HasSurveyOrigin)
-            {
-                Session.CancelRoad();
-                return;
-            }
-
-            CancelBuildingArea();
-            _painting = false;
-            Session.UseMeasure();
         }
     }
-
-    public bool IsPlacingZone => _buildingStart.HasValue;
 
     public bool IsPanning => _panning;
 
@@ -848,15 +722,6 @@ public partial class WorldCanvas : Node2D
         RefreshPanLayers();
     }
 
-    public void CancelBuildingArea()
-    {
-        if (_buildingStart == null)
-            return;
-        _buildingStart = null;
-        _painting = false;
-        _overlay.QueueRedraw();
-    }
-
     public void ReleaseButton(MouseButton button)
     {
         if (button == MouseButton.Left)
@@ -880,8 +745,6 @@ public partial class WorldCanvas : Node2D
 
     private void DrawBackdrop(CanvasItem item)
     {
-        if (!_showCity)
-            return;
         var pixels = ViewScale.CellPixels;
         var bounds = new Rect2(0, 0, Session.City.Width * pixels, Session.City.Height * pixels);
         var meshVisible = _showAltitude && _terrain.Mesh != null;
@@ -903,15 +766,7 @@ public partial class WorldCanvas : Node2D
         if (_camera == null)
             return;
         var view = ViewSize();
-        if (_showCity)
-        {
-            MapRulerState.DrawPinned(item, _rulers, Session.City.Width, Session.City.Height, view, _camera.Position, _camera.Zoom.X);
-            return;
-        }
-
-        if (Session.Editing is not { } block)
-            return;
-        MapRulerState.DrawPinned(item, block.RulerSpacing, block.RulerSpacingY, block.RulerOriginX, block.RulerOriginY, block.Width, block.Height, view, _camera.Position, _camera.Zoom.X);
+        MapRulerState.DrawPinned(item, _rulers, Session.City.Width, Session.City.Height, view, _camera.Position, _camera.Zoom.X);
     }
 
     private void BuildContourLabels(IReadOnlyList<ContourSegment> lines, HalfBlockAltitudes? grid)
@@ -950,8 +805,6 @@ public partial class WorldCanvas : Node2D
 
     private void DrawContourLabels(CanvasItem item)
     {
-        if (!_showCity)
-            return;
         if (!_showContours || !_showElevations || _contourLabelRuns.Count == 0 || _camera == null)
             return;
         var zoom = MathF.Max(_camera.Zoom.X, 0.0001f);
@@ -1239,7 +1092,7 @@ public partial class WorldCanvas : Node2D
 
     private void DrawNetwork(CanvasItem item)
     {
-        if (!_showCity || !_showInfrastructure)
+        if (!_showInfrastructure)
             return;
         var pixels = ViewScale.CellPixels;
         var zoom = Math.Max(_camera.Zoom.X, 0.001f);
@@ -1280,7 +1133,7 @@ public partial class WorldCanvas : Node2D
 
     private void DrawJunctions(CanvasItem item)
     {
-        if (!_showCity || !_showInfrastructure)
+        if (!_showInfrastructure)
             return;
         var pixels = ViewScale.CellPixels;
         var zoom = Math.Max(_camera.Zoom.X, 0.001f);
@@ -1320,7 +1173,7 @@ public partial class WorldCanvas : Node2D
     private void RebuildStrokeMeshes()
     {
         _railwayPaths.Clear();
-        if (!_showCity || !_showInfrastructure || _camera == null)
+        if (!_showInfrastructure || _camera == null)
         {
             ReplaceMesh(_strokes, null);
             _railwayTies?.QueueRedraw();
@@ -1361,7 +1214,7 @@ public partial class WorldCanvas : Node2D
 
     private void RebuildStaticInfrastructure()
     {
-        if (!_showCity || !_showInfrastructure || _camera == null)
+        if (!_showInfrastructure || _camera == null)
         {
             ReplaceMesh(_damWalls, null);
             ReplaceMesh(_damCrests, null);
@@ -1618,7 +1471,7 @@ public partial class WorldCanvas : Node2D
 
     private void DrawRailwayTies(CanvasItem item)
     {
-        if (!_showCity || !_showInfrastructure || _camera == null || _railwayPaths.Count == 0)
+        if (!_showInfrastructure || _camera == null || _railwayPaths.Count == 0)
             return;
         var zoom = Math.Max(_camera.Zoom.X, 0.001f);
         _tiePoints.Clear();
@@ -1727,58 +1580,14 @@ public partial class WorldCanvas : Node2D
         return lines;
     }
 
-    private void DrawPlate(CanvasItem item)
-    {
-        if (_showCity)
-            return;
-        if (Session.Editing == null)
-        {
-            item.DrawString(ThemeDB.FallbackFont, new Vector2(24, 48), "Create a block to start.", HorizontalAlignment.Left, -1, 20, Colors.White);
-            return;
-        }
-
-        DrawBlock(item, Session.Editing);
-    }
-
-    private void DrawGuides(CanvasItem item)
-    {
-        var template = Session.Editing;
-        if (template == null)
-            return;
-        DrawSymmetryLines(item, template);
-        DrawGrid(item, template.Width, template.Height, 1);
-        if (Session.IsRoadTool || Session.Tool == PaintTool.Empty || Session.Tool == PaintTool.Measure || Session.Tool == PaintTool.Survey)
-            DrawMargin(item, template);
-    }
-
-    /// <summary>
-    /// Road ribbons keep a constant size in the world, so the camera scales them and zoom does not redraw them.
-    /// </summary>
-    private void DrawRoadLayer(CanvasItem item)
-    {
-        var template = Session.Editing;
-        if (template == null)
-            return;
-        DrawRoads(item, template.Roads, ToColor(CellPalette.Road));
-    }
-
     private void RefreshZoomLayers()
     {
-        if (Session.Mode == EditorMode.City)
-        {
-            _backdrop.QueueRedraw();
-            RebuildStrokeMeshes();
-            _junctions?.QueueRedraw();
-            _network?.QueueRedraw();
-            _contourLabels?.QueueRedraw();
-            _scaleRuler?.QueueRedraw();
-        }
-        else
-        {
-            _guides.QueueRedraw();
-            _scaleRuler?.QueueRedraw();
-            _overlay?.QueueRedraw();
-        }
+        _backdrop.QueueRedraw();
+        RebuildStrokeMeshes();
+        _junctions?.QueueRedraw();
+        _network?.QueueRedraw();
+        _contourLabels?.QueueRedraw();
+        _scaleRuler?.QueueRedraw();
         ReportZoom();
     }
 
@@ -1795,118 +1604,7 @@ public partial class WorldCanvas : Node2D
 
     public void DrawGhost(Node2D overlay)
     {
-        if (Session.Mode == EditorMode.Block && Session.Editing is { } connections)
-            DrawOutsideConnections(overlay, connections);
-
-        if (Session.Mode == EditorMode.City)
-            DrawCityPlanGhost(overlay);
-
-        if (_hasMouse && Session.Editing != null && Session.Tool is PaintTool.Building or PaintTool.Empty)
-        {
-            var point = WorldPoint(_localMouse);
-            if (Session.Tool == PaintTool.Empty)
-            {
-                var marked = new Color(0.86f, 0.32f, 0.28f, 0.72f);
-                foreach (var line in Session.PreviewEraseRoad(point.X, point.Y))
-                {
-                    DrawPolygonOn(overlay, RoadGeometry.Corners(line), marked);
-                    var radius = line.HalfWidthCells * ViewScale.CellPixels;
-                    overlay.DrawCircle(new Vector2(line.X0, line.Y0) * ViewScale.CellPixels, radius, marked);
-                    overlay.DrawCircle(new Vector2(line.X1, line.Y1) * ViewScale.CellPixels, radius, marked);
-                }
-
-                var surveyWidth = 3f / Math.Max(_camera.Zoom.X, 0.001f);
-                foreach (var line in Session.PreviewEraseSurvey(point.X, point.Y))
-                {
-                    overlay.DrawLine(
-                        new Vector2(line.X0, line.Y0) * ViewScale.CellPixels,
-                        new Vector2(line.X1, line.Y1) * ViewScale.CellPixels,
-                        marked,
-                        surveyWidth);
-                }
-            }
-
-            var face = Session.PreviewZone(point.X, point.Y);
-            if (face != null)
-            {
-                var erasing = Session.Tool == PaintTool.Empty;
-                var zone = ToColor(CellPalette.For(Cell.Building(1, Session.BuildingUse)));
-                var fill = erasing ? new Color(0.86f, 0.32f, 0.28f, 0.28f) : new Color(zone.R, zone.G, zone.B, 0.38f);
-                DrawTriangles(overlay, face.Triangles, fill);
-            }
-        }
-
-        if (_hasMouse && _buildingStart is { } start && Session.Editing is { } editing)
-        {
-            var end = BuildingEnd(_localMouse, editing);
-            var erasing = Session.Tool == PaintTool.Empty;
-            var zone = ToColor(CellPalette.For(Cell.Building(1, Session.BuildingUse)));
-            var fill = erasing ? new Color(0.86f, 0.32f, 0.28f, 0.28f) : new Color(zone.R, zone.G, zone.B, 0.38f);
-            var edge = erasing ? new Color(0.92f, 0.45f, 0.40f, 0.9f) : new Color(zone.R, zone.G, zone.B, 0.9f);
-            var quads = Session.PreviewZoneQuads(start, end);
-            if (quads.Count > 0)
-            {
-                foreach (var quad in quads)
-                {
-                    DrawPolygonOn(overlay, quad, fill);
-                    DrawPolygonOn(overlay, quad, edge, filled: false);
-                }
-            }
-            else
-            {
-                foreach (var cell in Session.PreviewBuildingArea(start, end))
-                {
-                    var rect = CellRect(cell.X, cell.Y);
-                    overlay.DrawRect(rect, fill, true);
-                    overlay.DrawRect(rect, edge, false, 1f);
-                }
-            }
-
-            if (erasing)
-            {
-                foreach (var line in Session.PreviewEraseRoads(start, end))
-                    DrawPolygonOn(overlay, RoadGeometry.Corners(line), edge);
-            }
-        }
-
-        if (_hasMouse && Session.HasSurveyOrigin && Session.Editing != null)
-        {
-            var aim = RoadAim(_localMouse);
-            var color = new Color(0.95f, 0.62f, 0.28f, 0.9f);
-            var width = 2f / Math.Max(_camera.Zoom.X, 0.001f);
-            foreach (var line in Session.PreviewSurvey(aim.X, aim.Y))
-            {
-                if (!SurveyGeometry.TryVisible(line, Session.Editing.Roads, out var x0, out var y0, out var x1, out var y1))
-                    continue;
-                overlay.DrawLine(
-                    new Vector2(x0, y0) * ViewScale.CellPixels,
-                    new Vector2(x1, y1) * ViewScale.CellPixels,
-                    color,
-                    width);
-            }
-        }
-
-        if (_hasMouse && Session.IsRoadTool && !Session.HasRoadOrigin && Session.Editing is { } snapping && _camera != null)
-        {
-            var world = ScreenToWorld(_localMouse, _camera.Zoom.X) / ViewScale.CellPixels;
-            if (RoadGeometry.TrySnapExternalConnection(world.X, world.Y, snapping.Width, snapping.Height, out var snapX, out var snapY))
-            {
-                var at = new Vector2(snapX, snapY) * ViewScale.CellPixels;
-                var mark = ToColor(CellPalette.BorderLink);
-                var ring = Mathf.Max(9f, ViewScale.CellPixels * 0.85f);
-                overlay.DrawArc(at, ring, 0f, Mathf.Tau, 28, mark, 2.25f / Math.Max(_camera.Zoom.X, 0.001f), true);
-            }
-        }
-
-        if (_hasMouse && Session.HasRoadOrigin && Session.Editing != null)
-        {
-            var aim = RoadAim(_localMouse);
-            var preview = Session.PreviewRoad(aim.X, aim.Y).ToArray();
-            var joined = new List<RoadLine>(Session.Editing.Roads);
-            joined.AddRange(preview);
-            DrawRoads(overlay, preview, ToColor(CellPalette.Road), 0.55f, joined);
-        }
-
+        DrawCityPlanGhost(overlay);
         DrawMeasure(overlay);
 
         if (!_hasMouse || Session.Tool != PaintTool.Stamp || Session.StampTemplateId == null)
@@ -1921,16 +1619,10 @@ public partial class WorldCanvas : Node2D
             return;
         }
 
-        var legal = Session.Mode == EditorMode.City
-            ? StampRules.CanPlaceIntoCity(Session.City, Session.Library, stamp.Id, x, y, out _)
-            : Session.Editing != null && StampRules.CanPlaceIntoTemplate(Session.Editing, Session.Library, stamp.Id, x, y, Session.Mirror, out _);
+        var legal = StampRules.CanPlaceIntoCity(Session.City, Session.Library, stamp.Id, x, y, out _);
         var texture = Textures.Get(stamp, Session.Library, ViewScale.FinePixelsPerCell);
         var tint = legal ? new Color(1, 1, 1, 0.55f) : new Color(1f, 0.4f, 0.35f, 0.55f);
-        var copies = Session.Mode == EditorMode.Block && Session.Editing is { } host && host.Width == host.Height && legal
-            ? BlockSymmetry.StampCopies(x, y, stamp.Width, stamp.Height, host.Width, Session.Mirror)
-            : new List<StampCopy> { new(x, y, stamp.Width, stamp.Height, 0) };
-        foreach (var copy in copies)
-            DrawStamp(overlay, texture, copy.X, copy.Y, stamp.Width, stamp.Height, copy.Symmetry, tint);
+        DrawStamp(overlay, texture, x, y, stamp.Width, stamp.Height, tint);
     }
 
     private void DrawCityBrush(Node2D overlay, BlockTemplate stamp, int originX, int originY)
@@ -1943,7 +1635,7 @@ public partial class WorldCanvas : Node2D
             {
                 var legal = StampRules.CanPlaceIntoCity(Session.City, Session.Library, stamp.Id, cell.X, cell.Y, out _);
                 var tint = legal ? new Color(1, 1, 1, 0.55f) : new Color(1f, 0.4f, 0.35f, 0.55f);
-                DrawStamp(overlay, texture, cell.X, cell.Y, stamp.Width, stamp.Height, 0, tint);
+                DrawStamp(overlay, texture, cell.X, cell.Y, stamp.Width, stamp.Height, tint);
             }
         }
 
@@ -1972,414 +1664,55 @@ public partial class WorldCanvas : Node2D
         overlay.DrawRect(rect, color, false, width);
     }
 
-    private void DrawBlock(CanvasItem item, BlockTemplate template)
+    private bool TryClipToView(Vector2 from, Vector2 to, out Vector2 clippedFrom, out Vector2 clippedTo)
     {
-        var pixels = ViewScale.CellPixels;
-        item.DrawRect(new Rect2(0, 0, template.Width * pixels, template.Height * pixels), ToColor(CellPalette.Empty), true);
-        var zoning = ToColor(CellPalette.Zoning);
-        zoning.A = 0.16f;
-        foreach (var face in template.ZoneLayout.Faces)
-            DrawTriangles(item, face.Triangles, zoning);
-        foreach (var filled in template.FilledZones())
-            DrawTriangles(item, filled.Face.Triangles, ToColor(CellPalette.For(Cell.Building(filled.Floors, filled.Use))));
-        foreach (var (cell, polygon) in RoadGeometry.Pieces(template))
-            DrawPolygonOn(item, polygon, ToColor(CellPalette.For(cell)));
-
-        var survey = new Color(0.95f, 0.62f, 0.28f, 0.95f);
-        var surveyWidth = ScreenLineWidth(2f);
-        foreach (var line in template.Surveys)
-        {
-            if (!SurveyGeometry.TryVisible(line, template.Roads, out var x0, out var y0, out var x1, out var y1))
-                continue;
-            item.DrawLine(new Vector2(x0, y0) * pixels, new Vector2(x1, y1) * pixels, survey, surveyWidth);
-        }
-
-        foreach (var child in template.Children)
-        {
-            var stamped = Session.Library.Find(child.TemplateId);
-            if (stamped == null)
-                continue;
-            var texture = Textures.Get(stamped, Session.Library, ViewScale.FinePixelsPerCell);
-            DrawStamp(item, texture, child.X, child.Y, stamped.Width, stamped.Height, child.Symmetry, Colors.White);
-            var (width, height) = BlockSymmetry.OrientedSize(stamped.Width, stamped.Height, child.Symmetry);
-            item.DrawRect(new Rect2(child.X * pixels, child.Y * pixels, width * pixels, height * pixels), new Color(1, 1, 1, 0.4f), false, 2);
-        }
-
+        var zoom = Mathf.Max(_camera.Zoom.X, 0.001f);
+        var half = ViewSize() * 0.5f / zoom;
+        var margin = 32f / zoom;
+        var min = _camera.Position - half - new Vector2(margin, margin);
+        var max = _camera.Position + half + new Vector2(margin, margin);
+        return ClipSegment(from, to, min, max, out clippedFrom, out clippedTo);
     }
 
-    private void DrawMargin(CanvasItem item, BlockTemplate template)
+    private static bool ClipSegment(Vector2 from, Vector2 to, Vector2 min, Vector2 max, out Vector2 clippedFrom, out Vector2 clippedTo)
     {
-        var outline = ToColor(CellPalette.Grid);
-        var width = ScreenLineWidth(1f);
-        for (var x = 0; x < template.Width; x++)
-        {
-            item.DrawRect(CellRect(x, -1), outline, false, width);
-            item.DrawRect(CellRect(x, template.Height), outline, false, width);
-        }
+        clippedFrom = from;
+        clippedTo = to;
+        var delta = to - from;
+        var t0 = 0f;
+        var t1 = 1f;
+        if (!ClipAxis(-delta.X, from.X - min.X, ref t0, ref t1)
+            || !ClipAxis(delta.X, max.X - from.X, ref t0, ref t1)
+            || !ClipAxis(-delta.Y, from.Y - min.Y, ref t0, ref t1)
+            || !ClipAxis(delta.Y, max.Y - from.Y, ref t0, ref t1))
+            return false;
 
-        for (var y = 0; y < template.Height; y++)
-        {
-            item.DrawRect(CellRect(-1, y), outline, false, width);
-            item.DrawRect(CellRect(template.Width, y), outline, false, width);
-        }
+        clippedFrom = from + delta * t0;
+        clippedTo = from + delta * t1;
+        return true;
     }
 
-    private static void DrawTriangles(CanvasItem item, (float X, float Y)[][] triangles, Color color)
+    private static bool ClipAxis(float direction, float distance, ref float t0, ref float t1)
     {
-        foreach (var triangle in triangles)
-            DrawPolygonOn(item, triangle, color);
-    }
-
-    private Vector2 WorldPoint(Vector2 local)
-    {
-        var world = ScreenToWorld(local, _camera.Zoom.X) / ViewScale.CellPixels;
-        return world;
-    }
-
-    private void DrawRoads(CanvasItem item, IReadOnlyList<RoadLine> roads, Color color, float alpha = 1f, IReadOnlyList<RoadLine>? joined = null)
-    {
-        var flat = color;
-        flat.A *= alpha;
-        var tint = new Color(1f, 1f, 1f, flat.A);
-        var asphalt = ToColor(CellPalette.Road);
-        asphalt.A = flat.A;
-        var sidewalk = ToColor(CellPalette.Sidewalk);
-        sidewalk.A = flat.A;
-        var filter = item.TextureFilter;
-        item.TextureFilter = CanvasItem.TextureFilterEnum.LinearWithMipmaps;
-        var world = joined ?? roads;
-        var drawn = new bool[world.Count];
-        for (var i = 0; i < world.Count; i++)
-            drawn[i] = joined == null || RoadsMatch(roads, world[i]);
-        IntersectionLayout.Plan(world, Sidewalks(world), out var slices, out var openings, out var corners);
-
-        foreach (var joint in RoadGeometry.Joints(roads, joined))
+        if (Mathf.IsZeroApprox(direction))
+            return distance >= 0f;
+        var t = distance / direction;
+        if (direction < 0f)
         {
-            RoadLine? widest = null;
-            foreach (var road in roads)
-            {
-                if (!RoadPattern.OnCenterline(road, (int)MathF.Round(joint.X), (int)MathF.Round(joint.Y)))
-                    continue;
-                if (widest == null || road.HalfWidthCells > widest.Value.HalfWidthCells)
-                    widest = road;
-            }
-
-            if (widest is { } source && RoadTextures.Texture(source.DesignId) is { } texture)
-                DrawCap(item, source, joint.X, joint.Y, joint.RadiusCells, texture, tint);
-            else
-                item.DrawCircle(new Vector2(joint.X, joint.Y) * ViewScale.CellPixels, joint.RadiusCells * ViewScale.CellPixels, flat);
+            if (t > t1)
+                return false;
+            if (t > t0)
+                t0 = t;
+        }
+        else
+        {
+            if (t < t0)
+                return false;
+            if (t < t1)
+                t1 = t;
         }
 
-        foreach (var opening in openings)
-        {
-            if (opening.Cover)
-                continue;
-            if (!ShowsRoad(drawn, opening.Road) && !ShowsRoad(drawn, opening.Also))
-                continue;
-            DrawPolygonOn(item, opening.Polygon, asphalt);
-        }
-
-        foreach (var slice in slices)
-        {
-            if (!ShowsRoad(drawn, slice.Road))
-                continue;
-            var line = world[slice.Road];
-            if (slice.IsShoulder)
-            {
-                if (RoadTextures.Texture(line.DesignId) is { } shoulder)
-                    DrawShoulder(item, line, shoulder, tint, slice);
-                else
-                    DrawPolygonOn(item, ShoulderCorners(line, slice), flat);
-                continue;
-            }
-
-            if (RoadTextures.Texture(line.DesignId) is { } texture)
-                DrawRibbon(item, line, texture, tint, slice.Pos0, slice.Neg0, slice.Pos1, slice.Neg1);
-            else
-                DrawPolygonOn(item, RibbonCorners(line, slice.Pos0, slice.Neg0, slice.Pos1, slice.Neg1), flat);
-        }
-
-        foreach (var corner in corners)
-        {
-            var showA = corner.RoadA >= 0 && corner.RoadA < drawn.Length && drawn[corner.RoadA];
-            var showB = corner.RoadB >= 0 && corner.RoadB < drawn.Length && drawn[corner.RoadB];
-            if (showA || showB)
-                DrawPolygonOn(item, corner.Polygon, sidewalk);
-        }
-
-        foreach (var opening in openings)
-        {
-            if (!ShowsRoad(drawn, opening.Road) && !ShowsRoad(drawn, opening.Also))
-                continue;
-            DrawPolygonOn(item, opening.Polygon, asphalt);
-        }
-
-        item.TextureFilter = filter;
-    }
-
-    private SidewalkDepth[] Sidewalks(IReadOnlyList<RoadLine> roads)
-    {
-        var dress = new SidewalkDepth[roads.Count];
-        for (var i = 0; i < roads.Count; i++)
-            dress[i] = RoadTextures.SidewalkOf(roads[i].DesignId);
-        return dress;
-    }
-
-    private static bool ShowsRoad(bool[] drawn, int road) =>
-        road >= 0 && road < drawn.Length && drawn[road];
-
-    private static bool RoadsMatch(IReadOnlyList<RoadLine> roads, RoadLine line)
-    {
-        foreach (var road in roads)
-        {
-            if (road.X0 == line.X0 && road.Y0 == line.Y0 && road.X1 == line.X1 && road.Y1 == line.Y1
-                && road.DesignId == line.DesignId
-                && Math.Abs(road.ThicknessMeters - line.ThicknessMeters) < 0.01f)
-                return true;
-        }
-
-        return false;
-    }
-
-    private static (float X, float Y)[] RibbonCorners(RoadLine line, float pos0, float neg0, float pos1, float neg1)
-    {
-        if (!RoadPattern.TryAxes(line, out _, out var ax, out var ay, out var px, out var py))
-            return Array.Empty<(float, float)>();
-        var half = line.HalfWidthCells;
-        (float X, float Y) At(float along, float side) => (
-            line.X0 + ax * along + px * side,
-            line.Y0 + ay * along + py * side);
-        return new[] { At(pos0, half), At(pos1, half), At(neg1, -half), At(neg0, -half) };
-    }
-
-    private static (float X, float Y)[] ShoulderCorners(RoadLine line, RoadSlice slice)
-    {
-        if (!RoadPattern.TryAxes(line, out _, out var ax, out var ay, out var px, out var py))
-            return Array.Empty<(float, float)>();
-        (float X, float Y) At(float along, float side) => (
-            line.X0 + ax * along + px * side,
-            line.Y0 + ay * along + py * side);
-        return new[]
-        {
-            At(slice.Along0, slice.NearAcross),
-            At(slice.Along1, slice.NearAcross),
-            At(slice.Along1, slice.FarAcross),
-        };
-    }
-
-    /// <summary>
-    /// The shoulder between the two curb corners. Vertex texture coordinates follow the
-    /// road's along and across, so a slanted edge does not stretch the picture.
-    /// </summary>
-    private static void DrawShoulder(CanvasItem item, RoadLine line, Texture2D texture, Color tint, RoadSlice slice)
-    {
-        if (!RoadPattern.TryAxes(line, out _, out var ax, out var ay, out var px, out var py))
-            return;
-        var half = Math.Max(line.HalfWidthCells, 1e-4f);
-        var periodCells = texture.GetHeight() / RoadPattern.PixelsPerMeter / EditorConstants.CellSizeMeters;
-        if (periodCells < 1e-3f)
-            periodCells = 1f;
-        var pixels = ViewScale.CellPixels;
-        var poly = new List<(float Along, float Across)>
-        {
-            (slice.Along0, slice.NearAcross),
-            (slice.Along1, slice.NearAcross),
-            (slice.Along1, slice.FarAcross),
-        };
-        var lo = Math.Min(slice.Along0, slice.Along1);
-        var hi = Math.Max(slice.Along0, slice.Along1);
-        var cursor = lo;
-        while (cursor < hi - 1e-4f)
-        {
-            var periodIndex = Math.Floor(cursor / periodCells);
-            var boundary = (float)Math.Min(hi, (periodIndex + 1d) * periodCells);
-            if (boundary - cursor < 1e-4f)
-                break;
-            var piece = ClipAcrossSlab(poly, cursor, boundary);
-            if (piece.Count >= 3)
-            {
-                var points = new Vector2[piece.Count];
-                var uvs = new Vector2[piece.Count];
-                var colors = new Color[piece.Count];
-                for (var i = 0; i < piece.Count; i++)
-                {
-                    var along = piece[i].Along;
-                    var across = piece[i].Across;
-                    points[i] = new Vector2(
-                        (line.X0 + ax * along + px * across) * pixels,
-                        (line.Y0 + ay * along + py * across) * pixels);
-                    uvs[i] = new Vector2(0.5f - across / (2f * half), (float)(along / periodCells - periodIndex));
-                    colors[i] = tint;
-                }
-
-                item.DrawPolygon(points, colors, uvs, texture);
-            }
-
-            cursor = boundary;
-        }
-    }
-
-    private static List<(float Along, float Across)> ClipAcrossSlab(
-        List<(float Along, float Across)> poly,
-        float lo,
-        float hi)
-    {
-        var above = ClipAlong(poly, lo, keepGreater: true);
-        return ClipAlong(above, hi, keepGreater: false);
-    }
-
-    private static List<(float Along, float Across)> ClipAlong(
-        List<(float Along, float Across)> poly,
-        float limit,
-        bool keepGreater)
-    {
-        var next = new List<(float Along, float Across)>();
-        if (poly.Count == 0)
-            return next;
-        bool Inside(float along) => keepGreater ? along >= limit - 1e-5f : along <= limit + 1e-5f;
-        var previous = poly[^1];
-        var previousIn = Inside(previous.Along);
-        foreach (var current in poly)
-        {
-            var currentIn = Inside(current.Along);
-            if (currentIn)
-            {
-                if (!previousIn)
-                    next.Add(Split(previous, current));
-                next.Add(current);
-            }
-            else if (previousIn)
-                next.Add(Split(previous, current));
-            previous = current;
-            previousIn = currentIn;
-        }
-
-        return next;
-
-        (float Along, float Across) Split((float Along, float Across) a, (float Along, float Across) b)
-        {
-            var da = a.Along - limit;
-            var db = b.Along - limit;
-            var t = Math.Abs(da - db) < 1e-8f ? 0f : da / (da - db);
-            return (limit, a.Across + (b.Across - a.Across) * t);
-        }
-    }
-
-    private static void DrawRibbon(CanvasItem item, RoadLine line, Texture2D texture, Color tint, float pos0, float neg0, float pos1, float neg1)
-    {
-        if (!RoadPattern.TryAxes(line, out _, out var ax, out var ay, out var px, out var py))
-            return;
-        if (pos1 - pos0 < 1e-4f || neg1 - neg0 < 1e-4f)
-            return;
-        var center0 = (pos0 + neg0) * 0.5f;
-        var center1 = (pos1 + neg1) * 0.5f;
-        if (center1 - center0 < 1e-4f)
-            return;
-        var half = line.HalfWidthCells;
-        var pixels = ViewScale.CellPixels;
-        var periodCells = texture.GetHeight() / RoadPattern.PixelsPerMeter / EditorConstants.CellSizeMeters;
-        if (periodCells < 1e-3f)
-            periodCells = center1 - center0;
-        var span = center1 - center0;
-        Vector2 At(float along, float side) => new(
-            (line.X0 + ax * along + px * side) * pixels,
-            (line.Y0 + ay * along + py * side) * pixels);
-        float Mix(float from, float to, float t) => from + (to - from) * t;
-        var along = center0;
-        while (along < center1 - 1e-4f)
-        {
-            var periodIndex = Math.Floor(along / periodCells);
-            var boundary = (float)Math.Min(center1, (periodIndex + 1d) * periodCells);
-            if (boundary - along < 1e-4f)
-                break;
-            var t0 = (along - center0) / span;
-            var t1 = (boundary - center0) / span;
-            var v0 = (float)(along / periodCells - periodIndex);
-            var v1 = v0 + (boundary - along) / periodCells;
-            var points = new[]
-            {
-                At(Mix(pos0, pos1, t0), half),
-                At(Mix(pos0, pos1, t1), half),
-                At(Mix(neg0, neg1, t1), -half),
-                At(Mix(neg0, neg1, t0), -half),
-            };
-            var uvs = new[] { new Vector2(0f, v0), new Vector2(0f, v1), new Vector2(1f, v1), new Vector2(1f, v0) };
-            var colors = new[] { tint, tint, tint, tint };
-            item.DrawPolygon(points, colors, uvs, texture);
-            along = boundary;
-        }
-    }
-
-    private static void DrawCap(CanvasItem item, RoadLine line, float cx, float cy, float radiusCells, Texture2D texture, Color tint)
-    {
-        if (!RoadPattern.TryAxes(line, out var length, out var ax, out var ay, out var px, out var py))
-            return;
-        const int steps = 20;
-        var points = new Vector2[steps];
-        var uvs = new Vector2[steps];
-        var colors = new Color[steps];
-        var pixels = ViewScale.CellPixels;
-        var period = texture.GetHeight() / RoadPattern.PixelsPerMeter;
-        if (period < 1e-3f)
-            period = 1f;
-        RoadPattern.Map(line, cx, cy, period, length, ax, ay, px, py, out _, out var along);
-        var v = along - MathF.Floor(along);
-        void Put(int index, float x, float y)
-        {
-            points[index] = new Vector2(x, y) * pixels;
-            RoadPattern.Map(line, x, y, period, length, ax, ay, px, py, out var u, out _);
-            uvs[index] = new Vector2(Mathf.Clamp(u, 0f, 1f), v);
-            colors[index] = tint;
-        }
-
-        // DrawPolygon closes the perimeter. A repeated vertex or center point breaks triangulation.
-        for (var i = 0; i < steps; i++)
-        {
-            var angle = i / (float)steps * Mathf.Tau;
-            Put(i, cx + MathF.Cos(angle) * radiusCells, cy + MathF.Sin(angle) * radiusCells);
-        }
-
-        item.DrawPolygon(points, colors, uvs, texture);
-    }
-
-    private static void DrawPolygonOn(CanvasItem item, (float X, float Y)[] polygon, Color color, bool filled = true)
-    {
-        if (polygon.Length < 3)
-            return;
-        var points = new Vector2[polygon.Length];
-        for (var i = 0; i < polygon.Length; i++)
-            points[i] = new Vector2(polygon[i].X * ViewScale.CellPixels, polygon[i].Y * ViewScale.CellPixels);
-        if (!filled)
-        {
-            var loop = new Vector2[polygon.Length + 1];
-            for (var i = 0; i < polygon.Length; i++)
-                loop[i] = points[i];
-            loop[^1] = points[0];
-            item.DrawPolyline(loop, color, 1f);
-            return;
-        }
-
-        var colors = new Color[polygon.Length];
-        for (var i = 0; i < colors.Length; i++)
-            colors[i] = color;
-        item.DrawPolygon(points, colors);
-    }
-
-    private void DrawOutsideConnections(CanvasItem item, BlockTemplate template)
-    {
-        if (_camera == null)
-            return;
-        var zoom = Mathf.Max(_camera.Zoom.X, 0.0001f);
-        var radius = Mathf.Min(6f / zoom, ViewScale.CellPixels * 3f);
-        var color = ToColor(CellPalette.BorderLink);
-        var seen = new HashSet<(int X, int Y)>();
-        foreach (var (x, y) in RoadGeometry.ExternalConnections(template.Width, template.Height))
-            seen.Add((x, y));
-        foreach (var (x, y) in RoadGeometry.BorderConnections(template.Roads, template.Width, template.Height))
-            seen.Add(((int)MathF.Round(x), (int)MathF.Round(y)));
-        var pixels = ViewScale.CellPixels;
-        foreach (var (x, y) in seen)
-            item.DrawCircle(new Vector2(x, y) * pixels, radius, color);
+        return true;
     }
 
     private void DrawCityGrid(CanvasItem item, int cellsWide, int cellsHigh)
@@ -2436,32 +1769,6 @@ public partial class WorldCanvas : Node2D
                 continue;
             item.DrawLine(clippedFrom, clippedTo, color, width);
         }
-    }
-
-    private void DrawGrid(CanvasItem item, int cellsWide, int cellsHigh, int step, Color? color = null)
-    {
-        var pixels = ViewScale.CellPixels;
-        var line = color ?? ToColor(CellPalette.Grid);
-        var width = ScreenLineWidth(1f);
-        for (var x = 0; x <= cellsWide; x += step)
-            item.DrawLine(new Vector2(x * pixels, 0), new Vector2(x * pixels, cellsHigh * pixels), line, width);
-        for (var y = 0; y <= cellsHigh; y += step)
-            item.DrawLine(new Vector2(0, y * pixels), new Vector2(cellsWide * pixels, y * pixels), line, width);
-
-        if (step != 1 || color != null || _camera == null)
-            return;
-        var majorStep = RoadGeometry.ExternalConnectionCells;
-        if (majorStep <= step)
-            return;
-        var zoom = Mathf.Max(_camera.Zoom.X, 0.0001f);
-        var majorWidth = Mathf.Min(2.5f / zoom, pixels);
-        var major = new Color(line.R, line.G, line.B, Mathf.Clamp(line.A * 2.1f, line.A, 0.82f));
-        var across = cellsHigh * pixels;
-        var along = cellsWide * pixels;
-        for (var x = 0; x <= cellsWide; x += majorStep)
-            DrawVisibleLine(item, new Vector2(x * pixels, 0), new Vector2(x * pixels, across), major, majorWidth);
-        for (var y = 0; y <= cellsHigh; y += majorStep)
-            DrawVisibleLine(item, new Vector2(0, y * pixels), new Vector2(along, y * pixels), major, majorWidth);
     }
 
     private float ScreenLineWidth(float screenPixels) =>
@@ -2525,20 +1832,15 @@ public partial class WorldCanvas : Node2D
 
     private void FrameCurrent(Vector2 view)
     {
-        if (!TryHostSize(out var cellsWide, out var cellsHigh))
-            return;
-
-        var world = new Vector2(cellsWide, cellsHigh) * ViewScale.CellPixels;
+        var world = new Vector2(Session.City.Width, Session.City.Height) * ViewScale.CellPixels;
         _camera.Position = world * 0.5f;
         var outside = (MapRulerState.OffsetCells + MapRulerState.ThicknessCells) * 2f * ViewScale.CellPixels;
         var framed = world + Vector2.One * outside;
-        var pad = Session.Mode == EditorMode.City ? 1.22f : 1.12f;
+        const float pad = 1.22f;
         var zoomX = view.X / (framed.X * pad);
         var zoomY = view.Y / (framed.Y * pad);
         var zoom = Mathf.Clamp(Mathf.Min(zoomX, zoomY), ViewScale.MinZoom, ViewScale.MaxZoom);
         _camera.Zoom = new Vector2(zoom, zoom);
-        if (!_showCity)
-            _blockFramed = true;
         RefreshZoomLayers();
     }
 
@@ -3222,9 +2524,7 @@ public partial class WorldCanvas : Node2D
     private bool TryMeasureVertex(Vector2 local, out int x, out int y)
     {
         (x, y) = WorldVertex(local);
-        if (Session.Mode == EditorMode.City)
-            return x >= 0 && y >= 0 && x <= Session.City.Width && y <= Session.City.Height;
-        return Session.Editing != null && RoadGeometry.OnVertex(x, y, Session.Editing.Width, Session.Editing.Height);
+        return x >= 0 && y >= 0 && x <= Session.City.Width && y <= Session.City.Height;
     }
 
     private void ApplyPrimary(Vector2 local)
@@ -3308,61 +2608,12 @@ public partial class WorldCanvas : Node2D
             return;
         }
 
-        if (Session.IsRoadTool)
-        {
-            if (Session.HasRoadOrigin)
-            {
-                var aim = RoadAim(local);
-                Session.TryRoadClick(aim.X, aim.Y);
-            }
-            else if (TryRoadStart(local, out var startX, out var startY))
-            {
-                Session.TryRoadClick(startX, startY);
-            }
-
-            return;
-        }
-
-        if (Session.Tool == PaintTool.Survey)
-        {
-            if (Session.HasSurveyOrigin)
-            {
-                var aim = RoadAim(local);
-                Session.TrySurveyClick(aim.X, aim.Y);
-            }
-            else if (TrySurveyStart(local, out var startX, out var startY))
-            {
-                Session.TrySurveyClick(startX, startY);
-            }
-
-            return;
-        }
-
-        if (Session.Tool == PaintTool.Building)
-        {
-            var point = WorldPoint(local);
-            Session.TryFillZone(point.X, point.Y);
-            return;
-        }
-
-        if (Session.Tool == PaintTool.Empty)
-        {
-            var point = WorldPoint(local);
-            if (!Session.TryErasePoint(point.X, point.Y) && TryCell(local, out var eraseX, out var eraseY, allowMargin: true))
-                Session.TryErase(eraseX, eraseY);
-            return;
-        }
-
         if (!TryCell(local, out var x, out var y))
             return;
-
-        if (Session.Tool != PaintTool.Stamp && _lastCell.X == x && _lastCell.Y == y)
-            return;
-        _lastCell = new Vector2I(x, y);
         if (Session.Tool == PaintTool.Stamp)
             Session.TryStamp(x, y);
-        else
-            Session.TryPaint(x, y);
+        else if (Session.Tool == PaintTool.Empty)
+            Session.TryErase(x, y);
     }
 
     private void UpdateHover(Vector2 local)
@@ -3382,60 +2633,37 @@ public partial class WorldCanvas : Node2D
             return;
         }
 
-        if (!TryCell(local, out var x, out var y, allowMargin: true))
+        if (!TryCell(local, out var x, out var y))
         {
             SetHover("—");
             return;
         }
 
-        if (Session.Mode == EditorMode.City)
+        if (Session.Tool == PaintTool.HighwayExit)
         {
-            if (Session.Tool == PaintTool.HighwayExit)
-            {
-                FindExit(local,out var hint);
-                SetHover(hint);
-                return;
-            }
-            if (Session.Tool == PaintTool.Infrastructure && Session.PlacingInfrastructure == InfrastructureKind.SurfaceRoad)
-            {
-                SetHover(Session.HasTraceOrigin ? "Click to extend · Double-click to finish · Right-click to undo a point" :
-                    "Click to start a road · Shift-click to set lanes");
-                return;
-            }
-            string text = MapCursor.Describe(x,y,Session.City.Width,Session.City.Height,Session.City.HalfBlockAltitudes);
-            if (_showBlocks && _mapBlocks.Length==Session.City.Placements.Count)
-            {
-                int i=MapParcel.Find(_mapBlocks,x,y);
-                if (i >= 0)
-                {
-                    var placement = Session.City.Placements[i];
-                    text += placement.Source is { } source
-                        ? $"\nBlock {i}   ·   Source counts   ·   {source.Residents:N0} residents   ·   {source.Homes:N0} homes   ·   {source.Jobs:N0} jobs"
-                        : $"\nBlock {i}   ·   Undeveloped";
-                }
-            }
-            SetHover(text);
+            FindExit(local,out var hint);
+            SetHover(hint);
             return;
         }
-
-        var template = Session.Editing;
-        if (Session.IsRoadTool && !Session.HasRoadOrigin && template != null && _camera != null)
+        if (Session.Tool == PaintTool.Infrastructure && Session.PlacingInfrastructure == InfrastructureKind.SurfaceRoad)
         {
-            var world = ScreenToWorld(_localMouse, _camera.Zoom.X) / ViewScale.CellPixels;
-            if (RoadGeometry.TrySnapExternalConnection(world.X, world.Y, template.Width, template.Height, out _, out _))
-            {
-                SetHover("Outside connection");
-                return;
-            }
-        }
-
-        if (template?.InMargin(x, y) == true)
-        {
-            SetHover(template.HasEntry(x, y) ? "Entry point" : "Block margin");
+            SetHover(Session.HasTraceOrigin ? "Click to extend · Double-click to finish · Right-click to undo a point" :
+                "Click to start a road · Shift-click to set lanes");
             return;
         }
-
-        SetHover($"{x}, {y}");
+        string text = MapCursor.Describe(x,y,Session.City.Width,Session.City.Height,Session.City.HalfBlockAltitudes);
+        if (_showBlocks && _mapBlocks.Length==Session.City.Placements.Count)
+        {
+            int i=MapParcel.Find(_mapBlocks,x,y);
+            if (i >= 0)
+            {
+                var placement = Session.City.Placements[i];
+                text += placement.Source is { } source
+                    ? $"\nBlock {i}   ·   Source counts   ·   {source.Residents:N0} residents   ·   {source.Homes:N0} homes   ·   {source.Jobs:N0} jobs"
+                    : $"\nBlock {i}   ·   Undeveloped";
+            }
+        }
+        SetHover(text);
     }
 
     private void SetHover(string text)
@@ -3450,21 +2678,14 @@ public partial class WorldCanvas : Node2D
     {
         var cell = !_hasMouse
             ? new GridCell(int.MinValue, int.MinValue)
-            : Session.IsRoadTool || Session.Tool == PaintTool.Measure || Session.Tool == PaintTool.Survey
-                || Session.Tool == PaintTool.Infrastructure
+            : Session.Tool is PaintTool.Measure or PaintTool.Infrastructure
                 ? WorldVertex(_localMouse)
                 : WorldCell(_localMouse);
         var tape = Session.MeasureLine;
-        var originX = Session.Tool == PaintTool.Survey ? Session.SurveyOriginX : Session.RoadOriginX;
-        var originY = Session.Tool == PaintTool.Survey ? Session.SurveyOriginY : Session.RoadOriginY;
         var key = (
             cell.X,
             cell.Y,
             (int)Session.Tool,
-            originX ?? int.MinValue,
-            originY ?? int.MinValue,
-            _buildingStart?.X ?? int.MinValue,
-            _buildingStart?.Y ?? int.MinValue,
             Session.MeasureOriginX ?? int.MinValue,
             Session.MeasureOriginY ?? int.MinValue,
             tape?.X1 ?? int.MinValue,
@@ -3492,18 +2713,10 @@ public partial class WorldCanvas : Node2D
         return new Vector2I(Mathf.RoundToInt(world.X * 32f), Mathf.RoundToInt(world.Y * 32f));
     }
 
-    private bool TryCell(Vector2 local, out int x, out int y, bool allowMargin = false)
+    private bool TryCell(Vector2 local, out int x, out int y)
     {
-        if (!TryHostSize(out var hostWidth, out var hostHeight))
-        {
-            x = 0;
-            y = 0;
-            return false;
-        }
-
         (x, y) = WorldCell(local);
-        return (x >= 0 && y >= 0 && x < hostWidth && y < hostHeight)
-            || (allowMargin && Session.Mode == EditorMode.Block && Session.Editing!.InMargin(x, y));
+        return x >= 0 && y >= 0 && x < Session.City.Width && y < Session.City.Height;
     }
 
     private GridCell WorldCell(Vector2 local)
@@ -3518,215 +2731,14 @@ public partial class WorldCanvas : Node2D
         return new GridCell(Mathf.RoundToInt(world.X), Mathf.RoundToInt(world.Y));
     }
 
-    private GridCell RoadAim(Vector2 local)
-    {
-        if (Session.Editing != null && _camera != null)
-        {
-            var world = ScreenToWorld(local, _camera.Zoom.X) / ViewScale.CellPixels;
-            if (RoadGeometry.TrySnapToCenterline(Session.Editing.Roads, world.X, world.Y, out var x, out var y))
-                return new GridCell(x, y);
-        }
-
-        return WorldVertex(local);
-    }
-
-    private bool TrySurveyStart(Vector2 local, out int x, out int y)
-    {
-        x = 0;
-        y = 0;
-        if (Session.Editing == null || _camera == null)
-            return false;
-
-        var world = ScreenToWorld(local, _camera.Zoom.X) / ViewScale.CellPixels;
-        if (RoadGeometry.TrySnapToCenterline(Session.Editing.Roads, world.X, world.Y, out x, out y))
-            return true;
-        if (SurveyGeometry.TrySnapToLine(Session.Editing.Surveys, world.X, world.Y, out x, out y))
-            return true;
-
-        (x, y) = WorldVertex(local);
-        return RoadGeometry.OnVertex(x, y, Session.Editing.Width, Session.Editing.Height);
-    }
-
-    private bool TryRoadStart(Vector2 local, out int x, out int y)
-    {
-        x = 0;
-        y = 0;
-        if (Session.Editing == null || _camera == null)
-            return false;
-
-        var world = ScreenToWorld(local, _camera.Zoom.X) / ViewScale.CellPixels;
-        if (RoadGeometry.TrySnapExternalConnection(world.X, world.Y, Session.Editing.Width, Session.Editing.Height, out x, out y))
-            return true;
-        if (RoadGeometry.TrySnapToCenterline(Session.Editing.Roads, world.X, world.Y, out x, out y))
-            return true;
-        if (RoadGeometry.TryNearestBorder(world.X, world.Y, Session.Editing.Width, Session.Editing.Height, out x, out y))
-            return true;
-
-        (x, y) = WorldVertex(local);
-        return RoadGeometry.OnVertex(x, y, Session.Editing.Width, Session.Editing.Height);
-    }
-
-    private bool TryVertex(Vector2 local, out int x, out int y)
-    {
-        if (Session.Editing == null)
-        {
-            x = 0;
-            y = 0;
-            return false;
-        }
-
-        (x, y) = WorldVertex(local);
-        return RoadGeometry.OnVertex(x, y, Session.Editing.Width, Session.Editing.Height);
-    }
-
-    private GridCell BuildingEnd(Vector2 local, BlockTemplate block)
-    {
-        var (x, y) = WorldCell(local);
-        return new GridCell(Math.Clamp(x, 0, block.Width - 1), Math.Clamp(y, 0, block.Height - 1));
-    }
-
-    private void DrawSymmetryLines(CanvasItem item, BlockTemplate template)
-    {
-        if (!TrySymmetryRing(template, out var center, out var ring))
-            return;
-        var line = new Color(0.78f, 0.84f, 0.8f, 0.85f);
-        var width = ScreenLineWidth(1.5f);
-        foreach (var point in ring)
-            DrawVisibleLine(item, center, point, line, width);
-    }
-
-    /// <summary>
-    /// A line across a 256 block is several thousand pixels. Godot drops the whole stroke
-    /// when one end is far outside the view, so only the visible part is drawn, in short pieces.
-    /// </summary>
-    private void DrawVisibleLine(CanvasItem item, Vector2 from, Vector2 to, Color color, float width)
-    {
-        if (!TryClipToView(from, to, out var start, out var end))
-            return;
-        const float piece = 512f;
-        var span = end - start;
-        var length = span.Length();
-        if (length <= piece)
-        {
-            item.DrawLine(start, end, color, width);
-            return;
-        }
-
-        var steps = Mathf.CeilToInt(length / piece);
-        var previous = start;
-        for (var step = 1; step <= steps; step++)
-        {
-            var next = start + span * (step / (float)steps);
-            item.DrawLine(previous, next, color, width);
-            previous = next;
-        }
-    }
-
-    private bool TryClipToView(Vector2 from, Vector2 to, out Vector2 clippedFrom, out Vector2 clippedTo)
-    {
-        var zoom = Mathf.Max(_camera.Zoom.X, 0.001f);
-        var half = ViewSize() * 0.5f / zoom;
-        var margin = 32f / zoom;
-        var min = _camera.Position - half - new Vector2(margin, margin);
-        var max = _camera.Position + half + new Vector2(margin, margin);
-        return ClipSegment(from, to, min, max, out clippedFrom, out clippedTo);
-    }
-
-    private static bool ClipSegment(Vector2 from, Vector2 to, Vector2 min, Vector2 max, out Vector2 clippedFrom, out Vector2 clippedTo)
-    {
-        clippedFrom = from;
-        clippedTo = to;
-        var delta = to - from;
-        var t0 = 0f;
-        var t1 = 1f;
-        if (!ClipAxis(-delta.X, from.X - min.X, ref t0, ref t1)
-            || !ClipAxis(delta.X, max.X - from.X, ref t0, ref t1)
-            || !ClipAxis(-delta.Y, from.Y - min.Y, ref t0, ref t1)
-            || !ClipAxis(delta.Y, max.Y - from.Y, ref t0, ref t1))
-            return false;
-
-        clippedFrom = from + delta * t0;
-        clippedTo = from + delta * t1;
-        return true;
-    }
-
-    private static bool ClipAxis(float direction, float distance, ref float t0, ref float t1)
-    {
-        if (Mathf.IsZeroApprox(direction))
-            return distance >= 0f;
-        var t = distance / direction;
-        if (direction < 0f)
-        {
-            if (t > t1)
-                return false;
-            if (t > t0)
-                t0 = t;
-        }
-        else
-        {
-            if (t < t0)
-                return false;
-            if (t < t1)
-                t1 = t;
-        }
-
-        return true;
-    }
-
-    private static bool TrySymmetryRing(BlockTemplate template, out Vector2 center, out Vector2[] ring)
-    {
-        center = Vector2.Zero;
-        ring = Array.Empty<Vector2>();
-        if (!BlockSymmetry.Applies(template))
-            return false;
-        var size = template.Width * ViewScale.CellPixels;
-        center = new Vector2(size, size) * 0.5f;
-        ring = new[]
-        {
-            new Vector2(0, center.Y),
-            new Vector2(center.X, 0),
-            new Vector2(size, center.Y),
-            new Vector2(center.X, size),
-        };
-        return true;
-    }
-
-    private static void DrawStamp(CanvasItem item, Texture2D texture, int cellX, int cellY, int cellsWide, int cellsHigh, int symmetry, Color tint)
+    private static void DrawStamp(CanvasItem item, Texture2D texture, int cellX, int cellY, int cellsWide, int cellsHigh, Color tint)
     {
         var pixels = ViewScale.CellPixels;
-        item.DrawSetTransformMatrix(StampTransform(symmetry, cellsWide * pixels, cellsHigh * pixels, cellX * pixels, cellY * pixels));
-        item.DrawTextureRect(texture, new Rect2(0, 0, cellsWide * pixels, cellsHigh * pixels), false, tint);
-        item.DrawSetTransformMatrix(Transform2D.Identity);
-    }
-
-    private static Transform2D StampTransform(int symmetry, float width, float height, float destX, float destY) => symmetry switch
-    {
-        1 => new Transform2D(new Vector2(-1, 0), new Vector2(0, 1), new Vector2(destX + width, destY)),
-        2 => new Transform2D(new Vector2(1, 0), new Vector2(0, -1), new Vector2(destX, destY + height)),
-        3 => new Transform2D(new Vector2(-1, 0), new Vector2(0, -1), new Vector2(destX + width, destY + height)),
-        4 => new Transform2D(new Vector2(0, 1), new Vector2(-1, 0), new Vector2(destX + height, destY)),
-        5 => new Transform2D(new Vector2(0, -1), new Vector2(1, 0), new Vector2(destX, destY + width)),
-        6 => new Transform2D(new Vector2(0, 1), new Vector2(1, 0), new Vector2(destX, destY)),
-        7 => new Transform2D(new Vector2(0, -1), new Vector2(-1, 0), new Vector2(destX + height, destY + width)),
-        _ => new Transform2D(new Vector2(1, 0), new Vector2(0, 1), new Vector2(destX, destY)),
-    };
-
-    private static Rect2 CellRect(int x, int y)
-    {
-        var pixels = ViewScale.CellPixels;
-        return new Rect2(x * pixels, y * pixels, pixels, pixels);
+        item.DrawTextureRect(texture, new Rect2(cellX * pixels, cellY * pixels, cellsWide * pixels, cellsHigh * pixels), false, tint);
     }
 
     private void AdjustRulerSpacing(bool horizontal, int delta)
     {
-        if (Session.Mode == EditorMode.Block && Session.Editing is { } block)
-        {
-            var spacingX = block.RulerSpacing + (horizontal ? delta : 0);
-            var spacingY = block.RulerSpacingY + (horizontal ? 0 : delta);
-            Session.SetRuler(spacingX, spacingY, block.RulerOriginX, block.RulerOriginY);
-            return;
-        }
-
         var spacing = (horizontal ? _rulers.SpacingX : _rulers.SpacingY) + delta;
         _rulers.SetSpacing(horizontal, spacing);
     }
@@ -3738,14 +2750,6 @@ public partial class WorldCanvas : Node2D
         _painting = false;
         var cell = WorldCell(local);
         _rulerStartCell = horizontal ? cell.X : cell.Y;
-        if (Session.Mode == EditorMode.Block && Session.Editing is { } block)
-        {
-            Session.BeginRulerChange();
-            _rulerEditOpen = true;
-            _rulerStartOrigin = horizontal ? block.RulerOriginX : block.RulerOriginY;
-            return;
-        }
-
         _rulerStartOrigin = horizontal ? _rulers.OriginX : _rulers.OriginY;
     }
 
@@ -3754,36 +2758,15 @@ public partial class WorldCanvas : Node2D
         var cell = WorldCell(_localMouse);
         var along = _rulerHorizontal ? cell.X : cell.Y;
         var origin = _rulerStartOrigin + along - _rulerStartCell;
-        if (Session.Mode == EditorMode.Block && Session.Editing is { } block)
-        {
-            if (_rulerHorizontal)
-                Session.WriteRuler(block.RulerSpacing, block.RulerSpacingY, origin, block.RulerOriginY);
-            else
-                Session.WriteRuler(block.RulerSpacing, block.RulerSpacingY, block.RulerOriginX, origin);
-            _scaleRuler?.QueueRedraw();
-            return;
-        }
-
         _rulers.SetOrigin(_rulerHorizontal, origin);
     }
 
-    private void EndRulerDrag()
-    {
-        if (!_rulerDragging && !_rulerEditOpen)
-            return;
-        _rulerDragging = false;
-        if (!_rulerEditOpen)
-            return;
-        _rulerEditOpen = false;
-        Session.EndRulerChange();
-    }
+    private void EndRulerDrag() => _rulerDragging = false;
 
     private bool TryRuler(Vector2 local, out bool horizontal)
     {
         horizontal = false;
         if (_camera == null)
-            return false;
-        if (Session.Mode == EditorMode.Block && Session.Editing == null)
             return false;
 
         var view = ViewSize();
@@ -3796,27 +2779,6 @@ public partial class WorldCanvas : Node2D
         }
 
         return local.X >= 0f && local.X < thick && local.Y >= 0f && local.Y <= view.Y;
-    }
-
-    private bool TryHostSize(out int width, out int height)
-    {
-        if (Session.Mode == EditorMode.City)
-        {
-            width = Session.City.Width;
-            height = Session.City.Height;
-            return true;
-        }
-
-        if (Session.Editing != null)
-        {
-            width = Session.Editing.Width;
-            height = Session.Editing.Height;
-            return true;
-        }
-
-        width = 0;
-        height = 0;
-        return false;
     }
 
     private void PanWithKeys(double delta)
@@ -3848,7 +2810,6 @@ public partial class WorldCanvas : Node2D
 
     private void RefreshPanLayers()
     {
-        _guides?.QueueRedraw();
         _scaleRuler?.QueueRedraw();
         if (Session.Mode != EditorMode.City)
             return;
@@ -3869,8 +2830,8 @@ public partial class WorldCanvas : Node2D
 
     private void ClampCamera()
     {
-        if (!TryHostSize(out var width, out var height))
-            return;
+        var width = Session.City.Width;
+        var height = Session.City.Height;
         var margin = ViewScale.CellPixels * 8f;
         var maxX = Math.Max(-margin, width * ViewScale.CellPixels + margin);
         var maxY = Math.Max(-margin, height * ViewScale.CellPixels + margin);
@@ -3884,37 +2845,6 @@ public partial class WorldCanvas : Node2D
         if (!_painting)
             return;
         _painting = false;
-        var stationary = false;
-        if (_buildingStart is { } start && Session.Editing is { } block && Host != null)
-        {
-            var end = BuildingEnd(Host.GetLocalMousePosition(), block);
-            stationary = end.X == start.X && end.Y == start.Y;
-            var erase = Session.Tool == PaintTool.Empty;
-            CancelBuildingArea();
-            if (erase)
-                Session.TryEraseArea(start, end);
-            else
-                Session.TryBuildArea(start, end);
-        }
-
-        _revertStationaryClick = stationary && Session.StrokeMutated;
-        Session.EndStroke();
-    }
-
-    private void HandleDoubleClick(Vector2 local)
-    {
-        _painting = false;
-        _buildingStart = null;
-        _overlay.QueueRedraw();
-        if (_revertStationaryClick)
-        {
-            _revertStationaryClick = false;
-            Session.TryUndo();
-        }
-
-        Session.CancelRoad();
-        if (TryCell(local, out var x, out var y))
-            Session.TryRemoveAt(x, y);
         Session.EndStroke();
     }
 
@@ -3930,9 +2860,6 @@ public partial class WorldCanvas : Node2D
             Junctions,
             Network,
             RailwayTies,
-            Plate,
-            Guides,
-            Roads,
         }
 
         public WorldCanvas Host = null!;
@@ -3959,15 +2886,6 @@ public partial class WorldCanvas : Node2D
                     break;
                 case LayerKind.RailwayTies:
                     Host.DrawRailwayTies(this);
-                    break;
-                case LayerKind.Plate:
-                    Host.DrawPlate(this);
-                    break;
-                case LayerKind.Roads:
-                    Host.DrawRoadLayer(this);
-                    break;
-                default:
-                    Host.DrawGuides(this);
                     break;
             }
         }

@@ -764,6 +764,7 @@ public partial class BlockPalette : PanelContainer
     public event Action? FitRequested;
     private EditorSession _session = null!;
     private readonly TemplateTextureCache _textures;
+    private readonly Dictionary<string, Button> _choices = new();
     private GridContainer _grid = null!;
     private Label _empty = null!;
     private Button _square = null!;
@@ -810,7 +811,7 @@ public partial class BlockPalette : PanelContainer
         fit.Pressed += () => FitRequested?.Invoke();
         title.AddChild(fit);
         box.AddChild(title);
-        box.AddChild(UiKit.Body("New blocks start undeveloped. Right-click clears the brush.", true));
+        box.AddChild(UiKit.Body("New blocks start undeveloped. Esc stops placing blocks. Right-click removes a block.", true));
 
         var brushRow = new HBoxContainer
         {
@@ -886,27 +887,33 @@ public partial class BlockPalette : PanelContainer
         scroll.AddChild(_grid);
         box.AddChild(scroll);
 
-        _empty = UiKit.Body("No blocks yet. Draw one in the Block editor.", muted: true);
+        _empty = UiKit.Body("No block templates available.", muted: true);
         box.AddChild(_empty);
         Reload();
     }
 
-    public void Reload()
+    private void Reload()
     {
         if (_grid == null || _session == null)
             return;
+        _choices.Clear();
         foreach (var child in _grid.GetChildren())
             child.Free();
         var blocks = _session.Library.All.OrderBy(block => block.Name, StringComparer.OrdinalIgnoreCase).ToArray();
         _empty.Visible = blocks.Length == 0;
         foreach (var block in blocks)
         {
-            var card = new SavedRoadCard(block.Id, block.Name, "");
-            var side = Math.Max(block.Width, block.Height);
-            var pixels = Math.Clamp(136 / side, 1, 8);
-            card.SetTexture(_textures.Get(block, _session.Library, pixels));
-            var chosen = block.Id;
-            card.Activated += _ => _session.UseStamp(chosen);
+            var card = UiKit.MakeButton(block.Name, toggle: true);
+            card.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+            card.CustomMinimumSize = new Vector2(0, 60);
+            card.Alignment = HorizontalAlignment.Left;
+            card.Icon = _textures.Get(block, _session.Library, 1);
+            card.ExpandIcon = true;
+            card.AddThemeConstantOverride("icon_max_width", 48);
+            card.AddThemeConstantOverride("h_separation", 10);
+            card.TooltipText = block.Name;
+            card.Pressed += () => _session.UseStamp(block.Id);
+            _choices.Add(block.Id, card);
             _grid.AddChild(card);
         }
 
@@ -918,11 +925,8 @@ public partial class BlockPalette : PanelContainer
         if (_grid == null || _session == null)
             return;
         var armed = _session.Tool == PaintTool.Stamp ? _session.StampTemplateId : null;
-        foreach (var child in _grid.GetChildren())
-        {
-            if (child is SavedRoadCard card)
-                card.SetSelected(card.RoadId == armed);
-        }
+        foreach (var (id, card) in _choices)
+            card.SetPressedNoSignal(id == armed);
 
         if (_square == null || _circle == null || _brushSize == null || _smaller == null || _larger == null)
             return;

@@ -26,20 +26,9 @@ public readonly record struct MapLayers(bool Altitude, bool Rivers, bool Contour
         (mask & 32) != 0);
 }
 
-// Stable identifiers in view.json, independent of the order of the tabs on screen.
-public static class EditorTab
+public readonly record struct EditorView(float? MapX, float? MapY, float? MapZoom, int Layers = -1)
 {
-    public const int Map = 0;
-    public const int Block = 1;
-    public const int Road = 2;
-    public const int Zone = 3;
-
-    public static bool ShowsCity(int tab) => tab == Map;
-}
-
-public readonly record struct EditorView(int Tab, float? MapX, float? MapY, float? MapZoom, int Layers = -1)
-{
-    public static EditorView Default { get; } = new(0, null, null, null);
+    public static EditorView Default { get; } = new(null, null, null);
 
     public MapLayers ShownLayers => Layers < 0 ? MapLayers.All : MapLayers.FromMask(Layers);
 
@@ -171,13 +160,12 @@ public static partial class ProjectStore
     public static void SaveView(string dataDirectory, EditorView view)
     {
         Directory.CreateDirectory(dataDirectory);
-        bool saveCamera = EditorTab.ShowsCity(view.Tab);
         var dto = new ViewDto
         {
-            Tab = Math.Max(0, view.Tab),
-            MapX = saveCamera ? view.MapX : null,
-            MapY = saveCamera ? view.MapY : null,
-            MapZoom = saveCamera ? view.MapZoom : null,
+            Tab = 0,
+            MapX = view.MapX,
+            MapY = view.MapY,
+            MapZoom = view.MapZoom,
             Layers = view.ShownLayers.ToMask(),
         };
         File.WriteAllText(Path.Combine(dataDirectory, "view.json"), JsonSerializer.Serialize(dto, JsonOptions));
@@ -260,7 +248,7 @@ public static partial class ProjectStore
         if (warnings.Count > 0)
             session.SetStatus(string.Join(" ", warnings));
         else if (createdDefault)
-            session.SetStatus("Paint roads and buildings.");
+            session.SetStatus("Choose a block to place on the map.");
 
         return new LoadResult
         {
@@ -328,7 +316,11 @@ public static partial class ProjectStore
             var dto = JsonSerializer.Deserialize<ViewDto>(File.ReadAllText(path), JsonOptions);
             if (dto == null)
                 return EditorView.Default;
-            return new EditorView(Math.Max(0, dto.Tab), dto.MapX, dto.MapY, dto.MapZoom, dto.Layers ?? -1);
+            // Older saves could open a design tab. Only tab 0 stored a map camera.
+            var layers = dto.Layers ?? -1;
+            return dto.Tab == 0
+                ? new EditorView(dto.MapX, dto.MapY, dto.MapZoom, layers)
+                : new EditorView(null, null, null, layers);
         }
         catch (Exception)
         {
