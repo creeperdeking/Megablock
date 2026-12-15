@@ -3,12 +3,7 @@
   "name": "LA Storefront Offices",
   "use": 2,
   "floors": 1,
-  "lotWidth": 0,
   "coverage": 0.3,
-  "dwellings": 8,
-  "dwellingM2": 90,
-  "perJob": 40,
-  "parkingPerHousehold": 1,
-  "parkingPerJob": 0.7,
-  "commercialM2PerParkingSpace": 50
+  "dwellings": 0,
+  "usableAreaM2": 720
 }

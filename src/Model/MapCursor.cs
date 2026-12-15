@@ -12,7 +12,7 @@ public static class MapCursor
     {
         blockX = 0;
         blockY = 0;
-        var block = SimConstants.BlockCells;
+        var block = EditorConstants.BlockCells;
         if (block < 1 || width < block || height < block || width % block != 0 || height % block != 0)
             return false;
         if (cellX < 0 || cellY < 0 || cellX >= width || cellY >= height)
@@ -36,9 +36,9 @@ public static class MapCursor
             text = string.Create(CultureInfo.InvariantCulture, $"{rounded} m · {place}");
         }
 
-        if (width == SimConstants.DefaultCitySize
-            && height == SimConstants.DefaultCitySize
-            && RiverCourse.TryFlowInBlock(cellX / SimConstants.BlockCells, cellY / SimConstants.BlockCells, width / SimConstants.BlockCells, out var litersPerSecond, out var rivers))
+        if (width == EditorConstants.DefaultCitySize
+            && height == EditorConstants.DefaultCitySize
+            && RiverCourse.TryFlowInBlock(cellX / EditorConstants.BlockCells, cellY / EditorConstants.BlockCells, width / EditorConstants.BlockCells, out var litersPerSecond, out var rivers))
             text = $"{text} · {EditorSession.FormatRiverFlow(rivers, litersPerSecond)}";
         return text;
     }

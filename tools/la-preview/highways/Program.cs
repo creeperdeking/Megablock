@@ -11,7 +11,7 @@ Check(city.Year == 2019 && city.Placements.Count == 0 && city.HighwayExits.Count
 var road = city.Infrastructure;
 var links = road.Links();
 var ids = road.Nodes.ToDictionary(n => n.Id);
-int step = SimConstants.InfrastructureCells;
+int step = EditorConstants.InfrastructureCells;
 Check(ids.Count == data.GetProperty("nodes").GetArrayLength() && links.Length == data.GetProperty("edges").GetArrayLength(), "unexpected merge or split");
 Check(road.Nodes.Select(n => (n.X, n.Y)).Distinct().Count() == ids.Count, "duplicate");
 foreach (var n in ids.Values)
@@ -30,8 +30,8 @@ foreach (var j in city.HighwayJunctions)
 var cp = ProjectStore.CityJson(city);
 var second = ProjectStore.ParseCity(cp, warnings);
 Check(warnings.Count == 0 && ProjectStore.CityJson(second) == cp && links.SequenceEqual(second.Infrastructure.Links()), "round trip");
-var plan = HighwayPlan.Capture(city, Array.Empty<TrafficParcel>());
-var g = BoulevardGraph.FromParcels(Array.Empty<TrafficParcel>(), city.Traffic, plan);
+var plan = HighwayPlan.Capture(city, Array.Empty<MapParcel>());
+var g = RoadGraph.FromParcels(Array.Empty<MapParcel>(), plan);
 Check(g.Links.All(l => l.LengthMeters > 0 && l.CapacityPerHour > 0 && l.TimeSeconds > 0), "nonpositive");
 HashSet<int> FindReachable(int seed, bool reverse)
 {

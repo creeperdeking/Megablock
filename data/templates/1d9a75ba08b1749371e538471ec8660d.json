@@ -479,7 +479,6 @@
       "use": 5,
       "floors": 1,
       "zoneId": "17921d43b0876088730b31f5fbfeb165",
-      "jobsPerSquareMeter": 0.004464286,
       "nodeArea": 18432,
       "area": 15007.000851631165,
       "roads": [
@@ -501,7 +500,6 @@
       "use": 5,
       "floors": 1,
       "zoneId": "17921d43b0876088730b31f5fbfeb165",
-      "jobsPerSquareMeter": 0.004464286,
       "nodeArea": 18432,
       "area": 15007.002662658691,
       "roads": [
@@ -523,7 +521,6 @@
       "use": 5,
       "floors": 1,
       "zoneId": "17921d43b0876088730b31f5fbfeb165",
-      "jobsPerSquareMeter": 0.004464286,
       "nodeArea": 18432,
       "area": 14308.99365234375,
       "roads": [
@@ -545,7 +542,6 @@
       "use": 5,
       "floors": 1,
       "zoneId": "17921d43b0876088730b31f5fbfeb165",
-      "jobsPerSquareMeter": 0.004464286,
       "nodeArea": 18432,
       "area": 14308.98046875,
       "roads": [
@@ -567,7 +563,6 @@
       "use": 5,
       "floors": 1,
       "zoneId": "17921d43b0876088730b31f5fbfeb165",
-      "jobsPerSquareMeter": 0.004464286,
       "nodeArea": 18432,
       "area": 15006.97265625,
       "roads": [
@@ -589,7 +584,6 @@
       "use": 5,
       "floors": 1,
       "zoneId": "17921d43b0876088730b31f5fbfeb165",
-      "jobsPerSquareMeter": 0.004464286,
       "nodeArea": 18432,
       "area": 15007.000465393066,
       "roads": [
@@ -611,7 +605,6 @@
       "use": 5,
       "floors": 1,
       "zoneId": "17921d43b0876088730b31f5fbfeb165",
-      "jobsPerSquareMeter": 0.004464286,
       "nodeArea": 18432,
       "area": 14309.000930786133,
       "roads": [
@@ -633,7 +626,6 @@
       "use": 5,
       "floors": 1,
       "zoneId": "17921d43b0876088730b31f5fbfeb165",
-      "jobsPerSquareMeter": 0.004464286,
       "nodeArea": 18432,
       "area": 14309.001514434814,
       "roads": [
@@ -655,7 +647,6 @@
       "use": 5,
       "floors": 1,
       "zoneId": "17921d43b0876088730b31f5fbfeb165",
-      "jobsPerSquareMeter": 0.004464286,
       "nodeArea": 31248,
       "area": 24136.259765625,
       "roads": [
@@ -677,7 +668,6 @@
       "use": 5,
       "floors": 1,
       "zoneId": "17921d43b0876088730b31f5fbfeb165",
-      "jobsPerSquareMeter": 0.004464286,
       "nodeArea": 31248,
       "area": 24136.224609375,
       "roads": [
@@ -699,7 +689,6 @@
       "use": 5,
       "floors": 1,
       "zoneId": "17921d43b0876088730b31f5fbfeb165",
-      "jobsPerSquareMeter": 0.004464286,
       "nodeArea": 31248,
       "area": 24136.256057739258,
       "roads": [
@@ -721,7 +710,6 @@
       "use": 5,
       "floors": 1,
       "zoneId": "17921d43b0876088730b31f5fbfeb165",
-      "jobsPerSquareMeter": 0.004464286,
       "nodeArea": 31248,
       "area": 24136.250633239746,
       "roads": [
@@ -743,7 +731,6 @@
       "use": 5,
       "floors": 1,
       "zoneId": "17921d43b0876088730b31f5fbfeb165",
-      "jobsPerSquareMeter": 0.004464286,
       "nodeArea": 31680,
       "area": 23886.24169921875,
       "roads": [
@@ -765,7 +752,6 @@
       "use": 5,
       "floors": 1,
       "zoneId": "17921d43b0876088730b31f5fbfeb165",
-      "jobsPerSquareMeter": 0.004464286,
       "nodeArea": 31680,
       "area": 23886.2548828125,
       "roads": [
@@ -787,7 +773,6 @@
       "use": 5,
       "floors": 1,
       "zoneId": "17921d43b0876088730b31f5fbfeb165",
-      "jobsPerSquareMeter": 0.004464286,
       "nodeArea": 31680,
       "area": 23886.2548828125,
       "roads": [
@@ -809,7 +794,6 @@
       "use": 5,
       "floors": 1,
       "zoneId": "17921d43b0876088730b31f5fbfeb165",
-      "jobsPerSquareMeter": 0.004464286,
       "nodeArea": 31680,
       "area": 23886.263671875,
       "roads": [
@@ -831,7 +815,6 @@
       "use": 5,
       "floors": 1,
       "zoneId": "17921d43b0876088730b31f5fbfeb165",
-      "jobsPerSquareMeter": 0.004464286,
       "nodeArea": 52056,
       "area": 42938.004261016846,
       "roads": [
@@ -859,7 +842,6 @@
       "use": 5,
       "floors": 1,
       "zoneId": "17921d43b0876088730b31f5fbfeb165",
-      "jobsPerSquareMeter": 0.004464286,
       "nodeArea": 52056,
       "area": 42937.998046875,
       "roads": [
@@ -882,11 +864,5 @@
       ]
     }
   ],
-  "children": [],
-  "stats": {
-    "floorAreaM2": 395229.9617128372,
-    "populationCapacity": 0,
-    "jobs": 1764.4195508080059,
-    "roadCapacityPerHour": 10922666.71875
-  }
+  "children": []
 }

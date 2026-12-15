@@ -33,7 +33,7 @@ public static class DamSite
 
         var ux = dx / length;
         var uy = dy / length;
-        var limit = ReachMeters / SimConstants.CellSizeMeters;
+        var limit = ReachMeters / EditorConstants.CellSizeMeters;
         var away = false;
         var previous = start;
         var previousT = 0f;
@@ -112,6 +112,6 @@ public static class DamSite
         if (ex * ux + ey * uy <= 0f)
             return false;
         var cells = MathF.Sqrt(ex * ex + ey * ey);
-        return cells * SimConstants.CellSizeMeters <= ReachMeters + SimConstants.CellSizeMeters;
+        return cells * EditorConstants.CellSizeMeters <= ReachMeters + EditorConstants.CellSizeMeters;
     }
 }

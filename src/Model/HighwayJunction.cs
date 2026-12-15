@@ -7,8 +7,7 @@ public enum HighwayJunctionKind
     Connected,
 }
 
-/// <summary>Null turns preserve the original connected node on old maps. Explicit lists
-/// contain only permitted directed turns. Straight continuations never need a turn.</summary>
+/// <summary>Connected junctions list permitted turns. Straight continuations need no turn.</summary>
 public readonly record struct HighwayJunction(int X, int Y, HighwayJunctionKind Kind, HighwayTurn[]? Turns = null);
 
 public readonly record struct HighwayLanes(int Forward, int Reverse)
@@ -55,32 +54,12 @@ public static class HighwayJunctions
         kind == HighwayJunctionKind.Connected ? 256 : 64;
 
     public static int FootprintMeters(HighwayJunctionKind kind) =>
-        (int)MathF.Round(FootprintCells(kind) * SimConstants.CellSizeMeters);
+        (int)MathF.Round(FootprintCells(kind) * EditorConstants.CellSizeMeters);
 
     public static bool IsIntersection(int legs) => legs >= 3;
 
     public static HighwayJunctionKind[] Choices() =>
         [HighwayJunctionKind.GradeSeparated, HighwayJunctionKind.Connected];
-
-    /// <summary>Older saves named a layout. Those are the same choice: the roads connect.</summary>
-    public static bool TryParse(string? text, out HighwayJunctionKind kind)
-    {
-        switch (text)
-        {
-            case "GradeSeparated":
-                kind = HighwayJunctionKind.GradeSeparated;
-                return true;
-            case "Connected":
-            case "Stack":
-            case "Cloverleaf":
-            case "Trumpet":
-                kind = HighwayJunctionKind.Connected;
-                return true;
-            default:
-                kind = HighwayJunctionKind.GradeSeparated;
-                return false;
-        }
-    }
 
     public static int Legs(InfrastructureNetwork network, int x, int y) => Legs(network.Links(), x, y);
 

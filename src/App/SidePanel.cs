@@ -79,11 +79,11 @@ public partial class SidePanel : VBoxContainer
         _name.FocusExited += () => _session.RenameEditing(_name.Text);
         AddChild(_name);
 
-        var blockMeters = SimConstants.BlockCells * SimConstants.CellSizeMeters;
+        var blockMeters = EditorConstants.BlockCells * EditorConstants.CellSizeMeters;
         var sizeRow = new HBoxContainer();
         sizeRow.AddThemeConstantOverride("separation", 6);
         sizeRow.AddChild(new Label { Text = "Block" });
-        sizeRow.AddChild(new Label { Text = $"{SimConstants.BlockCells}×{SimConstants.BlockCells} · {blockMeters:0} m" });
+        sizeRow.AddChild(new Label { Text = $"{EditorConstants.BlockCells}×{EditorConstants.BlockCells} · {blockMeters:0} m" });
         AddChild(sizeRow);
         var create = UiKit.MakeButton("New block");
         create.Pressed += OnCreate;
@@ -140,7 +140,7 @@ public partial class SidePanel : VBoxContainer
 
     private void OnCreate()
     {
-        _session.CreateTemplate(_name.Text, SimConstants.BlockCells);
+        _session.CreateTemplate(_name.Text, EditorConstants.BlockCells);
     }
 
     private void AskDelete(string id)
@@ -251,60 +251,22 @@ public partial class SidePanel : VBoxContainer
         if (!_name.HasFocus() && _session.Editing != null && _name.Text != _session.Editing.Name)
             _name.Text = _session.Editing.Name;
 
-        var stats = _session.Mode == EditorMode.City
-            ? _session.City.SumPlacements(_session.Library)
-            : _session.Editing?.Stats ?? TemplateStats.Zero;
-        var grid = _session.Mode == EditorMode.City
-            ? $"{_session.City.Width / SimConstants.BlockCells}×{_session.City.Height / SimConstants.BlockCells} blocks · {SimConstants.BlockCells * SimConstants.CellSizeMeters:0} m"
-            : _session.Editing == null
-                ? "No block"
-                : $"{_session.Editing.Width}×{_session.Editing.Height} block · {_session.Editing.Width * SimConstants.CellSizeMeters:0} m";
-        _stats.Text =
-            $"{grid} · {SimConstants.CellSizeMeters:0} m cells\n" +
-            $"Floor area  {stats.FloorAreaM2:N0} m²\n" +
-            (_session.Mode!=EditorMode.City && stats.Dwellings is double homes
-                ? $"Dwellings  {homes:N1} · {Density(homes)}\n"
-                : $"Population  {stats.PopulationCapacity:N1} · {Density(stats.PopulationCapacity)}\n") +
-            $"Jobs  {stats.Jobs:N1} · {Density(stats.Jobs)}\n" +
-            $"Office  {stats.OfficeJobs:N1} · {Density(stats.OfficeJobs)}\n" +
-            $"Commercial  {stats.CommercialJobs:N1} · {Density(stats.CommercialJobs)}\n" +
-            $"City services  {stats.ServicesJobs:N1} · {Density(stats.ServicesJobs)}\n" +
-            $"Industry  {stats.IndustrialJobs:N1} · {Density(stats.IndustrialJobs)}\n" +
-            $"Road capacity  {stats.RoadCapacityPerHour:N0} veh/h\n" +
-            $"Parking  {stats.Parking.Total:N0} spaces {(_session.Mode==EditorMode.City ? "built" : "at full build")}\n" +
-            $"{stats.Parking.Street:N0} curbside  ·  {stats.Parking.Homes:N0} homes\n" +
-            $"{stats.Parking.Jobs.Total:N0} from jobs  ·  {stats.Parking.CommercialFloor:N0} from retail floor";
+        if (_session.Editing is { } block)
+        {
+            var stats = block.Stats;
+            double land = (double)block.Width * block.Height * EditorConstants.CellSizeMeters * EditorConstants.CellSizeMeters;
+            _stats.Text =
+                $"{block.Width}×{block.Height} cells · {EditorConstants.CellSizeMeters:0} m each\n" +
+                $"Planned floor area  {stats.FloorAreaM2:N0} m²\n" +
+                $"Dwellings  {stats.Dwellings:N1} · {stats.Dwellings * 1_000_000 / land:N0} /km²\n" +
+                $"Curb parking  {stats.CurbSpaces:N0} spaces";
+            if (stats.UnspecifiedLandM2 > 0)
+                _stats.Text += $"\nLand without a linked design  {stats.UnspecifiedLandM2:N0} m²";
+        }
+        else
+            _stats.Text = "No block selected.";
 
         _blockCount.Text = $"{_session.City.Placements.Count} blocks placed in the city.";
         _status.Text = _session.Status;
-    }
-
-    /// <summary>Count per square kilometre of the block's land. City view uses the placed blocks.</summary>
-    private string Density(double population)
-    {
-        var land = LandAreaM2();
-        if (land <= 0)
-            return "— /km²";
-        return $"{population / land * 1_000_000d:N0} /km²";
-    }
-
-    private double LandAreaM2()
-    {
-        var cell = SimConstants.CellSizeMeters * SimConstants.CellSizeMeters;
-        if (_session.Mode != EditorMode.City)
-        {
-            var editing = _session.Editing;
-            return editing == null ? 0 : editing.Width * editing.Height * cell;
-        }
-
-        var area = 0.0;
-        foreach (var placement in _session.City.Placements)
-        {
-            var template = _session.Library.Find(placement.TemplateId);
-            if (template != null)
-                area += template.Width * template.Height * cell;
-        }
-
-        return area;
     }
 }

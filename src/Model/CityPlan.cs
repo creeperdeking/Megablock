@@ -924,8 +924,8 @@ public static class CityPlan
 {
     public static (int Wide, int High) CellsFor(ZoneDesign design)
     {
-        var wide = Math.Max(1, (int)MathF.Round(design.LotWidthMeters / SimConstants.CellSizeMeters));
-        var high = Math.Max(1, (int)MathF.Round(design.DepthMeters / SimConstants.CellSizeMeters));
+        var wide = Math.Max(1, (int)MathF.Round(design.LotWidthMeters / EditorConstants.CellSizeMeters));
+        var high = Math.Max(1, (int)MathF.Round(design.DepthMeters / EditorConstants.CellSizeMeters));
         return (wide, high);
     }
 

@@ -39,10 +39,9 @@ Desktop.ini
 # The game uses this file to check that data/ can be written.
 data/.write_probe
 
-# Local per-map rewind archives can contain large travel matrices.
-data/maps/*/turns/
-
-# Live city saves. Playing writes per-block stock and travel expectations into these files.
+# Local editor saves, view state and recovery files.
+data/city.json.invalid
+data/maps/*/city.json.invalid
 data/city.json
 data/maps/*/city.json
 data/maps.json

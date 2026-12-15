@@ -23,7 +23,7 @@ public class ZoneSurfaceTests
     public void A_crossing_road_borders_only_the_zone_it_touches()
     {
         var block = new BlockTemplate("split", "Split", 8, 8);
-        Assert.True(block.AddRoad(new RoadLine(0, 4, 8, 4, SimConstants.TwoLaneThicknessMeters)));
+        Assert.True(block.AddRoad(new RoadLine(0, 4, 8, 4, EditorConstants.TwoLaneThicknessMeters)));
         block.AddZoneMark(4f, 2f, BuildingUse.Office, 2);
         var zone = Assert.Single(block.FilledZones());
 

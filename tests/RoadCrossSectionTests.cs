@@ -38,8 +38,8 @@ public class RoadCrossSectionTests
     {
         var road = RoadCrossSection.TwoWay();
         Assert.Equal(1, road.Divider);
-        Assert.Equal(SimConstants.LaneThicknessMeters, road.Widths[0]);
-        Assert.Equal(SimConstants.LaneThicknessMeters, road.Widths[1]);
+        Assert.Equal(EditorConstants.LaneThicknessMeters, road.Widths[0]);
+        Assert.Equal(EditorConstants.LaneThicknessMeters, road.Widths[1]);
         Assert.Equal(LaneWay.Toward, road.Way(0));
         Assert.Equal(LaneWay.Forward, road.Way(1));
     }
@@ -53,7 +53,7 @@ public class RoadCrossSectionTests
         Assert.Equal(3.2f, LaneSpeed.Choices[2].WidthMeters);
         Assert.Equal(3.25f, LaneSpeed.Choices[3].WidthMeters);
         Assert.Equal(3.5f, LaneSpeed.Choices[3].OuterMeters);
-        Assert.Equal(SimConstants.LaneThicknessMeters, LaneSpeed.Choices[LaneSpeed.DefaultIndex].WidthMeters);
+        Assert.Equal(EditorConstants.LaneThicknessMeters, LaneSpeed.Choices[LaneSpeed.DefaultIndex].WidthMeters);
     }
 
     [Fact]

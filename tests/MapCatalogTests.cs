@@ -10,7 +10,7 @@ public class MapCatalogTests
         var root = Temp();
         try
         {
-            var width = SimConstants.BlockCells * 2;
+            var width = EditorConstants.BlockCells * 2;
             ProjectStore.WriteEmptyCity(Path.Combine(root, "city.json"), width, width);
             var original = File.ReadAllText(Path.Combine(root, "city.json"));
             original = original.Replace($"\"year\": {CityDocument.StartYear}", "\"year\": 1902", StringComparison.Ordinal);
@@ -38,7 +38,7 @@ public class MapCatalogTests
             Assert.DoesNotContain("kept", File.ReadAllText(Path.Combine(root, "city.json")), StringComparison.Ordinal);
             var opened = ProjectStore.ReadOpenCity(root, new TemplateLibrary());
             Assert.Empty(opened.City.Placements);
-            Assert.Equal(1950, opened.City.Year);
+            Assert.Equal(CityDocument.StartYear, opened.City.Year);
             Assert.Equal(width, opened.City.Width);
             Assert.Equal(width, opened.City.Height);
             Assert.Contains("kept", File.ReadAllText(Path.Combine(root, "maps", losAngeles, "city.json")), StringComparison.Ordinal);

@@ -41,7 +41,7 @@ public static class TerrainBackdrop
     {
         EnsureLoaded();
         if (!_elevationsReady)
-            LoadElevations(SimConstants.MapBlocks, SimConstants.MapBlocks);
+            LoadElevations(EditorConstants.MapBlocks, EditorConstants.MapBlocks);
         return TerrainElevation.TryDifference(x0, y0, x1, y1, _columns, _rows, _elevations, out change);
     }
 

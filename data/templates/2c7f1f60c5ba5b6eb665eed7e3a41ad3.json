@@ -471,7 +471,6 @@
       "use": 1,
       "floors": 1,
       "zoneId": "90f7a482a48dd7e15969e0d1d2d74ee7",
-      "peoplePerSquareMeter": 0.0020513888,
       "nodeArea": 7857.177923336803,
       "area": 5655.5848388671875,
       "roads": [
@@ -490,7 +489,6 @@
       "use": 1,
       "floors": 1,
       "zoneId": "90f7a482a48dd7e15969e0d1d2d74ee7",
-      "peoplePerSquareMeter": 0.0020513888,
       "nodeArea": 7857.177923336803,
       "area": 5655.58154296875,
       "roads": [
@@ -509,7 +507,6 @@
       "use": 1,
       "floors": 1,
       "zoneId": "90f7a482a48dd7e15969e0d1d2d74ee7",
-      "peoplePerSquareMeter": 0.0020513888,
       "nodeArea": 7857.177923336803,
       "area": 5655.5859375,
       "roads": [
@@ -528,7 +525,6 @@
       "use": 1,
       "floors": 1,
       "zoneId": "90f7a482a48dd7e15969e0d1d2d74ee7",
-      "peoplePerSquareMeter": 0.0020513888,
       "nodeArea": 7857.177923336803,
       "area": 5655.5859375,
       "roads": [
@@ -547,7 +543,6 @@
       "use": 1,
       "floors": 1,
       "zoneId": "90f7a482a48dd7e15969e0d1d2d74ee7",
-      "peoplePerSquareMeter": 0.0020513888,
       "nodeArea": 12228.153226611143,
       "area": 9928.835815429688,
       "roads": [
@@ -566,7 +561,6 @@
       "use": 1,
       "floors": 1,
       "zoneId": "90f7a482a48dd7e15969e0d1d2d74ee7",
-      "peoplePerSquareMeter": 0.0020513888,
       "nodeArea": 12228.153226611146,
       "area": 9928.8544921875,
       "roads": [
@@ -585,7 +579,6 @@
       "use": 1,
       "floors": 1,
       "zoneId": "90f7a482a48dd7e15969e0d1d2d74ee7",
-      "peoplePerSquareMeter": 0.0020513888,
       "nodeArea": 14162.79737993754,
       "area": 11566.493591308594,
       "roads": [
@@ -604,7 +597,6 @@
       "use": 1,
       "floors": 1,
       "zoneId": "90f7a482a48dd7e15969e0d1d2d74ee7",
-      "peoplePerSquareMeter": 0.0020513888,
       "nodeArea": 14162.797379937572,
       "area": 11566.494140625,
       "roads": [
@@ -623,7 +615,6 @@
       "use": 1,
       "floors": 1,
       "zoneId": "90f7a482a48dd7e15969e0d1d2d74ee7",
-      "peoplePerSquareMeter": 0.0020513888,
       "nodeArea": 27814.32207666318,
       "area": 22422.97265625,
       "roads": [
@@ -650,7 +641,6 @@
       "use": 1,
       "floors": 1,
       "zoneId": "90f7a482a48dd7e15969e0d1d2d74ee7",
-      "peoplePerSquareMeter": 0.0020513888,
       "nodeArea": 27814.322076663193,
       "area": 22422.892456054688,
       "roads": [
@@ -677,7 +667,6 @@
       "use": 1,
       "floors": 1,
       "zoneId": "90f7a482a48dd7e15969e0d1d2d74ee7",
-      "peoplePerSquareMeter": 0.0020513888,
       "nodeArea": 27814.322076663215,
       "area": 22422.895751953125,
       "roads": [
@@ -704,7 +693,6 @@
       "use": 1,
       "floors": 1,
       "zoneId": "90f7a482a48dd7e15969e0d1d2d74ee7",
-      "peoplePerSquareMeter": 0.0020513888,
       "nodeArea": 27814.32207666322,
       "area": 22422.869384765625,
       "roads": [
@@ -731,7 +719,6 @@
       "use": 1,
       "floors": 1,
       "zoneId": "90f7a482a48dd7e15969e0d1d2d74ee7",
-      "peoplePerSquareMeter": 0.0020513888,
       "nodeArea": 28224,
       "area": 23917.6318359375,
       "roads": [
@@ -756,7 +743,6 @@
       "use": 1,
       "floors": 1,
       "zoneId": "90f7a482a48dd7e15969e0d1d2d74ee7",
-      "peoplePerSquareMeter": 0.0020513888,
       "nodeArea": 28224,
       "area": 23917.620677947998,
       "roads": [
@@ -781,7 +767,6 @@
       "use": 1,
       "floors": 1,
       "zoneId": "90f7a482a48dd7e15969e0d1d2d74ee7",
-      "peoplePerSquareMeter": 0.0020513888,
       "nodeArea": 79025.5934983108,
       "area": 70177.6397151947,
       "roads": [
@@ -814,7 +799,6 @@
       "use": 1,
       "floors": 1,
       "zoneId": "90f7a482a48dd7e15969e0d1d2d74ee7",
-      "peoplePerSquareMeter": 0.0020513888,
       "nodeArea": 79025.59349831083,
       "area": 70177.66994476318,
       "roads": [
@@ -842,11 +826,5 @@
       ]
     }
   ],
-  "children": [],
-  "stats": {
-    "floorAreaM2": 343495.20871925354,
-    "populationCapacity": 704.6422394253019,
-    "jobs": 0,
-    "roadCapacityPerHour": 7164644.03125
-  }
+  "children": []
 }

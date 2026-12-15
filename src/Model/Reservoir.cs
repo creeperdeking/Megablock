@@ -481,7 +481,7 @@ public static class Reservoir
     private static float SquareMeters(IReadOnlyList<(float X, float Y)[]> lakes)
     {
         var area = 0f;
-        var cell = SimConstants.CellSizeMeters;
+        var cell = EditorConstants.CellSizeMeters;
         foreach (var lake in lakes)
             area += MathF.Abs(Area(lake)) * cell * cell;
         return area;
@@ -569,7 +569,7 @@ public static class Reservoir
         if (wet.Count == 0)
             return (0f, []);
 
-        var cell = grid.Step * SimConstants.CellSizeMeters;
+        var cell = grid.Step * EditorConstants.CellSizeMeters;
         return (wet.Count * cell * cell, TraceWet(wet, grid.Step));
     }
 

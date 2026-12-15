@@ -23,7 +23,7 @@ public sealed class PerimeterRoadTests
         var s = Pair();
         var city = s.City;
         var parcels = MapParcels.CaptureParcels(city, s.Library);
-        var original = BoulevardGraph.FromParcels(parcels, city.Traffic);
+        var original = RoadGraph.FromParcels(parcels);
         Assert.Equal(7, PerimeterRoad.Edges(parcels, null).Count);
         Assert.DoesNotContain("perimeterRoads", ProjectStore.CityJson(city));
         var edge = Shared;
@@ -32,7 +32,7 @@ public sealed class PerimeterRoadTests
             Assert.True(s.SetPerimeterLanes(edge, lanes));
             edge = edge with { Lanes = lanes };
             Assert.False(s.SetPerimeterLanes(edge, lanes));
-            var graph = BoulevardGraph.FromParcels(parcels, city.Traffic, null, city.PerimeterRoads);
+            var graph = RoadGraph.FromParcels(parcels, null, city.PerimeterRoads);
             Assert.Equal(original.Nodes, graph.Nodes);
             Assert.Equal(original.Links.Length, graph.Links.Length);
             int changed = 0;
@@ -46,8 +46,7 @@ public sealed class PerimeterRoadTests
                 }
                 changed++;
                 Assert.Equal(lanes, l.Lanes);
-                Assert.Equal(1800d * lanes, l.CapacityPerHour, 6);
-                Assert.Equal(original.Links[i].TimeSeconds, l.TimeSeconds, 6);
+                Assert.Equal(original.Links[i].LengthMeters, l.LengthMeters, 6);
                 Assert.Equal(i, graph.Links[l.Opposite].Opposite);
             }
             Assert.Equal(4, changed);
@@ -66,14 +65,14 @@ public sealed class PerimeterRoadTests
         Assert.True(s.SetPerimeterLanes(Shared, 3));
         Assert.True(s.City.Infrastructure.TryConnect(InfrastructureKind.Highway, 0, 64, 1024, 64));
         Assert.True(s.ToggleHighwayExit(new(256,64,1,0)));
-        var graph = BoulevardGraph.FromParcels(MapParcels.CaptureParcels(s.City, s.Library),
-            s.City.Traffic, s.ExitPlan(), s.City.PerimeterRoads);
+        var graph = RoadGraph.FromParcels(MapParcels.CaptureParcels(s.City, s.Library),
+            s.ExitPlan(), s.City.PerimeterRoads);
         var shared = graph.Links.Where(l => l.Kind == RoadKind.Boulevard &&
             graph.Nodes[l.From].XCells == 256 && graph.Nodes[l.To].XCells == 256).ToArray();
         Assert.Equal(6, shared.Length);
-        Assert.All(shared, l => Assert.Equal(5400, l.CapacityPerHour));
-        Assert.Equal(512 * SimConstants.CellSizeMeters, shared.Sum(l => l.LengthMeters), 6);
-        Assert.Contains(graph.Links, l => l.Kind == RoadKind.Ramp && l.CapacityPerHour == 1800);
+        Assert.All(shared, l => Assert.Equal(3, l.Lanes));
+        Assert.Equal(512 * EditorConstants.CellSizeMeters, shared.Sum(l => l.LengthMeters), 6);
+        Assert.Contains(graph.Links, l => l.Kind == RoadKind.Ramp);
         Assert.True(s.SetPerimeterLanes(Shared with { Lanes = 3 }, 2));
         Assert.Single(s.City.HighwayExits);
     }
@@ -98,20 +97,14 @@ public sealed class PerimeterRoadTests
     }
 
     [Fact]
-    public void SignalService()
+    public void CrossingRetainsEachApproachWidth()
     {
-        TrafficParcel[] blocks = [new(0,0,256,256,0,0,0), new(256,0,256,256,0,0,0),
-            new(0,256,256,256,0,0,0), new(256,256,256,256,0,0,0)];
-        var graph = BoulevardGraph.FromParcels(blocks, new(), null,
+        MapParcel[] blocks = [new(0,0,256,256), new(256,0,256,256),
+            new(0,256,256,256), new(256,256,256,256)];
+        var graph = RoadGraph.FromParcels(blocks, null,
             [Shared with { Lanes = 1 }, new(true, 256, 256, 512, 3)]);
-        var crossing = IntersectionModel.Build(graph).Single(j => j.Approaches.Length == 4);
-        var service = IntersectionModel.SignalService(crossing, _ => (0, 450));
-        var narrow = service.Single(a => a.ThroughLanes == 1);
-        var wide = service.Single(a => a.ThroughLanes == 3);
-        var other = service.First(a => a.ThroughLanes == 2);
-        Assert.Equal(narrow.ThroughGreen, wide.ThroughGreen, 6);
-        Assert.Equal(2, narrow.ThroughGreen / other.ThroughGreen, 6);
-        Assert.Equal(3, wide.ThroughCapacity(1800) / narrow.ThroughCapacity(1800), 6);
+        var crossing = Array.FindIndex(graph.Nodes, n => n.XCells == 256 && n.YCells == 256);
+        Assert.Equal(new[] { 1, 2, 2, 3 }, graph.Incoming[crossing].Select(i => graph.Links[i].Lanes).Order());
     }
 
     [Fact]

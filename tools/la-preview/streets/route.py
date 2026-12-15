@@ -43,7 +43,7 @@ def components(city):
     centers = set()
     for block in city["placements"]:
         x,y = block["x"]//128,block["y"]//128
-        blocks[x,y] = block["stock"]
+        blocks[x,y] = block["source"]
         centers.add((x+1,y+1))
         for i in range(3):
             for j in range(3):
@@ -236,7 +236,7 @@ def export(paths,groups,hints):
         # Use a conservative uniform width along each connection.
         lanes=sorted(widths)[(len(widths)-1)//2]
         stats.append([*group,len(cells),round(sum(s["residents"] for s in cells)),
-                      round(sum(sum(s["activeJobs"].values()) for s in cells)),
+                      round(sum(s["jobs"] for s in cells)),
                       *[round(v,5) for v in ll(group[0]+1,group[1]+1)],
                       round(km,3),round(grade*100,1),lanes,round(aligned,3),
                       " / ".join(name for name,_ in names.most_common(4))])

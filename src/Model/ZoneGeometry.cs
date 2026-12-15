@@ -5,9 +5,7 @@ public readonly record struct ZoneMark(
     float Y,
     BuildingUse Use,
     byte Floors,
-    string? ZoneId = null,
-    float PeoplePerSquareMeter = 0f,
-    float JobsPerSquareMeter = 0f);
+    string? ZoneId = null);
 
 public readonly record struct FilledZone(
     ZoneFace Face,
@@ -17,9 +15,7 @@ public readonly record struct FilledZone(
     double RealAreaM2,
     int[] Roads,
     int[] Intersections,
-    string? ZoneId = null,
-    float PeoplePerSquareMeter = 0f,
-    float JobsPerSquareMeter = 0f);
+    string? ZoneId = null);
 
 public sealed class ZoneFace
 {

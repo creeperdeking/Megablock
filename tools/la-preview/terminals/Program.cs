@@ -2,7 +2,7 @@ using Megablock;
 using System.Security.Cryptography;
 
 const string stage="tools/la-preview/out/terminals";
-const int step=SimConstants.InfrastructureCells;
+const int step=EditorConstants.InfrastructureCells;
 const InfrastructureKind freeway=InfrastructureKind.Highway, street=InfrastructureKind.SurfaceRoad;
 string source=args.SingleOrDefault() ?? "data/city.json";
 Directory.CreateDirectory(stage);
@@ -32,7 +32,7 @@ var exits=city.HighwayExits.ToArray();
 var nodes=net.Nodes.ToArray();
 var edges=net.Edges.ToArray();
 Check(opening==ProjectStore.CityJson(city) && city.Year==2019 && city.Placements.Count==12726 &&
-    city.PreviousTurn==null && city.HighwayJunctions.Count==84 && exits.Length==813 &&
+    city.HighwayJunctions.Count==84 && exits.Length==813 &&
     edges.Count(e=>e.Kind==freeway)==819 && edges.Count(e=>e.Kind==street)==344,"Expected LA after surface roads");
 
 HashSet<(int x,int y)> Ends() => net.Links().Where(r=>r.Kind==freeway)
@@ -113,7 +113,7 @@ var reload=Read().City;
 Check(ProjectStore.CityJson(reload)==json,"Reload changed the map");
 var final=HighwayPlan.Capture(reload,sites);
 Check(final.Exits.SequenceEqual(installed),"Ramp spacing, axis or placement rejected");
-var graph=BoulevardGraph.FromParcels(sites,reload.Traffic,final,reload.PerimeterRoads);
+var graph=RoadGraph.FromParcels(sites,final,reload.PerimeterRoads);
 var links=graph.Links;
 Check(links.All(l=>l.LengthMeters>0 && l.TimeSeconds>0 && l.CapacityPerHour>0),"Empty link");
 Check(links.Count(l=>l.Kind==RoadKind.Connector)==498 && links.Count(l=>l.Kind==RoadKind.Ramp)==2904,
@@ -127,8 +127,8 @@ HashSet<int> Reach(bool reverse,bool streetsOnly)
     var todo=new Queue<int>();
     if (streetsOnly)
     {
-        foreach (var g in graph.Gates)
-            foreach (var access in g.AccessNodes) todo.Enqueue(access);
+        foreach (var g in graph.AccessNodes)
+            foreach (var access in g) todo.Enqueue(access);
     }
     else todo.Enqueue(start);
     while (todo.TryDequeue(out int node))
@@ -142,10 +142,10 @@ var grid=Reach(false,true);
 grid.IntersectWith(Reach(true,true));
 var both=Reach(false,false);
 both.IntersectWith(Reach(true,false));
-Check(graph.Gates.Count(g=>g.AccessNodes.Any(both.Contains))==12721,"Lost mainland reachability");
+Check(graph.AccessNodes.Count(g=>g.Any(both.Contains))==12721,"Lost mainland reachability");
 foreach (var (x,y) in expected)
 {
-    var point=new TrafficNode(x,y);
+    var point=new RoadGraphNode(x,y);
     var up=links.Single(l=>l.Kind==RoadKind.Ramp && graph.Nodes[l.From]==point && grid.Contains(l.From));
     var down=links.Single(l=>l.Kind==RoadKind.Ramp && graph.Nodes[l.To]==point && grid.Contains(l.To));
     var exit=installed.Single(e=>e.X==x && e.Y==y);

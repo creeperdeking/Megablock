@@ -457,8 +457,8 @@ public sealed class RoadCrossSection
     public static RoadCrossSection TwoWay()
     {
         var road = new RoadCrossSection();
-        road.Insert(LaneWay.Toward, 0, SimConstants.LaneThicknessMeters);
-        road.Insert(LaneWay.Forward, 0, SimConstants.LaneThicknessMeters);
+        road.Insert(LaneWay.Toward, 0, EditorConstants.LaneThicknessMeters);
+        road.Insert(LaneWay.Forward, 0, EditorConstants.LaneThicknessMeters);
         return road;
     }
 }

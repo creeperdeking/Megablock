@@ -6,7 +6,7 @@ namespace Megablock;
 /// </summary>
 public readonly record struct RoadLine(int X0, int Y0, int X1, int Y1, float ThicknessMeters, string? DesignId = null)
 {
-    public float HalfWidthCells => ThicknessMeters / (2f * SimConstants.CellSizeMeters);
+    public float HalfWidthCells => ThicknessMeters / (2f * EditorConstants.CellSizeMeters);
 
     public RoadLine Ordered()
     {
@@ -61,7 +61,7 @@ public static class RoadGeometry
     public readonly record struct Joint(float X, float Y, float RadiusCells);
 
     public static float ThicknessMeters(int lanes) =>
-        lanes >= 2 ? SimConstants.TwoLaneThicknessMeters : SimConstants.LaneThicknessMeters;
+        lanes >= 2 ? EditorConstants.TwoLaneThicknessMeters : EditorConstants.LaneThicknessMeters;
 
     /// <summary>
     /// How far a cell center may sit from the road center and still be zoned.
@@ -71,7 +71,7 @@ public static class RoadGeometry
     public static float ZoneReachCells(RoadLine line)
     {
         var roundedHalf = MathF.Ceiling(line.HalfWidthCells - 0.001f);
-        return roundedHalf + SimConstants.ZoningDepth;
+        return roundedHalf + EditorConstants.ZoningDepth;
     }
 
     public static bool OnVertex(int x, int y, int width, int height) =>
@@ -292,7 +292,7 @@ public static class RoadGeometry
 
     /// <summary>Cells between outside connection points. 96 m at 3 m per cell.</summary>
     public static int ExternalConnectionCells { get; } =
-        Math.Max(1, (int)MathF.Round(SimConstants.ExternalConnectionMeters / SimConstants.CellSizeMeters));
+        Math.Max(1, (int)MathF.Round(EditorConstants.ExternalConnectionMeters / EditorConstants.CellSizeMeters));
 
     /// <summary>
     /// A cell corner on the block boundary where a road is allowed to meet the outside.
@@ -404,7 +404,7 @@ public static class RoadGeometry
             return false;
         if (x < 0f || y < 0f || x > width || y > height)
             return true;
-        var reach = SimConstants.TwoLaneThicknessMeters / (2f * SimConstants.CellSizeMeters);
+        var reach = EditorConstants.TwoLaneThicknessMeters / (2f * EditorConstants.CellSizeMeters);
         var inset = MathF.Min(MathF.Min(x, width - x), MathF.Min(y, height - y));
         return inset <= reach + 0.001f;
     }
@@ -434,20 +434,6 @@ public static class RoadGeometry
             if (seen.Add((x, y)))
                 marks.Add((x, y));
         }
-    }
-
-    public static double Capacity(IReadOnlyList<RoadLine> roads)
-    {
-        var sum = 0.0;
-        foreach (var road in roads)
-        {
-            if (!Basis(road, out var length, out _, out _, out _, out _))
-                continue;
-            var lanes = road.ThicknessMeters / SimConstants.LaneThicknessMeters;
-            sum += length * lanes * SimConstants.RoadVehiclesPerHourPerCell;
-        }
-
-        return sum;
     }
 
     public static void MarkZoneable(BlockTemplate template, bool[] zoning)

@@ -3,12 +3,7 @@
   "name": "LA Warehouse",
   "use": 5,
   "floors": 1,
-  "lotWidth": 0,
   "coverage": 0.5,
-  "dwellings": 8,
-  "dwellingM2": 90,
-  "perJob": 112,
-  "parkingPerHousehold": 1,
-  "parkingPerJob": 1,
-  "commercialM2PerParkingSpace": 50
+  "dwellings": 0,
+  "usableAreaM2": 720
 }

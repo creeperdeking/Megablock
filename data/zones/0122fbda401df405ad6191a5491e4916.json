@@ -3,12 +3,7 @@
   "name": "LA Walk-up",
   "use": 1,
   "floors": 2,
-  "lotWidth": 0,
   "coverage": 0.3,
   "dwellings": 6,
-  "dwellingM2": 74,
-  "perJob": 20,
-  "parkingPerHousehold": 1.1,
-  "parkingPerJob": 1,
-  "commercialM2PerParkingSpace": 50
+  "usableAreaM2": 444
 }

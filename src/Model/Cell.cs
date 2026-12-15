@@ -37,7 +37,7 @@ public readonly record struct Cell(CellKind Kind, byte Floors, BuildingUse Use)
 
     public static Cell Building(int floors, BuildingUse use)
     {
-        var clamped = Math.Clamp(floors, 1, SimConstants.MaxBuildingFloors);
+        var clamped = Math.Clamp(floors, 1, EditorConstants.MaxBuildingFloors);
         if (use == BuildingUse.None)
             use = BuildingUse.Residential;
         return new Cell(CellKind.Building, (byte)clamped, use);

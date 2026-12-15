@@ -205,18 +205,19 @@ public static class StampRules
         string stampId,
         int x,
         int y,
-        out string? error,
-        bool zoned = false)
+        out string? error)
     {
         if (!CanPlaceIntoCity(city, library, stampId, x, y, out error))
             return false;
 
         var stamp = library.Find(stampId)!;
-        if (city.Placements.Any(p => p.X == x && p.Y == y && p.TemplateId == stampId)) return true;
+        // Painting the same design in place leaves any imported counts intact.
+        if (city.Placements.Exists(p => p.X == x && p.Y == y && p.TemplateId == stampId))
+            return true;
+
         int before = city.Placements.Count;
         RemoveOverlapping(city, library, x, y, stamp.Width, stamp.Height);
-        var stock = BlockStock.Full(stamp.Stats,city.Year);
-        city.Placements.Add(new Placement(stampId,x,y) { Stock = zoned ? stock.SetShares(0,0,0,0) : stock });
+        city.Placements.Add(new Placement(stampId, x, y));
         if (city.Placements.Count <= before) city.PrunePerimeterRoads(library);
         return true;
     }
@@ -258,7 +259,6 @@ public static class StampRules
             var (otherWidth, otherHeight) = BlockSymmetry.OrientedSize(other.Width, other.Height, placement.Symmetry);
             if (Overlaps(x, y, width, height, placement.X, placement.Y, otherWidth, otherHeight))
             {
-                if (placement.Stock is { } stock) city.Displaced = city.Displaced.Removed(stock);
                 placements.RemoveAt(i);
             }
         }

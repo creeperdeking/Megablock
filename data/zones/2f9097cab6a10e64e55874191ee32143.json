@@ -3,12 +3,7 @@
   "name": "LA Ranch House",
   "use": 1,
   "floors": 1,
-  "lotWidth": 0,
   "coverage": 0.35,
   "dwellings": 1,
-  "dwellingM2": 145,
-  "perJob": 20,
-  "parkingPerHousehold": 1.75,
-  "parkingPerJob": 1,
-  "commercialM2PerParkingSpace": 50
+  "usableAreaM2": 145
 }

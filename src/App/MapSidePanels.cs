@@ -164,10 +164,9 @@ public partial class InfrastructurePanel : PanelContainer
         foreach (int lanes in new[] { 1, 2, 3 })
         {
             string name = lanes switch { 1 => "Local", 2 => "Standard", _ => "Major" };
-            string count = lanes == 1 ? "1 lane" : $"{lanes} lanes";
-            double capacity = lanes * IntersectionModel.SaturationFlowPerLane;
-            var option = UiKit.MakeButton($"{name}  ·  {count}\n{capacity:N0} veh/h each way", true, group);
-            option.TooltipText = $"{PerimeterRoad.Name(lanes)} · {count} each way. Capacity per direction before signal delays.";
+            string count = PerimeterRoad.LaneCount(lanes);
+            var option = UiKit.MakeButton($"{name}\n{count} each way", true, group);
+            option.TooltipText = $"{PerimeterRoad.Name(lanes)} · {count} each way.";
             option.CustomMinimumSize = new Vector2(0, 52);
             option.SizeFlagsHorizontal = SizeFlags.ExpandFill;
             option.FocusMode = FocusModeEnum.None;
@@ -811,20 +810,7 @@ public partial class BlockPalette : PanelContainer
         fit.Pressed += () => FitRequested?.Invoke();
         title.AddChild(fit);
         box.AddChild(title);
-        var placing = new OptionButton();
-        placing.AddItem("Zone only");
-        placing.AddItem("Place fully built");
-        _session.ZoneNewBlocks = true;
-        const string zoneHelp = "Faded blocks stay empty. Right-click clears the brush.";
-        var help = UiKit.Body(zoneHelp,true);
-        placing.ItemSelected += index =>
-        {
-            _session.ZoneNewBlocks = index==0;
-            help.Text = index==0 ? zoneHelp :
-                "Place all homes and jobs immediately. Right-click clears the brush.";
-        };
-        box.AddChild(placing);
-        box.AddChild(help);
+        box.AddChild(UiKit.Body("New blocks start undeveloped. Right-click clears the brush.", true));
 
         var brushRow = new HBoxContainer
         {

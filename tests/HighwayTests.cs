@@ -8,67 +8,40 @@ public sealed class HighwayTests
 
     private static EditorSession Corridor(bool fill = false)
     {
-        var city = new CityDocument(2048,2048) { Year=2020 };
+        var city = new CityDocument(2048, 2048);
         var s = new EditorSession(city);
         s.SetMode(EditorMode.City);
-        var homes = new BlockTemplate("home","Homes",256,256);
-        homes.ApplyStats(new(0,1000,0,0,Dwellings:400,DwellingsBySize:new HomeMix(120,130,150)));
-        var work = new BlockTemplate("job","Work",256,256);
-        work.ApplyStats(new(0,0,500,0,500));
-        s.Library.Add(homes);
-        s.Library.Add(work);
-        s.Library.Add(new BlockTemplate("empty","Empty",256,256));
-        city.Placements.Add(new("home",0,0));
-        city.Placements.Add(new("job",768,0));
+        s.Library.Add(new BlockTemplate("block", "Block", 256, 256));
+        city.Placements.Add(new("block", 0, 0));
+        city.Placements.Add(new("block", 768, 0));
         if (fill)
         {
-            city.Placements.Add(new("empty",256,0));
-            city.Placements.Add(new("empty",512,0));
+            city.Placements.Add(new("block",256,0));
+            city.Placements.Add(new("block",512,0));
         }
-        city.Traffic.ShoppingVisitsPercent = 0;
-        city.Traffic.BoulevardSpeedKmh = 50;
         return s;
     }
 
-    private static BoulevardGraph Graph(EditorSession s) =>
-        BoulevardGraph.FromParcels(MapParcels.CaptureParcels(s.City,s.Library),s.City.Traffic,s.ExitPlan());
-
-    private static double Travel(BoulevardGraph g,int from=0,int to=1) => g.TimeTo(g.Route(from,false),to);
+    private static RoadGraph Graph(EditorSession s) =>
+        RoadGraph.FromParcels(MapParcels.CaptureParcels(s.City,s.Library),s.ExitPlan());
 
     [Fact]
-    public void Access()
+    public void HighwayConnectsBothBlocksOnlyWithBothExits()
     {
         var s = Corridor();
-        Assert.True(s.City.Infrastructure.TryConnect(InfrastructureKind.Highway,0,128,1024,128));
-        Assert.True(double.IsPositiveInfinity(Travel(Graph(s))));
+        Assert.True(s.City.Infrastructure.TryConnect(InfrastructureKind.Highway, 0, 128, 1024, 128));
+        Assert.False(RoadChecks.CanReach(Graph(s)));
         Assert.True(s.ToggleHighwayExit(West));
+        Assert.False(RoadChecks.CanReach(Graph(s)));
         Assert.True(s.ToggleHighwayExit(East));
-        var g = Graph(s);
-        double expected = 2*g.Gates[0].ConnectorSeconds + 36 + 1536*3.6/110;
-        Assert.Equal(expected,Travel(g),6);
-        Assert.Equal(expected,Travel(g,1,0),6);
-        Assert.Empty(IntersectionModel.Build(g));
-        Assert.Equal(4,g.Links.Count(l => l.Kind==RoadKind.Ramp));
-        Assert.All(g.Links.Where(l => l.Kind==RoadKind.Ramp),r => Assert.Equal(1800,r.CapacityPerHour));
-        Assert.All(g.Links.Where(l => l.Kind==RoadKind.Highway),h =>
-        {
-            Assert.Equal(5400,h.CapacityPerHour);
-            Assert.Equal(3,h.Lanes);
-            Assert.Equal(110,3.6*h.LengthMeters/h.TimeSeconds,6);
-        });
+        var graph = Graph(s);
+        Assert.True(RoadChecks.CanReach(graph));
+        Assert.True(RoadChecks.CanReach(graph, 1, 0));
+        Assert.Equal(4, graph.Links.Count(link => link.Kind == RoadKind.Ramp));
+        Assert.All(graph.Links.Where(link => link.Kind == RoadKind.Highway),
+            link => Assert.Equal(HighwayLanes.Standard.Forward, link.Lanes));
         Assert.True(s.ToggleHighwayExit(East));
-    }
-
-    [Fact]
-    public void Bypass()
-    {
-        var s = Corridor(fill:true);
-        double baseline = Travel(Graph(s));
-        Assert.True(s.City.Infrastructure.TryConnect(InfrastructureKind.Highway,0,128,1024,128));
-        Assert.True(s.ToggleHighwayExit(West));
-        Assert.Equal(baseline,Travel(Graph(s)),6);
-        Assert.True(s.ToggleHighwayExit(East));
-        Assert.True(Travel(Graph(s))<baseline);
+        Assert.False(RoadChecks.CanReach(Graph(s)));
     }
 
     [Fact]
@@ -121,54 +94,51 @@ public sealed class HighwayTests
     public void Junction()
     {
         var s = Corridor();
-        s.City.Placements.Add(new("empty",384,768));
+        s.City.Placements.Add(new("block",384,768));
         var road = s.City.Infrastructure;
         road.TryConnect(InfrastructureKind.Highway,0,128,1024,128);
         road.TryConnect(InfrastructureKind.Highway,512,0,512,1024);
         Assert.True(s.ToggleHighwayExit(West));
         Assert.True(s.ToggleHighwayExit(East));
         Assert.True(s.ToggleHighwayExit(new(512,768,0,1)));
-        Assert.True(double.IsFinite(Travel(Graph(s))));
-        Assert.True(double.IsPositiveInfinity(Travel(Graph(s),0,2)));
+        Assert.True(RoadChecks.CanReach(Graph(s)));
+        Assert.False(RoadChecks.CanReach(Graph(s), 0, 2));
         Assert.True(s.SetHighwayJunction(512,128,HighwayJunctionKind.Connected));
-        Assert.True(double.IsFinite(Travel(Graph(s),0,2)));
-        Assert.Empty(IntersectionModel.Build(Graph(s)));
+        Assert.True(RoadChecks.CanReach(Graph(s), 0, 2));
     }
 
     [Fact]
     public void DirectionalInterchange()
     {
         var s = Corridor();
-        s.City.Placements[1] = new("job",384,768);
-        s.City.Placements.Add(new("empty",768,0));
+        s.City.Placements[1] = new("block",384,768);
+        s.City.Placements.Add(new("block",768,0));
         s.City.Infrastructure.TryConnect(InfrastructureKind.Highway,0,128,1024,128,new(5,4));
         s.City.Infrastructure.TryConnect(InfrastructureKind.Highway,512,0,512,1024);
         Assert.True(s.ToggleHighwayExit(West));
         Assert.True(s.ToggleHighwayExit(East));
         Assert.True(s.ToggleHighwayExit(new(512,768,0,1)));
         var baseline = Graph(s);
-        double through = Travel(baseline,0,2);
-        Assert.True(double.IsPositiveInfinity(Travel(baseline)));
+        Assert.True(RoadChecks.CanReach(baseline, 0, 2));
+        Assert.False(RoadChecks.CanReach(baseline));
         HighwayTurn south = new(4,2,2), west = new(2,4,1);
         Assert.True(s.SetHighwayTurns(512,128,[south]));
         var oneWay = Graph(s);
-        Assert.True(double.IsFinite(Travel(oneWay)));
-        Assert.True(double.IsPositiveInfinity(Travel(oneWay,1,0)));
-        Assert.Equal(through,Travel(oneWay,0,2),6);
+        Assert.True(RoadChecks.CanReach(oneWay));
+        Assert.False(RoadChecks.CanReach(oneWay, 1, 0));
+        Assert.True(RoadChecks.CanReach(oneWay, 0, 2));
         Assert.Single(oneWay.Links, l => l.Kind == RoadKind.Connector);
         Assert.True(s.SetHighwayTurns(512,128,[south,west]));
         var links = Graph(s).Links;
         var turns = Enumerable.Range(0,links.Length).Where(i=>links[i].Kind==RoadKind.Connector).ToArray();
         Assert.Equal(2,turns.Length);
-        int outbound = turns.Single(i=>links[i].Lanes==2);
-        Assert.Equal(3600,links[outbound].CapacityPerHour);
-        Assert.Equal(2,links[outbound].Lanes);
-        Assert.Equal(1800,links[links[outbound].Opposite].CapacityPerHour);
-        Assert.Equal(through,Travel(Graph(s),0,2),6);
+        int outbound = turns.Single(i => links[i].Lanes == south.Lanes);
+        Assert.Equal(west.Lanes, links[links[outbound].Opposite].Lanes);
+        Assert.True(RoadChecks.CanReach(Graph(s), 0, 2));
         Assert.True(s.TryUndo());
-        Assert.True(double.IsPositiveInfinity(Travel(Graph(s),1,0)));
+        Assert.False(RoadChecks.CanReach(Graph(s), 1, 0));
         Assert.True(s.TryRedo());
-        Assert.True(double.IsFinite(Travel(Graph(s),1,0)));
+        Assert.True(RoadChecks.CanReach(Graph(s), 1, 0));
         Assert.False(s.SetHighwayTurns(512,128,[south,south]));
         Assert.False(s.SetHighwayTurns(512,128,[new(0,4,2)]));
         Assert.False(s.SetHighwayTurns(512,128,[new(0,2,4)]));
@@ -223,21 +193,22 @@ public sealed class HighwayTests
     }
 
     [Fact]
-    public void SavedJunctionAndBend()
+    public void DirectionalJunctionAndBend()
     {
         var s = Corridor();
-        s.City.Placements.Add(new("empty",384,768));
+        s.City.Placements.Add(new("block",384,768));
         var road = s.City.Infrastructure;
         road.TryConnect(InfrastructureKind.Highway,0,128,1024,128);
         road.TryConnect(InfrastructureKind.Highway,512,0,512,1024);
-        s.City.HighwayJunctions.Add(new(512,128,HighwayJunctionKind.Connected));
+        Assert.True(s.SetHighwayJunction(512,128,HighwayJunctionKind.Connected));
         Assert.True(s.ToggleHighwayExit(West));
         Assert.True(s.ToggleHighwayExit(new(512,768,0,1)));
-        var old = Graph(s);
-        Assert.DoesNotContain(old.Links,l => l.Kind == RoadKind.Connector);
-        Assert.Equal(2*old.Gates[0].ConnectorSeconds + 36 + (256+640)*3*3.6/110,Travel(old,0,2),6);
+        var connected = Graph(s);
+        Assert.Contains(connected.Links, link => link.Kind == RoadKind.Connector);
+        Assert.True(RoadChecks.CanReach(connected, 0, 2));
+        Assert.True(RoadChecks.CanReach(connected, 2, 0));
         Assert.True(s.SetHighwayTurns(512,128,[new(4,2,2)]));
-        Assert.True(double.IsPositiveInfinity(Travel(Graph(s),2,0)));
+        Assert.False(RoadChecks.CanReach(Graph(s), 2, 0));
         s.UseAreaDelete();
         Assert.True(s.TryDeleteRun(512,384));
         Assert.DoesNotContain(s.City.HighwayJunctions,j=>j.Kind==HighwayJunctionKind.Connected);
@@ -245,14 +216,14 @@ public sealed class HighwayTests
         Assert.Single(Graph(s).Links,l => l.Kind==RoadKind.Connector);
 
         var bend = Corridor();
-        bend.City.Placements[1] = new("job",768,768);
+        bend.City.Placements[1] = new("block",768,768);
         bend.City.Infrastructure.TryConnect(InfrastructureKind.Highway,768,128,768,1024);
         bend.City.Infrastructure.TryConnect(InfrastructureKind.Highway,768,128,0,128);
         Assert.True(bend.ToggleHighwayExit(West with { Reverse=new(1800,3600) }));
         Assert.True(bend.ToggleHighwayExit(new(768,768,0,1,null,new(900,1800))));
         var g=Graph(bend);
-        Assert.True(double.IsFinite(Travel(g)));
-        Assert.Equal(Travel(g),Travel(g,1,0),6);
+        Assert.True(RoadChecks.CanReach(g));
+        Assert.True(RoadChecks.CanReach(g, 1, 0));
     }
 
     [Fact]
@@ -262,17 +233,14 @@ public sealed class HighwayTests
         s.City.Infrastructure.TryConnect(InfrastructureKind.Highway,1024,128,0,128,new(4,6));
         Assert.True(s.ToggleHighwayExit(West));
         Assert.True(s.ToggleHighwayExit(East));
-        var original=Graph(s);
-        Assert.True(s.SetHighwayExit(West with { Ramps=new(900,3600) }));
-        var graph=Graph(s);
-        Assert.Equal(Travel(original),Travel(graph),6);
-        var ramps=graph.Links.Where(l=>l.Kind==RoadKind.Ramp).ToArray();
-        Assert.Equal(4,ramps.Length);
-        Assert.Equal(900,ramps[0].CapacityPerHour);
-        Assert.Equal(1,ramps[0].Lanes);
-        Assert.Equal(3600,ramps[1].CapacityPerHour);
-        Assert.Equal(2,ramps[1].Lanes);
-        Assert.True(s.SetHighwayExit(West with { Ramps=new(900,3600),Reverse=new(3600,1800) }));
+        var profile = new RampPair(900, 3600);
+        Assert.True(s.SetHighwayExit(West with { Ramps = profile }));
+        Assert.Equal(profile, s.City.HighwayExits.Single(e => e.Site == West).Ramps);
+        var graph = Graph(s);
+        Assert.Equal(4, graph.Links.Count(link => link.Kind == RoadKind.Ramp));
+        Assert.True(RoadChecks.CanReach(graph));
+        Assert.True(RoadChecks.CanReach(graph, 1, 0));
+        Assert.True(s.SetHighwayExit(West with { Ramps=profile,Reverse=new(3600,1800) }));
         Assert.False(s.SetHighwayExit(East with { Ramps=new(999,900) }));
         var links=Graph(s).Links;
         Assert.Equal(6,links.Count(l=>l.Kind==RoadKind.Ramp));

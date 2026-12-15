@@ -370,11 +370,5 @@
       }
     ]
   },
-  "children": [],
-  "stats": {
-    "floorAreaM2": 0,
-    "populationCapacity": 0,
-    "jobs": 0,
-    "roadCapacityPerHour": 6346494.03125
-  }
+  "children": []
 }

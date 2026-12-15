@@ -27,7 +27,7 @@ EditorSession Load()
 var s=Load();
 var city=s.City;
 var network=city.Infrastructure;
-Check(city.Year==2019 && city.Placements.Count==12726 && city.PreviousTurn==null &&
+Check(city.Year==2019 && city.Placements.Count==12726 &&
     network.Edges.Count==819 && city.HighwayJunctions.Count==84 && city.HighwayExits.Count==813 &&
     city.PerimeterRoads.Count==0 && network.Edges.All(e=>e.Kind==InfrastructureKind.Highway),
     "Expected the LA opening after the local freeway exits stage");
@@ -36,7 +36,7 @@ Check(before==File.ReadAllText(source),"Opening changed on load");
 var originalNodes=network.Nodes.ToArray();
 var originalEdges=network.Edges.ToArray();
 var streets=new List<InfrastructureLink>();
-int step=SimConstants.InfrastructureCells;
+int step=EditorConstants.InfrastructureCells;
 double length=0;
 foreach (var line in File.ReadLines(input).Skip(1))
 {
@@ -49,7 +49,7 @@ foreach (var line in File.ReadLines(input).Skip(1))
     Check(error==null,$"{line}: {error}");
     Check(network.TryConnect(road.Kind,x,y,u,v,road.Lanes),"Could not place "+line);
     streets.Add(road);
-    length+=Math.Sqrt((double)(u-x)*(u-x)+(double)(v-y)*(v-y))*SimConstants.CellSizeMeters;
+    length+=Math.Sqrt((double)(u-x)*(u-x)+(double)(v-y)*(v-y))*EditorConstants.CellSizeMeters;
 }
 Check(streets.Count==342,"Incomplete route list");
 Check(network.Nodes.Take(originalNodes.Length).SequenceEqual(originalNodes) &&
@@ -66,7 +66,7 @@ Check(parcels.Length==12726,"Missing block gates");
 var plan=HighwayPlan.Capture(reload.City,parcels);
 Check(plan.Exits.SequenceEqual(city.HighwayExits),"Lost or changed a freeway exit");
 Check(plan.SurfaceRoads.All(r=>r.Lanes.HasValue && SurfaceRoad.Valid(r.Lanes.Value)),"Lost lane settings");
-var graph=BoulevardGraph.FromParcels(parcels,city.Traffic,plan,city.PerimeterRoads);
+var graph=RoadGraph.FromParcels(parcels,plan,city.PerimeterRoads);
 var links=graph.Links;
 Check(links.Count(l=>l.Kind==RoadKind.Ramp)==2854 && links.Count(l=>l.Kind==RoadKind.Connector)==498,
       "Changed ramps or interchange turns");
@@ -87,7 +87,7 @@ HashSet<int> Reach(bool reverse)
 }
 var both=Reach(false);
 both.IntersectWith(Reach(true));
-var missing=Enumerable.Range(0,parcels.Length).Where(i=>!graph.Gates[i].AccessNodes.Any(both.Contains)).ToArray();
+var missing=Enumerable.Range(0,parcels.Length).Where(i=>!graph.AccessNodes[i].Any(both.Contains)).ToArray();
 Console.WriteLine($"{streets.Count} strokes, {plan.SurfaceRoads.Length} sections, {length/1000:F3} km");
 Console.WriteLine($"{parcels.Length-missing.Length}/{parcels.Length} blocks have round-trip road access");
 foreach (int i in missing) Console.WriteLine($"Detached tile {parcels[i].X/256},{parcels[i].Y/256}");
@@ -96,5 +96,5 @@ Check(missing.Length==5 && missing.All(i=>parcels[i].X/256 is >=15 and <=20 &&
 var byPoint=both.Select(i=>graph.Nodes[i]).ToHashSet();
 Check(plan.SurfaceRoads.All(r=>byPoint.Contains(new(r.X0,r.Y0)) && byPoint.Contains(new(r.X1,r.Y1))),
       "Disconnected surface road");
-Console.WriteLine($"Offshore residents {missing.Sum(i=>parcels[i].Population):F2}, positions {missing.Sum(i=>parcels[i].Jobs):F2}");
+Console.WriteLine($"Offshore residents {missing.Sum(i=>reload.City.Placements[i].Source?.Residents):F2}, positions {missing.Sum(i=>reload.City.Placements[i].Source?.Jobs):F2}");
 Console.WriteLine("Validated staging only: "+Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(stage+"/city.json"))));

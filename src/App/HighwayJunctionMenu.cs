@@ -104,9 +104,8 @@ public partial class HighwayJunctionMenu : PanelContainer
             forward = HighwayTurn.Arrow(arm) + "  Forward";
             reverse = HighwayTurn.Arrow(HighwayTurn.Opposite(arm)) + "  Return";
         }
-        Hint("110 km/h   ·   Capacity per direction");
-        var choices = Enumerable.Range(2,6).Select(n =>
-            (n,$"{n} lanes   ·   {(n*IntersectionModel.SaturationFlowPerLane).ToString("N0",System.Globalization.CultureInfo.InvariantCulture)} veh/h")).ToArray();
+        Hint($"{HighwayPlan.SpeedKmh} km/h   ·   Lanes per direction");
+        var choices = Enumerable.Range(2, 6).Select(n => (n, $"{n} lanes")).ToArray();
         var a = Options(Row(),forward,profile.Forward,choices);
         var b = Options(Row(),reverse,profile.Reverse,choices);
         if (link == null) Hint("Shift-click a built highway to edit its lanes.");
@@ -159,8 +158,6 @@ public partial class HighwayJunctionMenu : PanelContainer
         Begin("Freeway interchange",x,y);
         int[] arms = HighwayTurn.Arms(Session.City.Infrastructure,x,y);
         var current = Session.City.HighwayJunctions.FirstOrDefault(j => j.X == x && j.Y == y);
-        bool legacy = current.Kind == HighwayJunctionKind.Connected && current.Turns == null;
-        if (legacy) Hint("Applying replaces the saved unrestricted turns.");
         Hint("Rows show the approach side on the map.\nColumns show the departure side.");
         var presets = Row();
         var grid = new GridContainer { Columns = arms.Length+1 };
@@ -179,7 +176,7 @@ public partial class HighwayJunctionMenu : PanelContainer
             var button = buttons[key];
             button.Text = lanes == 0 ? "Off" : lanes.ToString();
             button.AddThemeColorOverride("font_color",lanes == 0 ? UiKit.Muted : UiKit.Accent);
-            string description = lanes == 0 ? "Closed" : $"{lanes * IntersectionModel.SaturationFlowPerLane:N0} veh/h";
+            string description = lanes == 0 ? "Closed" : lanes == 1 ? "1 lane" : $"{lanes} lanes";
             button.TooltipText = $"From {HighwayTurn.Arrow(key.From)} to {HighwayTurn.Arrow(key.To)}   ·   {description}";
         }
         Cell("From / To");
@@ -194,7 +191,7 @@ public partial class HighwayJunctionMenu : PanelContainer
                 buttons[key] = ActionButton(grid,"",() => Set(key,(edits[key]+1)%4));
                 buttons[key].CustomMinimumSize = new Vector2(50,34);
                 buttons[key].SizeFlagsHorizontal = SizeFlags.ExpandFill;
-                Set(key,legacy ? 1 : Array.Find(current.Turns ?? [], t => t.From == from && t.To == to).Lanes);
+                Set(key, Array.Find(current.Turns ?? [], t => t.From == from && t.To == to).Lanes);
             }
         }
         for (int i=0;i<=3;i++)
@@ -204,7 +201,7 @@ public partial class HighwayJunctionMenu : PanelContainer
                 () => { foreach (var key in buttons.Keys) Set(key,lanes); });
             preset.SizeFlagsHorizontal=SizeFlags.ExpandFill;
         }
-        Hint("Click a turn to cycle lanes. 1,800 veh/h per lane.\nThrough traffic keeps its mainline capacity.");
+        Hint("Click a turn to change its lane count.\nThrough lanes continue straight.");
         Finish("Apply interchange",() => Session.SetHighwayTurns(x,y,edits.Where(e=>e.Value>0)
             .Select(e=>new HighwayTurn(e.Key.From,e.Key.To,e.Value)).ToArray()),anchor,bounds);
     }

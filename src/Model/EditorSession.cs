@@ -32,7 +32,7 @@ public readonly record struct MeasureSegment(int X0, int Y0, int X1, int Y1)
         {
             var dx = X1 - X0;
             var dy = Y1 - Y0;
-            return MathF.Sqrt(dx * dx + dy * dy) * SimConstants.CellSizeMeters;
+            return MathF.Sqrt(dx * dx + dy * dy) * EditorConstants.CellSizeMeters;
         }
     }
 
@@ -72,45 +72,6 @@ public sealed class EditorSession
         UseSelect();
     }
     public CityDocument City { get; private set; }
-    public bool ZoneNewBlocks { get; set; }
-
-    public void SetStock(Guid id, double builtHousing, double occupied, double workplaces, double active,
-        QualificationMix? skills = null)
-    {
-        int i = City.Placements.FindIndex(p => p.Stock?.Id == id);
-        if (i < 0) throw new InvalidOperationException("Block no longer present.");
-        var p = City.Placements[i];
-        var next = p.Stock!.SetShares(builtHousing, occupied, workplaces, active);
-        // Existing non-workers stay non-workers. Only newly added residents
-        // contribute new workers at the current city participation rate.
-        if (p.Stock.Labour is { } local && next.Residents > p.Stock.Residents)
-        {
-            double percent = City.Traffic.EmployedResidentPercent;
-            double cityShare = Math.Clamp(percent,0,100)/100;
-            double count = p.Stock.Residents * (percent == local.CityPercent ? local.Share : cityShare)
-                + (next.Residents-p.Stock.Residents)*cityShare;
-            Levels? remaining = null;
-            if (percent == local.CityPercent && local.Remaining is { } kept && count>0)
-            {
-                var entrants = QualificationPlan.For(next with { Labour=null },City.Year,
-                    PopulationStructure.Seed(City.Year),percent);
-                remaining = (kept*(p.Stock.Residents*local.Share) +
-                    entrants.Workers*((next.Residents-p.Stock.Residents)*cityShare)).Shares();
-            }
-            next = next with { Labour = new LocalLabour(Math.Clamp(count/next.Residents,0,1),percent,remaining) };
-        }
-        if (skills is { } mix)
-        {
-            if (!mix.Valid()) throw new ArgumentOutOfRangeException(nameof(skills));
-            if (mix!=next.Skills && next.Labour is { } labour)
-                next = next with { Labour = labour with { Remaining=null } };
-            next = next with { Skills = mix };
-        }
-        NoteEdit();
-        City.Placements[i] = p with { Stock = next };
-        CommitEdit();
-        Changed?.Invoke(new SessionNotice(false, true, true, false));
-    }
 
     /// <summary>Swaps the open city. Block templates stay. Undo of the previous city is dropped.</summary>
     public void AdoptCity(CityDocument city, bool refreshLibrary = false)
@@ -150,9 +111,9 @@ public sealed class EditorSession
     public float PlacingThickness { get; private set; }
     public float RoadThicknessMeters => Tool switch
     {
-        PaintTool.RoadTwo => SimConstants.TwoLaneThicknessMeters,
+        PaintTool.RoadTwo => EditorConstants.TwoLaneThicknessMeters,
         PaintTool.Road when PlacingThickness > 0f => PlacingThickness,
-        _ => SimConstants.LaneThicknessMeters,
+        _ => EditorConstants.LaneThicknessMeters,
     };
     public string? StampTemplateId { get; private set; }
     public StampBrushShape Brush { get; private set; } = StampBrushShape.Square;
@@ -195,8 +156,6 @@ public sealed class EditorSession
     public BuildingUse BuildingUse { get; set; } = BuildingUse.Residential;
     public string? PlacingBlockZoneId { get; private set; }
     public string? PlacingBlockZoneName { get; private set; }
-    public float PlacingBlockPeoplePerSquareMeter { get; private set; }
-    public float PlacingBlockJobsPerSquareMeter { get; private set; }
     public string Status { get; private set; } = "Paint roads and buildings.";
     public bool StrokeMutated { get; private set; }
 
@@ -285,7 +244,7 @@ public sealed class EditorSession
 
     public BlockTemplate CreateTemplate(string name, int size)
     {
-        if (size < SimConstants.MinTemplateSize || size > SimConstants.MaxTemplateSize
+        if (size < EditorConstants.MinTemplateSize || size > EditorConstants.MaxTemplateSize
             || !System.Numerics.BitOperations.IsPow2(size))
             throw new ArgumentOutOfRangeException(nameof(size), "Block size must be a supported power of two.");
 
@@ -658,7 +617,7 @@ public sealed class EditorSession
         edges[i] = edge with { Lanes = lanes };
         PerimeterRoad.Store(City.PerimeterRoads, edges);
         CommitEdit();
-        Status = $"{PerimeterRoad.Name(lanes)} • {lanes * IntersectionModel.SaturationFlowPerLane:N0} veh/h each way before signals.";
+        Status = $"{PerimeterRoad.Name(lanes)} · {PerimeterRoad.LaneCount(lanes)} each way.";
         Changed?.Invoke(new SessionNotice(false, false, true, true));
         return true;
     }
@@ -671,7 +630,7 @@ public sealed class EditorSession
         CommitEdit();
         if (changed)
         {
-            Status=$"Surface road · {DrawingStreetLanes*IntersectionModel.SaturationFlowPerLane:N0} veh/h each way before signals.";
+            Status = $"Surface road · {PerimeterRoad.LaneCount(DrawingStreetLanes)} each way.";
             Changed?.Invoke(new SessionNotice(false,false,true,true));
         }
         return changed;
@@ -709,12 +668,6 @@ public sealed class EditorSession
     public bool SetHighwayExit(HighwayExit site, bool remove = false)
     {
         if (Mode != EditorMode.City || !site.Valid) return false;
-        if (!remove && site.Reverse.HasValue && City.HighwayJunctions.Any(j =>
-            j.X == site.X && j.Y == site.Y && j.Kind == HighwayJunctionKind.Connected && j.Turns == null))
-        {
-            SetStatus("Choose turn lanes on this saved interchange before separating its boulevard ramps.");
-            return false;
-        }
         int index = City.HighwayExits.FindIndex(e => e.Site == site.Site);
         if (index < 0 && (remove || !ExitPlan().Available(site)))
         {
@@ -893,7 +846,7 @@ public sealed class EditorSession
 
     public bool TryHydroFootprint(float x, float y, out int originX, out int originY)
     {
-        var step = SimConstants.InfrastructureCells;
+        var step = EditorConstants.InfrastructureCells;
         originX = (int)MathF.Floor(x / step) * step;
         originY = (int)MathF.Floor(y / step) * step;
         if (originX < 0 || originY < 0 || originX + step > City.Width || originY + step > City.Height)
@@ -909,12 +862,12 @@ public sealed class EditorSession
 
     private bool BlockHasRiver(int originX, int originY)
     {
-        if (City.Width != SimConstants.DefaultCitySize || City.Height != SimConstants.DefaultCitySize)
+        if (City.Width != EditorConstants.DefaultCitySize || City.Height != EditorConstants.DefaultCitySize)
             return true;
         return RiverCourse.CrossesBlock(
-            originX / SimConstants.BlockCells,
-            originY / SimConstants.BlockCells,
-            SimConstants.MapBlocks);
+            originX / EditorConstants.BlockCells,
+            originY / EditorConstants.BlockCells,
+            EditorConstants.MapBlocks);
     }
 
     public bool TryHydroAt(float x, float y, out HydroPlant plant)
@@ -964,7 +917,7 @@ public sealed class EditorSession
 
         if (!TryHydroFootprint(x, y, out var originX, out var originY))
         {
-            var step = SimConstants.InfrastructureCells;
+            var step = EditorConstants.InfrastructureCells;
             var cellX = (int)MathF.Floor(x / step) * step;
             var cellY = (int)MathF.Floor(y / step) * step;
             var onMap = cellX >= 0 && cellY >= 0 && cellX + step <= City.Width && cellY + step <= City.Height;
@@ -1330,7 +1283,7 @@ public sealed class EditorSession
                     length += MathF.Sqrt(MathF.Pow(hitChain[index].X - hitChain[index - 1].X, 2) + MathF.Pow(hitChain[index].Y - hitChain[index - 1].Y, 2));
             }
 
-            lines = [$"Length {FormatLength(length * SimConstants.CellSizeMeters)}"];
+            lines = [$"Length {FormatLength(length * EditorConstants.CellSizeMeters)}"];
             return true;
         }
 
@@ -1354,12 +1307,12 @@ public sealed class EditorSession
         damFrom = -1;
         damTo = -1;
         damName = null;
-        var meters = MathF.Sqrt(MathF.Pow(stroke.X1 - stroke.X0, 2) + MathF.Pow(stroke.Y1 - stroke.Y0, 2)) * SimConstants.CellSizeMeters;
+        var meters = MathF.Sqrt(MathF.Pow(stroke.X1 - stroke.X0, 2) + MathF.Pow(stroke.Y1 - stroke.Y0, 2)) * EditorConstants.CellSizeMeters;
         if (stroke.Kind == InfrastructureKind.SurfaceRoad && TryEdge(stroke, out var street))
         {
             int lanes=(street.Lanes ?? SurfaceRoad.Default).Forward;
-            lines=[$"{FormatLength(meters)}  ·  {City.Traffic.BoulevardSpeedKmh} km/h",
-                $"{lanes} lanes each way  ·  {lanes*IntersectionModel.SaturationFlowPerLane:N0} veh/h before signals"];
+            lines=[$"{FormatLength(meters)}  ·  {EditorDefaults.Roads.BoulevardSpeedKmh} km/h",
+                $"{PerimeterRoad.LaneCount(lanes)} each way"];
             return true;
         }
         if (stroke.Kind == InfrastructureKind.Highway && TryEdge(stroke, out var highway))
@@ -1367,7 +1320,7 @@ public sealed class EditorSession
             var profile = highway.Lanes ?? HighwayLanes.Standard;
             int arm = HighwayTurn.Arm(stroke.X1-stroke.X0,stroke.Y1-stroke.Y0);
             string Capacity(int heading,int n) =>
-                $"{HighwayTurn.Arrow(heading)}  {n} lanes  ·  {n*IntersectionModel.SaturationFlowPerLane:N0} veh/h";
+                $"{HighwayTurn.Arrow(heading)}  {n} lanes";
             lines = [$"{FormatLength(meters)}  ·  {HighwayPlan.SpeedKmh} km/h",
                 Capacity(arm,profile.Forward),Capacity(HighwayTurn.Opposite(arm),profile.Reverse)];
             return true;
@@ -1420,7 +1373,7 @@ public sealed class EditorSession
 
     /// <summary>The regional map is the city that carries the river graph.</summary>
     public bool MapShowsRivers =>
-        City.Width == SimConstants.DefaultCitySize && City.Height == SimConstants.DefaultCitySize;
+        City.Width == EditorConstants.DefaultCitySize && City.Height == EditorConstants.DefaultCitySize;
 
     /// <summary>Mean annual flow of the rivers the dam line crosses. Coordinates are cells.</summary>
     public bool TryDamRiverFlow(float x0, float y0, float x1, float y1, out float litersPerSecond, out int rivers)
@@ -1897,9 +1850,9 @@ public sealed class EditorSession
     {
         cornerX = 0;
         cornerY = 0;
-        if (City.Width < SimConstants.InfrastructureCells || City.Height < SimConstants.InfrastructureCells)
+        if (City.Width < EditorConstants.InfrastructureCells || City.Height < EditorConstants.InfrastructureCells)
             return false;
-        var step = SimConstants.InfrastructureCells;
+        var step = EditorConstants.InfrastructureCells;
         var blockX = Math.Clamp((int)Math.Round(x / (double)step), 0, City.Width / step);
         var blockY = Math.Clamp((int)Math.Round(y / (double)step), 0, City.Height / step);
         cornerX = blockX * step;
@@ -1909,7 +1862,7 @@ public sealed class EditorSession
 
     private static (int X, int Y) ProjectBlocks(int originX, int originY, int targetX, int targetY)
     {
-        var step = SimConstants.InfrastructureCells;
+        var step = EditorConstants.InfrastructureCells;
         var projected = RoadStroke.Project(originX / step, originY / step, targetX / step, targetY / step);
         return (projected.X * step, projected.Y * step);
     }
@@ -1920,10 +1873,8 @@ public sealed class EditorSession
         Library.ZoneDesigns[zone.Id] = zone.Design;
         PlacingBlockZoneId = zone.Id;
         PlacingBlockZoneName = zone.Name;
-        PlacingBlockPeoplePerSquareMeter = zone.Design.PeoplePerSquareMeter;
-        PlacingBlockJobsPerSquareMeter = zone.Design.JobsPerSquareMeter;
         BuildingUse = zone.Design.Use;
-        BuildingFloors = (byte)Math.Clamp(zone.Design.MaxFloors, 1, SimConstants.MaxBuildingFloors);
+        BuildingFloors = (byte)Math.Clamp(zone.Design.MaxFloors, 1, EditorConstants.MaxBuildingFloors);
         if (Tool == PaintTool.Building)
         {
             Status = $"Place {zone.Name}. Click inside the area a road can zone.";
@@ -1934,10 +1885,10 @@ public sealed class EditorSession
         SetTool(PaintTool.Building);
     }
 
-    /// <summary>Rewrites placed zones from the saved designs, then recounts block population.</summary>
-    public void RefreshZonePopulation(IReadOnlyList<SavedZone> zones)
+    /// <summary>Rewrites placed zones from the saved designs, then updates the design totals.</summary>
+    public void RefreshZoneDesigns(IReadOnlyList<SavedZone> zones)
     {
-        if (!ZonePopulation.Apply(Library, zones))
+        if (!Library.UpdateZones(zones))
             return;
         TemplateMath.RecomputeAll(Library);
         Changed?.Invoke(new SessionNotice(false, false, true, false));
@@ -2093,7 +2044,7 @@ public sealed class EditorSession
     {
         originX = 0;
         originY = 0;
-        var step = SimConstants.BlockCells;
+        var step = EditorConstants.BlockCells;
         if (Mode != EditorMode.City || step <= 0 || City.Width < step || City.Height < step)
             return false;
         if (x < 0 || y < 0 || x >= City.Width || y >= City.Height)
@@ -2955,7 +2906,6 @@ public sealed class EditorSession
 
         City.Placements.Clear();
         City.Placements.AddRange(memento.City);
-        City.Displaced = memento.Displaced;
         City.Zones.Clear();
         City.Zones.AddRange(memento.Zones);
         City.Infrastructure.Restore(memento.InfrastructureNodes, memento.InfrastructureEdges);
@@ -3030,7 +2980,7 @@ public sealed class EditorSession
             return;
         if (!BlockSymmetry.Applies(Editing))
         {
-            Editing.AddZoneMark(x, y, BuildingUse, BuildingFloors, PlacingBlockZoneId, PlacingBlockPeoplePerSquareMeter, PlacingBlockJobsPerSquareMeter);
+            Editing.AddZoneMark(x, y, BuildingUse, BuildingFloors, PlacingBlockZoneId);
             return;
         }
 
@@ -3043,7 +2993,7 @@ public sealed class EditorSession
             if (index < 0 || !seen.Add(index))
                 continue;
             var sample = layout.Faces[index].Sample;
-            Editing.AddZoneMark(sample.X, sample.Y, BuildingUse, BuildingFloors, PlacingBlockZoneId, PlacingBlockPeoplePerSquareMeter, PlacingBlockJobsPerSquareMeter);
+            Editing.AddZoneMark(sample.X, sample.Y, BuildingUse, BuildingFloors, PlacingBlockZoneId);
         }
     }
 
@@ -3270,7 +3220,7 @@ public sealed class EditorSession
     private bool StampOntoCity(int x, int y)
     {
         NoteEdit();
-        if (!StampRules.TryPlaceIntoCity(City, Library, StampTemplateId!, x, y, out var error,ZoneNewBlocks))
+        if (!StampRules.TryPlaceIntoCity(City, Library, StampTemplateId!, x, y, out var error))
         {
             CommitEdit();
             SetStatus(error ?? "Can't place that block there.");
@@ -3291,7 +3241,7 @@ public sealed class EditorSession
         string? error = null;
         foreach (var cell in _brushCells)
         {
-            if (StampRules.TryPlaceIntoCity(City, Library, StampTemplateId!, cell.X, cell.Y, out error,ZoneNewBlocks))
+            if (StampRules.TryPlaceIntoCity(City, Library, StampTemplateId!, cell.X, cell.Y, out error))
                 placed++;
         }
 

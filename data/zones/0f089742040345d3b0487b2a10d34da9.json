@@ -3,10 +3,7 @@
   "name": "Single family",
   "use": 1,
   "floors": 1,
-  "lotWidth": 0,
   "coverage": 0.4,
-  "households": 1,
-  "people": 3,
-  "perPerson": 53,
-  "perJob": 20
+  "dwellings": 1,
+  "usableAreaM2": 159
 }

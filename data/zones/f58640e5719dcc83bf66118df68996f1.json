@@ -3,12 +3,7 @@
   "name": "LA Duplex",
   "use": 1,
   "floors": 2,
-  "lotWidth": 0,
   "coverage": 0.25,
   "dwellings": 2,
-  "dwellingM2": 102,
-  "perJob": 20,
-  "parkingPerHousehold": 1.25,
-  "parkingPerJob": 1,
-  "commercialM2PerParkingSpace": 50
+  "usableAreaM2": 204
 }

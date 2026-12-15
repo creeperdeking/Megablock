@@ -1,9 +1,9 @@
 namespace Megablock;
 
 /// <summary>
-/// Physical constants for the statistical city. People are floor area, not agents.
+/// Grid dimensions and limits for the city editor.
 /// </summary>
-public static class SimConstants
+public static class EditorConstants
 {
     public const float CellSizeMeters = 3f;
     /// <summary>Metres between the points where a block road may meet the outside. 96 / 3 m = 32 cells.</summary>
@@ -16,9 +16,6 @@ public static class SimConstants
     public const int MapBlocks = 256;
     public const float LaneThicknessMeters = 3f;
     public const float TwoLaneThicknessMeters = 6f;
-    public const float SquareMetersPerResident = 30f;
-    public const float SquareMetersPerJob = 20f;
-    public const float RoadVehiclesPerHourPerCell = 800f;
     /// <summary>Zoneable cells past the road, after its half-width is rounded up to a whole cell.</summary>
     public const int ZoningDepth = 16;
     public const int MinTemplateSize = 128;

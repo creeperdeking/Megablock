@@ -8,7 +8,7 @@ public readonly record struct ZoneSurface(double NodeAreaM2, double RealAreaM2, 
 {
     public static ZoneSurface Measure(ZoneFace face, RoadNetwork network)
     {
-        var cell = SimConstants.CellSizeMeters;
+        var cell = EditorConstants.CellSizeMeters;
         var lines = network.ToLines();
         var roads = new HashSet<int>();
         var intersections = new HashSet<int>();

@@ -33,9 +33,8 @@ public static class EditorTab
     public const int Block = 1;
     public const int Road = 2;
     public const int Zone = 3;
-    public const int CitySimulation = 4;
 
-    public static bool ShowsCity(int tab) => tab is Map or CitySimulation;
+    public static bool ShowsCity(int tab) => tab == Map;
 }
 
 public readonly record struct EditorView(int Tab, float? MapX, float? MapY, float? MapZoom, int Layers = -1)
@@ -60,9 +59,7 @@ public sealed class LoadResult
 
 public static partial class ProjectStore
 {
-    private const int CityVersion = 2;
-    // Older saves without a year used the original starting date.
-    private const int LegacyStartYear = 1866;
+    private const int CityVersion = 3;
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,
@@ -74,7 +71,6 @@ public static partial class ProjectStore
 
     public static void Save(EditorSession session, string dataDirectory)
     {
-        session.City.Reconcile(session.Library);
         var templatesDirectory = Path.Combine(dataDirectory, "templates");
         Directory.CreateDirectory(templatesDirectory);
 
@@ -114,10 +110,6 @@ public static partial class ProjectStore
         var cityDto = new CityDto
         {
             Version = CityVersion,
-            Displaced = city.Displaced,
-            LastTurn = city.LastTurn,
-            Expectations = city.Expectations,
-            PreviousTurn = city.PreviousTurn,
             Width = city.Width,
             Height = city.Height,
             Year = city.Year,
@@ -146,7 +138,6 @@ public static partial class ProjectStore
                     Y = vertex.Y,
                     Chain = vertex.Chain,
                 }).ToArray(),
-            Traffic = WriteTraffic(city.Traffic),
             PerimeterRoads = city.PerimeterRoads.Count == 0 ? null
                 : JsonSerializer.SerializeToElement(city.PerimeterRoads, JsonOptions),
             Infrastructure = WriteInfrastructure(city.Infrastructure, city.HighwayJunctions, city.HighwayExits) is { } graph
@@ -224,7 +215,7 @@ public static partial class ProjectStore
         var createdDefault = !File.Exists(cityPath);
         if (!File.Exists(cityPath))
         {
-            city = new CityDocument(SimConstants.DefaultCitySize, SimConstants.DefaultCitySize);
+            city = new CityDocument(EditorConstants.DefaultCitySize, EditorConstants.DefaultCitySize);
         }
         else
         {
@@ -237,14 +228,14 @@ public static partial class ProjectStore
                 var backup = cityPath + ".invalid";
                 File.Copy(cityPath, backup, overwrite: true);
                 warnings.Add($"City file could not be read ({ex.Message}). A new city was started.");
-                city = new CityDocument(SimConstants.DefaultCitySize, SimConstants.DefaultCitySize);
+                city = new CityDocument(EditorConstants.DefaultCitySize, EditorConstants.DefaultCitySize);
                 createdDefault = true;
             }
         }
 
         if (library.Count == 0)
         {
-            const int size = SimConstants.DefaultTemplateSize;
+            const int size = EditorConstants.DefaultTemplateSize;
             library.Add(new BlockTemplate(Guid.NewGuid().ToString("N"), "Block", size, size));
             createdDefault = true;
         }
@@ -253,7 +244,7 @@ public static partial class ProjectStore
         var roadsDirectory = Path.Combine(dataDirectory, "roads");
         if (Directory.Exists(roadsDirectory)) library.UpdateRoads(RoadStore.ReadAll(roadsDirectory));
         if (Directory.Exists(zoneDirectory))
-            ZonePopulation.Apply(library, ZoneStore.ReadAll(zoneDirectory));
+            library.UpdateZones(ZoneStore.ReadAll(zoneDirectory));
         warnings.AddRange(TemplateMath.Normalize(library));
         DropInvalidCityPlacements(city, library, warnings);
         ApplyHalfBlockAltitudes(city, dataDirectory);
@@ -288,7 +279,7 @@ public static partial class ProjectStore
         CityDocument city;
         if (!File.Exists(cityPath))
         {
-            city = new CityDocument(SimConstants.DefaultCitySize, SimConstants.DefaultCitySize);
+            city = new CityDocument(EditorConstants.DefaultCitySize, EditorConstants.DefaultCitySize);
         }
         else
         {
@@ -300,7 +291,7 @@ public static partial class ProjectStore
             {
                 File.Copy(cityPath, cityPath + ".invalid", overwrite: true);
                 warnings.Add($"City file could not be read ({ex.Message}). A new city was started.");
-                city = new CityDocument(SimConstants.DefaultCitySize, SimConstants.DefaultCitySize);
+                city = new CityDocument(EditorConstants.DefaultCitySize, EditorConstants.DefaultCitySize);
             }
         }
 
@@ -311,7 +302,7 @@ public static partial class ProjectStore
 
     public static void WriteEmptyCity(string path, int width, int height)
     {
-        if (width < 1 || height < 1 || width > SimConstants.MaxCitySize || height > SimConstants.MaxCitySize)
+        if (width < 1 || height < 1 || width > EditorConstants.MaxCitySize || height > EditorConstants.MaxCitySize)
             throw new ArgumentOutOfRangeException(nameof(width), "City size is out of range.");
         var directory = Path.GetDirectoryName(path);
         if (!string.IsNullOrEmpty(directory))
@@ -347,7 +338,6 @@ public static partial class ProjectStore
 
     private static void DropInvalidCityPlacements(CityDocument city, TemplateLibrary library, List<string> warnings)
     {
-        city.Reconcile(library);
         var kept = new List<Placement>();
         foreach (var placement in city.Placements)
         {
@@ -355,14 +345,12 @@ public static partial class ProjectStore
             if (template == null)
             {
                 warnings.Add("Removed a city placement that pointed at a missing block.");
-                if (placement.Stock is { } missing) city.Displaced = city.Displaced.Removed(missing);
                 continue;
             }
 
             if (!StampRules.Fits(city.Width, city.Height, placement.X, placement.Y, template.Width, template.Height))
             {
                 warnings.Add("Removed a city placement that did not fit.");
-                if (placement.Stock is { } outside) city.Displaced = city.Displaced.Removed(outside);
                 continue;
             }
 
@@ -380,7 +368,6 @@ public static partial class ProjectStore
             if (overlaps)
             {
                 warnings.Add("Removed an overlapping city placement.");
-                if (placement.Stock is { } overlap) city.Displaced = city.Displaced.Removed(overlap);
                 continue;
             }
 
@@ -405,12 +392,12 @@ public static partial class ProjectStore
 
     private static BlockTemplate FromDto(TemplateDto dto)
     {
-        if (dto.Version > SimConstants.DocumentVersion)
+        if (dto.Version > EditorConstants.DocumentVersion)
             throw new InvalidDataException($"Block file version {dto.Version} is newer than this editor.");
         if (string.IsNullOrWhiteSpace(dto.Id))
             throw new InvalidDataException("Block file is missing an id.");
         SafeFileName(dto.Id);
-        if (dto.Width < 1 || dto.Height < 1 || dto.Width > SimConstants.MaxTemplateSize || dto.Height > SimConstants.MaxTemplateSize)
+        if (dto.Width < 1 || dto.Height < 1 || dto.Width > EditorConstants.MaxTemplateSize || dto.Height > EditorConstants.MaxTemplateSize)
             throw new InvalidDataException("Block size is out of range.");
         if (dto.Cells == null || dto.Cells.Length != dto.Width * dto.Height)
             throw new InvalidDataException("Block cell count does not match its size.");
@@ -431,23 +418,16 @@ public static partial class ProjectStore
                 zone.X,
                 zone.Y,
                 (BuildingUse)zone.Use,
-                (byte)Math.Clamp(zone.Floors, 1, SimConstants.MaxBuildingFloors),
-                string.IsNullOrWhiteSpace(zone.ZoneId) ? null : zone.ZoneId,
-                zone.PeoplePerSquareMeter is float rate && float.IsFinite(rate) && rate > 0f ? rate : 0f,
-                zone.JobsPerSquareMeter is float jobs && float.IsFinite(jobs) && jobs > 0f ? jobs : 0f))
+                (byte)Math.Clamp(zone.Floors, 1, EditorConstants.MaxBuildingFloors),
+                string.IsNullOrWhiteSpace(zone.ZoneId) ? null : zone.ZoneId))
             .ToArray();
         var surveys = (dto.Surveys ?? Array.Empty<SurveyDto>())
             .Select(line => new SurveyLine(line.X0, line.Y0, line.X1, line.Y1))
             .ToArray();
-        var hasNetwork = dto.Network?.Nodes != null && dto.Network.Edges != null;
-        var roads = hasNetwork
-            ? null
-            : (dto.Roads ?? Array.Empty<RoadDto>())
-                .Select(road => new RoadLine(road.X0, road.Y0, road.X1, road.Y1, road.Thickness, string.IsNullOrWhiteSpace(road.Design) ? null : road.Design))
-                .ToArray();
-        template.LoadContents(cells, children, roads, zones, surveys);
-        if (hasNetwork)
-            template.LoadNetwork(ReadNetwork(dto.Network!, dto.Width, dto.Height));
+        if (dto.Network?.Nodes == null || dto.Network.Edges == null)
+            throw new InvalidDataException("Block file is missing its road network.");
+        template.LoadContents(cells, children, zones: zones, surveys: surveys);
+        template.LoadNetwork(ReadNetwork(dto.Network, dto.Width, dto.Height));
         template.Mirror = MirrorMode.Four;
         var spacingX = dto.RulerSpacing == 0 ? BlockTemplate.DefaultRulerSpacing : dto.RulerSpacing;
         var spacingY = dto.RulerSpacingY == 0 ? spacingX : dto.RulerSpacingY;
@@ -462,15 +442,11 @@ public static partial class ProjectStore
     {
         var dto = JsonSerializer.Deserialize<CityDto>(json, JsonOptions)
             ?? throw new InvalidDataException("City file is empty.");
-        if (dto.Version > CityVersion)
-            throw new InvalidDataException($"City file version {dto.Version} is newer than this editor.");
+        if (dto.Version != CityVersion)
+            throw new InvalidDataException($"Expected city file version {CityVersion}, found {dto.Version}.");
         var city = new CityDocument(dto.Width, dto.Height)
         {
-            Year = dto.Year == 0 ? LegacyStartYear : dto.Year,
-            Displaced = dto.Displaced,
-            LastTurn = dto.LastTurn,
-            Expectations = dto.Expectations,
-            PreviousTurn = dto.PreviousTurn,
+            Year = dto.Year == 0 ? CityDocument.StartYear : dto.Year,
         };
         foreach (var placement in dto.Placements ?? Array.Empty<PlacementDto>())
         {
@@ -481,7 +457,7 @@ public static partial class ProjectStore
             }
 
             city.Placements.Add(new Placement(placement.TemplateId, placement.X, placement.Y, placement.Symmetry ?? 0)
-                { Stock = placement.Stock });
+                { Source = placement.Source });
         }
 
         if (dto.PerimeterRoads is { } roads)
@@ -515,7 +491,7 @@ public static partial class ProjectStore
             city.Zones.Add(new CityZone(zone.ZoneId, zone.X, zone.Y, zone.CellsWide, zone.CellsHigh, (BuildingUse)zone.Use));
         }
 
-        var step = SimConstants.InfrastructureCells;
+        var step = EditorConstants.InfrastructureCells;
         foreach (var plant in dto.HydroPlants ?? Array.Empty<HydroPlantDto>())
         {
             if (plant.X < 0 || plant.Y < 0 || plant.X + step > city.Width || plant.Y + step > city.Height)
@@ -538,7 +514,6 @@ public static partial class ProjectStore
             city.HydroConduits.Add(new HydroVertex(vertex.PlantX, vertex.PlantY, vertex.X, vertex.Y, Math.Max(0, vertex.Chain)));
         }
 
-        ReadTraffic(dto.Traffic, city.Traffic);
 
         if (dto.Infrastructure is { } infrastructure)
             ReadInfrastructure(infrastructure, city, warnings);
@@ -587,7 +562,7 @@ public static partial class ProjectStore
             return;
         }
 
-        if (step != SimConstants.InfrastructureCells
+        if (step != EditorConstants.InfrastructureCells
             || columns < 1
             || rows < 1
             || columns != city.Width / step + 1
@@ -620,8 +595,8 @@ public static partial class ProjectStore
         var path = Path.Combine(dataDirectory, "terrain", "elevation-half.bin");
         if (!File.Exists(path))
             return null;
-        var step = SimConstants.InfrastructureCells;
-        var block = SimConstants.BlockCells;
+        var step = EditorConstants.InfrastructureCells;
+        var block = EditorConstants.BlockCells;
         if (step < 1 || width < block || height < block || width % block != 0 || height % block != 0)
             return null;
         var columns = width / step + 1;
@@ -640,7 +615,7 @@ public static partial class ProjectStore
         var path = Path.Combine(dataDirectory, "terrain", "elevation.bin");
         if (!File.Exists(path))
             return null;
-        var block = SimConstants.BlockCells;
+        var block = EditorConstants.BlockCells;
         if (width < block || height < block || width % block != 0 || height % block != 0)
             return null;
         var columns = width / block;
@@ -826,7 +801,9 @@ public static partial class ProjectStore
         {
             if (!junction.TryGetProperty("x", out var xValue) || !junction.TryGetProperty("y", out var yValue)
                 || !junction.TryGetProperty("kind", out var kindValue)
-                || !HighwayJunctions.TryParse(kindValue.GetString(), out var kind))
+                || kindValue.ValueKind != JsonValueKind.String
+                || !Enum.TryParse<HighwayJunctionKind>(kindValue.GetString(), out var kind)
+                || !Enum.IsDefined(kind))
             {
                 warnings.Add("Skipped a highway junction that did not fit.");
                 continue;
@@ -842,9 +819,10 @@ public static partial class ProjectStore
 
             city.HighwayJunctions.RemoveAll(existing => existing.X == x && existing.Y == y);
             HighwayTurn[]? turns = null;
-            if (kind == HighwayJunctionKind.Connected && junction.TryGetProperty("turns", out var list))
+            if (kind == HighwayJunctionKind.Connected)
             {
-                if (list.ValueKind == JsonValueKind.Array && TryProfile<HighwayTurn[]>(list, out var saved)
+                if (junction.TryGetProperty("turns", out var list) && list.ValueKind == JsonValueKind.Array
+                    && TryProfile<HighwayTurn[]>(list, out var saved) && saved.Length > 0
                     && saved.All(t => t.Valid) && saved.DistinctBy(t => (t.From,t.To)).Count() == saved.Length)
                     turns = saved;
                 else
@@ -873,7 +851,7 @@ public static partial class ProjectStore
 
     private static TemplateDto ToDto(BlockTemplate template) => new()
     {
-        Version = SimConstants.DocumentVersion,
+        Version = EditorConstants.DocumentVersion,
         Id = template.Id,
         Name = template.Name,
         Width = template.Width,
@@ -890,13 +868,6 @@ public static partial class ProjectStore
             ? template.Surveys.Select(line => new SurveyDto { X0 = line.X0, Y0 = line.Y0, X1 = line.X1, Y1 = line.Y1 }).ToArray()
             : null,
         Children = template.Children.Select(ToPlacementDto).ToArray(),
-        Stats = new StatsDto
-        {
-            FloorAreaM2 = template.Stats.FloorAreaM2,
-            PopulationCapacity = template.Stats.PopulationCapacity,
-            Jobs = template.Stats.Jobs,
-            RoadCapacityPerHour = template.Stats.RoadCapacityPerHour,
-        },
     };
 
     private static ZoneDto[]? WriteZones(BlockTemplate template)
@@ -914,8 +885,6 @@ public static partial class ProjectStore
                 Use = (int)mark.Use,
                 Floors = mark.Floors,
                 ZoneId = mark.ZoneId,
-                PeoplePerSquareMeter = mark.PeoplePerSquareMeter > 0f ? mark.PeoplePerSquareMeter : null,
-                JobsPerSquareMeter = mark.JobsPerSquareMeter > 0f ? mark.JobsPerSquareMeter : null,
             };
             var index = layout.HitIndex(mark.X, mark.Y);
             if (index < 0)
@@ -938,7 +907,7 @@ public static partial class ProjectStore
 
     private static PlacementDto ToPlacementDto(Placement placement) => new()
     {
-        Stock = placement.Stock,
+        Source = placement.Source,
         TemplateId = placement.TemplateId,
         X = placement.X,
         Y = placement.Y,
@@ -952,7 +921,7 @@ public static partial class ProjectStore
         return id;
     }
 
-    // Keep the flat array compatible with existing templates and turn archives.
+    // Keep the flat array compatible with existing templates.
     // Indenting each cell adds 65,536 lines to a standard block.
     private sealed class PackedCellsConverter : JsonConverter<int[]>
     {
@@ -978,12 +947,10 @@ public static partial class ProjectStore
         [JsonConverter(typeof(PackedCellsConverter))]
         public int[]? Cells { get; set; }
         public GridCell[]? Entries { get; set; }
-        public RoadDto[]? Roads { get; set; }
         public NetworkDto? Network { get; set; }
         public ZoneDto[]? Zones { get; set; }
         public SurveyDto[]? Surveys { get; set; }
         public PlacementDto[]? Children { get; set; }
-        public StatsDto? Stats { get; set; }
     }
 
     private sealed class ZoneDto
@@ -993,8 +960,6 @@ public static partial class ProjectStore
         public int Use { get; set; }
         public int Floors { get; set; }
         public string? ZoneId { get; set; }
-        public float? PeoplePerSquareMeter { get; set; }
-        public float? JobsPerSquareMeter { get; set; }
         public double? NodeArea { get; set; }
         public double? Area { get; set; }
         public int[]? Roads { get; set; }
@@ -1064,39 +1029,17 @@ public static partial class ProjectStore
         public string? Type { get; set; }
     }
 
-    private sealed class RoadDto
-    {
-        public int X0 { get; set; }
-        public int Y0 { get; set; }
-        public int X1 { get; set; }
-        public int Y1 { get; set; }
-        public float Thickness { get; set; }
-        public string? Design { get; set; }
-    }
-
     private sealed class PlacementDto
     {
-        public BlockStock? Stock { get; set; }
+        public SourceCounts? Source { get; set; }
         public string TemplateId { get; set; } = "";
         public int X { get; set; }
         public int Y { get; set; }
         public int? Symmetry { get; set; }
     }
 
-    private sealed class StatsDto
-    {
-        public double FloorAreaM2 { get; set; }
-        public double PopulationCapacity { get; set; }
-        public double Jobs { get; set; }
-        public double RoadCapacityPerHour { get; set; }
-    }
-
     private sealed class CityDto
     {
-        public Displacement Displaced { get; set; }
-        public JsonElement? LastTurn { get; set; }
-        public JsonElement? Expectations { get; set; }
-        public TurnLink? PreviousTurn { get; set; }
         public int Version { get; set; }
         public int Width { get; set; }
         public int Height { get; set; }
@@ -1105,118 +1048,9 @@ public static partial class ProjectStore
         public CityZoneDto[]? Zones { get; set; }
         public HydroPlantDto[]? HydroPlants { get; set; }
         public HydroVertexDto[]? HydroConduits { get; set; }
-        public TrafficDto? Traffic { get; set; }
         public JsonElement? PerimeterRoads { get; set; }
         public JsonElement? Infrastructure { get; set; }
         public JsonElement? HalfBlockAltitudes { get; set; }
-    }
-
-    private static TrafficDto WriteTraffic(TrafficSettings traffic) => new()
-    {
-        EmployedResidentPercent = traffic.EmployedResidentPercent,
-        WorkplaceAttendancePercent = traffic.WorkplaceAttendancePercent,
-        ShoppingVisitsPercent = traffic.ShoppingVisitsPercent,
-        WorkCarModePercent = traffic.WorkCarModePercent,
-        ShoppingCarModePercent = traffic.ShoppingCarModePercent,
-        WorkOccupantsPerVehicle = traffic.WorkOccupantsPerVehicle,
-        ShoppingOccupantsPerVehicle = traffic.ShoppingOccupantsPerVehicle,
-        TauWorkSeconds = traffic.TauWorkSeconds,
-        TauShopSeconds = traffic.TauShopSeconds,
-        AccessSeconds = traffic.AccessSeconds,
-        IntrablockSeconds = traffic.IntrablockSeconds,
-        BoulevardSpeedKmh = traffic.BoulevardSpeedKmh,
-        ShoppingReturnDelayHours = traffic.ShoppingReturnDelayHours,
-        ToWork = traffic.ToWork.ToArray(),
-        FromWork = traffic.FromWork.ToArray(),
-        Shopping = traffic.Shopping.ToArray(),
-    };
-
-    private static void ReadTraffic(TrafficDto? dto, TrafficSettings traffic)
-    {
-        if (dto == null)
-            return;
-        traffic.EmployedResidentPercent = ClampPercent(dto.EmployedResidentPercent);
-        traffic.WorkplaceAttendancePercent = ClampPercent(dto.WorkplaceAttendancePercent);
-        traffic.ShoppingVisitsPercent = ClampPercent(dto.ShoppingVisitsPercent);
-        traffic.WorkCarModePercent = ClampPercent(dto.WorkCarModePercent);
-        traffic.ShoppingCarModePercent = ClampPercent(dto.ShoppingCarModePercent);
-        traffic.WorkOccupantsPerVehicle = Math.Clamp(dto.WorkOccupantsPerVehicle, 1d, 8d);
-        traffic.ShoppingOccupantsPerVehicle = Math.Clamp(dto.ShoppingOccupantsPerVehicle, 1d, 8d);
-        if (dto.TauWorkSeconds is > 0)
-            traffic.TauWorkSeconds = dto.TauWorkSeconds.Value;
-        if (dto.TauShopSeconds is > 0)
-            traffic.TauShopSeconds = dto.TauShopSeconds.Value;
-        if (dto.AccessSeconds is >= 0)
-            traffic.AccessSeconds = dto.AccessSeconds.Value;
-        if (dto.IntrablockSeconds is > 0)
-            traffic.IntrablockSeconds = dto.IntrablockSeconds.Value;
-        if (dto.BoulevardSpeedKmh is > 0)
-            traffic.BoulevardSpeedKmh = dto.BoulevardSpeedKmh.Value;
-        if (dto.ShoppingReturnDelayHours is int delay)
-            traffic.ShoppingReturnDelayHours = delay;
-        ReadCurve(traffic.ToWork, dto.ToWork);
-        ReadCurve(traffic.FromWork, dto.FromWork);
-        ReadCurve(traffic.Shopping, dto.Shopping);
-    }
-
-    private static double ClampPercent(double value) => Math.Clamp(value, 0d, 100d);
-
-    private static void ReadCurve(double[] target, double[]? source)
-    {
-        if (source == null || source.Length == 0)
-            return;
-        double[] steps;
-        if (source.Length == target.Length)
-            steps = source;
-        else if (source.Length == TrafficSettings.Hours && target.Length == TrafficSettings.Steps)
-        {
-            steps = new double[target.Length];
-            for (var hour = 0; hour < source.Length; hour++)
-            {
-                var share = Math.Max(0d, source[hour]) / TrafficSettings.StepsPerHour;
-                var start = hour * TrafficSettings.StepsPerHour;
-                for (var offset = 0; offset < TrafficSettings.StepsPerHour; offset++)
-                    steps[start + offset] = share;
-            }
-        }
-        else
-        {
-            return;
-        }
-
-        var sum = 0d;
-        for (var step = 0; step < steps.Length; step++)
-            sum += Math.Max(0d, steps[step]);
-        if (sum <= 0d)
-            return;
-        // Avoid changing valid ten-minute shares by a few ulps on every save and rewind.
-        if (source.Length == target.Length && Math.Abs(sum - 100) < 1e-10 && steps.All(x => x >= 0))
-        {
-            steps.CopyTo(target, 0);
-            return;
-        }
-        for (var step = 0; step < target.Length; step++)
-            target[step] = Math.Max(0d, steps[step]) / sum * 100d;
-    }
-
-    private sealed class TrafficDto
-    {
-        public double EmployedResidentPercent { get; set; }
-        public double WorkplaceAttendancePercent { get; set; }
-        public double ShoppingVisitsPercent { get; set; }
-        public double WorkCarModePercent { get; set; }
-        public double ShoppingCarModePercent { get; set; }
-        public double WorkOccupantsPerVehicle { get; set; }
-        public double ShoppingOccupantsPerVehicle { get; set; }
-        public double? TauWorkSeconds { get; set; }
-        public double? TauShopSeconds { get; set; }
-        public double? AccessSeconds { get; set; }
-        public double? IntrablockSeconds { get; set; }
-        public double? BoulevardSpeedKmh { get; set; }
-        public int? ShoppingReturnDelayHours { get; set; }
-        public double[]? ToWork { get; set; }
-        public double[]? FromWork { get; set; }
-        public double[]? Shopping { get; set; }
     }
 
     private sealed class HydroPlantDto

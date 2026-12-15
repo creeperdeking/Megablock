@@ -3,10 +3,7 @@
   "name": "industry",
   "use": 5,
   "floors": 2,
-  "lotWidth": 0,
   "coverage": 0.6,
-  "households": 8,
-  "people": 2.5,
-  "perPerson": 36,
-  "perJob": 100
+  "dwellings": 0,
+  "usableAreaM2": 720
 }

@@ -126,7 +126,7 @@ public static class RoadPattern
         var across = (x - line.X0) * px + (y - line.Y0) * py;
         var half = Math.Max(line.HalfWidthCells, 1e-4f);
         u = 0.5f - across / (2f * half);
-        v = periodMeters <= 1e-4f ? 0f : along * SimConstants.CellSizeMeters / periodMeters;
+        v = periodMeters <= 1e-4f ? 0f : along * EditorConstants.CellSizeMeters / periodMeters;
         _ = length;
     }
 

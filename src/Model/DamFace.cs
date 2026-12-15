@@ -28,7 +28,7 @@ public static class DamFace
         if (length < 1f || sideX == 0f && sideY == 0f)
             return faces;
 
-        var width = CrestWidthMeters / SimConstants.CellSizeMeters;
+        var width = CrestWidthMeters / EditorConstants.CellSizeMeters;
         var top = crest + CrestHeightMeters;
         var columns = Math.Clamp((int)MathF.Ceiling(length / 4f), 8, 96);
         const int bands = 8;

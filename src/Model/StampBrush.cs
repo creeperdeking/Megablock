@@ -50,7 +50,7 @@ public static class StampBrush
         List<(int X, int Y)> into)
     {
         into.Clear();
-        var step = SimConstants.BlockCells;
+        var step = EditorConstants.BlockCells;
         if (step <= 0)
             return;
         size = ClampSize(size);

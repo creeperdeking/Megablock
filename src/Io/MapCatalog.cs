@@ -182,7 +182,7 @@ public sealed class MapCatalog
         Directory.CreateDirectory(slotDirectory);
         var working = Path.Combine(dataDirectory, "city.json");
         if (!File.Exists(working))
-            ProjectStore.WriteEmptyCity(working, SimConstants.DefaultCitySize, SimConstants.DefaultCitySize);
+            ProjectStore.WriteEmptyCity(working, EditorConstants.DefaultCitySize, EditorConstants.DefaultCitySize);
         CopyOver(working, Path.Combine(slotDirectory, "city.json"));
         var view = Path.Combine(dataDirectory, "view.json");
         if (File.Exists(view))

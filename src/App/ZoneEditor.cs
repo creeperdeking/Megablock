@@ -14,19 +14,11 @@ public partial class ZoneEditor : Control
     private Label _newNote = null!;
     private Label _use = null!;
     private SpinBox _floors = null!;
-    private Label _floorsLabel = null!;
     private SpinBox _coverage = null!;
     private SpinBox _dwellings = null!;
-    private SpinBox _living = null!;
-    private SpinBox _perJob = null!;
-    private SpinBox _homeParking = null!;
-    private SpinBox _jobParking = null!;
-    private Control _jobParkingRow = null!;
-    private SpinBox _commercialParking = null!;
-    private Control _commercialParkingRow = null!;
-    private readonly List<Control> _homeRows = [];
-    private Control _perJobRow = null!;
-    private const int MaxStories = 4;
+    private SpinBox _usableArea = null!;
+    private Control _dwellingRow = null!;
+    private Label _areaCaption = null!;
     private LineEdit _name = null!;
     private GridContainer _grid = null!;
     private Label _readout = null!;
@@ -93,48 +85,26 @@ public partial class ZoneEditor : Control
         right.AddChild(Field("Use", _use, out _));
 
         _dwellings = Spin(1, 400, _design.Dwellings, 1, true);
-        _living = Spin(0.1, 4000, _design.DwellingM2, 0.1, false);
-        _living.Suffix = " m²";
-        _floors = Spin(1, SimConstants.MaxBuildingFloors, _design.MaxFloors, 1, true);
+        _usableArea = Spin(0.1, 1000000, _design.DwellingM2, 0.1, false);
+        _usableArea.Suffix = " m²";
+        _floors = Spin(1, EditorConstants.MaxBuildingFloors, _design.MaxFloors, 1, true);
         _coverage = Spin(5, 100, _design.Coverage * 100f, 5, true);
         _coverage.Suffix = " %";
         _coverage.TooltipText = "Share of the parcel the building covers. The parcel is drawn 48 m deep, and its width is the land that coverage requires.";
-        _perJob = Spin(1, 500, _design.SquareMetersPerJob, 1, true);
-        _perJob.Suffix = " m²";
-        _perJob.TooltipText = "Floor area that one job occupies.";
-        AddHome(right, "Dwellings", _dwellings);
-        AddHome(right, "Living space per dwelling", _living);
-        right.AddChild(Field("Max floors", _floors, out _floorsLabel));
+        _dwellingRow = Field("Dwellings", _dwellings, out _);
+        right.AddChild(_dwellingRow);
+        right.AddChild(Field("Area per dwelling", _usableArea, out _areaCaption));
+        right.AddChild(Field("Max floors", _floors, out _));
         right.AddChild(Field("Parcel coverage", _coverage, out _));
-        _perJobRow = Field("m² per job", _perJob, out _);
-        right.AddChild(_perJobRow);
-        _homeParking = Spin(0, 100, 1, .01, false);
-        _jobParking = Spin(0, 100, 1, .01, false);
-        AddHome(right, "Parking per dwelling", _homeParking);
-        _jobParkingRow = Field("Parking per job", _jobParking, out _);
-        right.AddChild(_jobParkingRow);
-        _commercialParking = Spin(0,100000,50,1,true);
-        _commercialParking.Suffix=" m²";
-        _commercialParking.TooltipText="Gross commercial floor area per additional space. These spaces add to employee parking. Set to zero to disable.";
-        _commercialParkingRow=Field("Floor area per space",_commercialParking,out _);
-        right.AddChild(_commercialParkingRow);
-        _homeParking.TooltipText = _jobParking.TooltipText =
-            "Spaces supplied with built floor area, in addition to parking lanes. Fractional rates are averaged over the block.";
-        _dwellings.TooltipText = "Number of separate homes in the building. Households form from the population.";
-        _living.TooltipText = "Usable floor area of each home. Sets the size category and building footprint. Household size is calculated from residents.";
-        _floors.TooltipText = "Residential buildings can use every story the game allows. Office, commercial, industrial, and services buildings stop at 4 stories.";
+        _dwellings.TooltipText = "Number of separate homes in the building.";
 
         _readout = UiKit.Body("", muted: true);
         right.AddChild(_readout);
 
         _dwellings.ValueChanged += _ => OnEdited();
-        _living.ValueChanged += _ => OnEdited();
+        _usableArea.ValueChanged += _ => OnEdited();
         _floors.ValueChanged += _ => OnEdited();
         _coverage.ValueChanged += _ => OnEdited();
-        _perJob.ValueChanged += _ => OnEdited();
-        _homeParking.ValueChanged += _ => OnEdited();
-        _jobParking.ValueChanged += _ => OnEdited();
-        _commercialParking.ValueChanged += _ => OnEdited();
         Refresh();
         ReloadSaved(null);
         OpenLast();
@@ -222,27 +192,14 @@ public partial class ZoneEditor : Control
     {
         if (_loading)
             return;
-        _design = _design with { ParkingPerHousehold=_homeParking.Value, ParkingPerJob=_jobParking.Value,
-            CommercialM2PerParkingSpace=_commercialParking.Value };
-        if (IsWorkplace(_design.Use))
+        int homes = _design.Use == BuildingUse.Residential ? (int)_dwellings.Value : 0;
+        _design = _design with
         {
-            _design = _design with
-            {
-                MaxFloors = Math.Clamp((int)_floors.Value, 1, MaxStories),
-                Coverage = (float)_coverage.Value / 100f,
-                SquareMetersPerJob = MathF.Max(1f, (float)_perJob.Value),
-            };
-        }
-        else
-        {
-            _design = _design with
-            {
-                MaxFloors = Math.Clamp((int)_floors.Value, 1, SimConstants.MaxBuildingFloors),
-                Coverage = (float)_coverage.Value / 100f,
-                Dwellings = (int)_dwellings.Value,
-                DwellingM2 = (float)_living.Value,
-            };
-        }
+            MaxFloors = (int)_floors.Value,
+            Coverage = (float)_coverage.Value / 100f,
+            Dwellings = homes,
+            UsableAreaM2 = (float)_usableArea.Value * Math.Max(1, homes),
+        };
         Refresh();
     }
 
@@ -258,10 +215,11 @@ public partial class ZoneEditor : Control
         _gross.Text = Area(gross);
         _free.Text = Area(house.Free);
         _lot.Text = Area(_design.LotAreaM2);
-        var workplace = IsWorkplace(_design.Use);
-        _densityCaption.Text = workplace ? "Job density" : "Dwelling density";
-        var density = workplace ? _design.JobDensityPerKm2 : _design.DwellingDensityPerKm2;
-        _density.Text = _design.LotAreaM2 <= 0f ? "—" : $"{density:N0} /km²";
+        bool residential = _design.Use == BuildingUse.Residential;
+        _densityCaption.Text = residential ? "Dwelling density" : "Floor area ratio";
+        _density.Text = _design.LotAreaM2 <= 0f ? "—" : residential
+            ? $"{_design.DwellingDensityPerKm2:N0} /km²"
+            : $"{gross / _design.LotAreaM2:N2}";
         _use.Text = UseName(_design.Use);
         if (!building.HasBuilding)
         {
@@ -269,22 +227,9 @@ public partial class ZoneEditor : Control
             return;
         }
 
-        if (IsWorkplace(_design.Use))
-        {
-            var jobs = _design.SquareMetersPerJob > 0f ? gross / _design.SquareMetersPerJob : 0f;
-            _readout.Text =
-                $"Building {building.Width:0.0} m × {building.Depth:0.0} m, {building.Floors} stories, {building.Height:0.#} m tall, {jobs:N1} jobs at {_design.SquareMetersPerJob:0} m² each.";
-            double employees=jobs*_design.ParkingPerJob;
-            double floor=_design.FloorParking(gross);
-            _readout.Text+=$"\nParking   ·   {employees+floor:N1} spaces per building";
-            if (_design.Use==BuildingUse.Commercial)
-                _readout.Text+=$"\n{employees:N1} from jobs  +  {floor:N1} from floor area";
-            return;
-        }
-
-        _readout.Text =
-            $"{_design.Dwellings} {(_design.Dwellings==1 ? "home" : "homes")}   ·   {_design.DwellingM2:N1} m² each   ·   {HomeMix.Size(_design.DwellingM2)}\n" +
-            $"Building {building.Width:0.0} m × {building.Depth:0.0} m, {building.Floors} {(building.Floors==1 ? "floor" : "floors")}, {building.Height:0.#} m tall.";
+        string homes = residential ? $"{_design.Dwellings} {(_design.Dwellings == 1 ? "home" : "homes")}   ·   {_design.DwellingM2:N1} m² each\n" : "";
+        _readout.Text = homes +
+            $"Building {building.Width:0.0} m × {building.Depth:0.0} m, {building.Floors} {(building.Floors == 1 ? "floor" : "floors")}, {building.Height:0.#} m tall.";
     }
 
     private PopupPanel BuildNewPrompt()
@@ -335,8 +280,6 @@ public partial class ZoneEditor : Control
         _prompt.Hide();
         var use = (BuildingUse)_newUse.GetSelectedId();
         _design = ZoneDesign.For(use);
-        if (IsWorkplace(use))
-            _design = _design with { MaxFloors = MaxStories };
         _name.Text = name;
         ApplyDesign(_design);
         SelectSaved(-1);
@@ -348,49 +291,20 @@ public partial class ZoneEditor : Control
     {
         _loading = true;
         ShowFields(design.Use);
-        _dwellings.Value = design.Dwellings;
-        _living.Value = design.DwellingM2;
-        _floors.Value = IsWorkplace(design.Use)
-            ? Math.Clamp(design.MaxFloors, 1, MaxStories)
-            : design.MaxFloors;
+        _dwellings.Value = Math.Max(1, design.Dwellings);
+        _usableArea.Value = design.Dwellings > 0 ? design.DwellingM2 : design.UsableAreaM2;
+        _floors.Value = design.MaxFloors;
         _coverage.Value = design.Coverage * 100f;
-        _perJob.Value = Math.Max(1f, design.SquareMetersPerJob);
-        _homeParking.Value = design.ParkingPerHousehold;
-        _jobParking.Value = design.ParkingPerJob;
-        _commercialParking.Value=design.CommercialM2PerParkingSpace;
         _loading = false;
-    }
-
-    private void AddHome(VBoxContainer parent, string label, Control control)
-    {
-        var row = Field(label, control, out _);
-        _homeRows.Add(row);
-        parent.AddChild(row);
     }
 
     private void ShowFields(BuildingUse use)
     {
-        var workplace = IsWorkplace(use);
-        _perJobRow.Visible = workplace;
-        _jobParkingRow.Visible = workplace || use==BuildingUse.Mixed;
-        _commercialParkingRow.Visible = use==BuildingUse.Commercial;
-        foreach (var row in _homeRows)
-            row.Visible = !workplace;
-        if (workplace)
-        {
-            _floorsLabel.Text = "Max height";
-            _floors.MaxValue = MaxStories;
-            _floors.Suffix = " stories";
-            return;
-        }
-
-        _floorsLabel.Text = "Max floors";
-        _floors.MaxValue = SimConstants.MaxBuildingFloors;
-        _floors.Suffix = "";
+        bool residential = use == BuildingUse.Residential;
+        _dwellingRow.Visible = residential;
+        _areaCaption.Text = residential ? "Area per dwelling" : "Usable floor area";
+        _usableArea.TooltipText = residential ? "Usable floor area of each home." : "Usable floor area across all floors.";
     }
-
-    private static bool IsWorkplace(BuildingUse use) =>
-        use is BuildingUse.Office or BuildingUse.Commercial or BuildingUse.Industrial or BuildingUse.Services;
 
     private static string UseName(BuildingUse use) => use switch
     {
@@ -442,9 +356,7 @@ public partial class ZoneEditor : Control
         if (index < 0 || index >= _saved.Count)
             return;
         var saved = _saved[index];
-        _design = IsWorkplace(saved.Design.Use)
-            ? saved.Design with { MaxFloors = Math.Clamp(saved.Design.MaxFloors, 1, MaxStories) }
-            : saved.Design;
+        _design = saved.Design;
         _name.Text = saved.Name;
         ApplyDesign(_design);
         SelectSaved(index);

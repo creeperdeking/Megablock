@@ -3,12 +3,7 @@
   "name": "LA Core Offices",
   "use": 2,
   "floors": 10,
-  "lotWidth": 0,
   "coverage": 0.6,
-  "dwellings": 8,
-  "dwellingM2": 90,
-  "perJob": 35,
-  "parkingPerHousehold": 1,
-  "parkingPerJob": 0.5,
-  "commercialM2PerParkingSpace": 50
+  "dwellings": 0,
+  "usableAreaM2": 720
 }

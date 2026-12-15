@@ -35,8 +35,8 @@ public sealed class RoadTextureCache
             var section = new RoadCrossSection();
             section.Replace(saved.Divider, saved.Lanes);
             map[saved.Id] = new SidewalkDepth(
-                section.OuterSidewalkMeters(positivePerp: true) / SimConstants.CellSizeMeters,
-                section.OuterSidewalkMeters(positivePerp: false) / SimConstants.CellSizeMeters);
+                section.OuterSidewalkMeters(positivePerp: true) / EditorConstants.CellSizeMeters,
+                section.OuterSidewalkMeters(positivePerp: false) / EditorConstants.CellSizeMeters);
         }
 
         _sidewalks = map;

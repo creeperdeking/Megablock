@@ -20,7 +20,8 @@ public partial class Main : Control
     private Control _mapView = null!;
     private Label _year = null!;
     private Label _population = null!;
-    private CityCensusPanel _census = null!;
+    private Label _homes = null!;
+    private Label _jobs = null!;
     private MapSaveMenu _mapsMenu = null!;
     private MapCatalog _maps = null!;
     private MapLayersPanel _layers = null!;
@@ -132,9 +133,6 @@ public partial class Main : Control
         _mapFrame.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         _mapFrame.SizeFlagsVertical = SizeFlags.ExpandFill;
         _mapFrame.AddThemeConstantOverride("separation", 8);
-        _census = new CityCensusPanel();
-        mapColumns.AddChild(_census);
-        _census.Bind(_session);
         mapColumns.AddChild(_mapFrame);
 
         var mapHeader = new HBoxContainer();
@@ -175,24 +173,24 @@ public partial class Main : Control
         };
         mapHeader.AddChild(place);
 
-        _population = new Label
+        Label AddCount(string caption)
         {
-            MouseFilter = MouseFilterEnum.Ignore,
-            VerticalAlignment = VerticalAlignment.Center,
-            HorizontalAlignment = HorizontalAlignment.Center,
-        };
-        _population.AddThemeFontSizeOverride("font_size", 22);
-        _population.AddThemeColorOverride("font_color", new Color(0.97f, 0.95f, 0.88f));
-        mapHeader.AddChild(_population);
-        RefreshPopulation();
-
-        var trailing = new HBoxContainer
-        {
-            SizeFlagsHorizontal = SizeFlags.ExpandFill,
-            Alignment = BoxContainer.AlignmentMode.End,
-        };
-        trailing.AddThemeConstantOverride("separation", 12);
-        mapHeader.AddChild(trailing);
+            var group = new VBoxContainer { CustomMinimumSize = new Vector2(108, 0) };
+            group.AddThemeConstantOverride("separation", 0);
+            var title = new Label { Text = caption, HorizontalAlignment = HorizontalAlignment.Center };
+            title.AddThemeFontSizeOverride("font_size", 13);
+            title.AddThemeColorOverride("font_color", UiKit.Muted);
+            group.AddChild(title);
+            var count = new Label { HorizontalAlignment = HorizontalAlignment.Center };
+            count.AddThemeFontSizeOverride("font_size", 18);
+            group.AddChild(count);
+            mapHeader.AddChild(group);
+            return count;
+        }
+        _population = AddCount("Residents");
+        _homes = AddCount("Homes");
+        _jobs = AddCount("Jobs");
+        RefreshCounts();
 
         _year = new Label
         {
@@ -202,7 +200,7 @@ public partial class Main : Control
         };
         _year.AddThemeFontSizeOverride("font_size", 22);
         _year.AddThemeColorOverride("font_color", UiKit.Accent);
-        trailing.AddChild(_year);
+        mapHeader.AddChild(_year);
 
         _mapView = new Control
         {
@@ -413,7 +411,7 @@ public partial class Main : Control
             if (!EditorTab.ShowsCity(_tab))
                 _mapsMenu.Dismiss();
             if (previous == EditorTab.Zone && _tab != EditorTab.Zone)
-                _session.RefreshZonePopulation(_saves.Zones());
+                _session.RefreshZoneDesigns(_saves.Zones());
             if (previous==EditorTab.Road && _tab!=EditorTab.Road &&
                 _session.Library.UpdateRoads(_saves.Roads()))
             {
@@ -671,36 +669,18 @@ public partial class Main : Control
 
     private void OnSessionChanged(SessionNotice notice)
     {
-        if (notice.Persist) _session.City.Reconcile(_session.Library);
-        RefreshPopulation();
+        RefreshCounts();
         _panel.Apply(notice);
         _canvas.Apply(notice);
         if (notice.Persist) MarkChanged();
     }
 
-    /// <summary>Three leading figures stay. The rest of the count is rounded.</summary>
-    internal static string FormatCount(double value)
+    private void RefreshCounts()
     {
-        if (double.IsNaN(value) || double.IsInfinity(value) || value == 0d)
-            return "0";
-        var magnitude = Math.Abs(value);
-        var figures = (int)Math.Floor(Math.Log10(magnitude)) + 1;
-        var scale = Math.Pow(10, figures - 3);
-        var rounded = Math.Round(value / scale, MidpointRounding.AwayFromZero) * scale;
-        magnitude = Math.Abs(rounded);
-        if (magnitude == 0d)
-            return "0";
-        if (magnitude >= 100d)
-            return rounded.ToString("N0");
-        var decimals = Math.Max(0, 3 - ((int)Math.Floor(Math.Log10(magnitude)) + 1));
-        return rounded.ToString("N" + decimals);
-    }
-
-    private void RefreshPopulation()
-    {
-        var population = _session.City.SumPlacements(_session.Library).PopulationCapacity;
-        _population.Text = $"pop: {FormatCount(population)}";
-        _census?.Refresh();
+        var totals = _session.City.SourceTotals();
+        _population.Text = totals.Residents.ToString("N0");
+        _homes.Text = totals.Homes.ToString("N0");
+        _jobs.Text = totals.Jobs.ToString("N0");
     }
 
     public override void _ExitTree()
@@ -869,7 +849,7 @@ public partial class Main : Control
     private void BindCurrentCity(CityDocument city)
     {
         _year.Text = city.Year.ToString();
-        RefreshPopulation();
+        RefreshCounts();
         _canvas.Apply(new SessionNotice(false, true, false, true));
     }
 

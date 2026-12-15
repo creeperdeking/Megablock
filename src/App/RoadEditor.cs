@@ -490,7 +490,7 @@ public partial class RoadTopView : Control
             bottom = top + 80f;
         var available = Math.Max(80f, Size.X - marginX * 2f);
         var meters = Road.TotalMeters;
-        var span = Math.Max(meters, SimConstants.LaneThicknessMeters * 2f);
+        var span = Math.Max(meters, EditorConstants.LaneThicknessMeters * 2f);
         var px = Plain
             ? Size.X / Math.Max(meters, 0.01f)
             : Math.Min(52f, available / span);
@@ -1421,7 +1421,7 @@ public static class RoadMark
     public const float Dash = 3f;
     public const float Gap = 3f;
     public const float PairGap = 0.10f;
-    public const float Stall = ParkingSupply.StallMeters;
+    public const float Stall = CurbParking.StallMeters;
     public const float Gauge = 1.435f;
     public const float Rail = 0.07f;
     public const float SleeperEvery = 0.60f;

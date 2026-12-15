@@ -5,6 +5,5 @@ namespace Megablock;
 /// </summary>
 public sealed record Placement(string TemplateId, int X, int Y, int Symmetry = 0)
 {
-    // Template children are design references. Only city copies have stocks.
-    public BlockStock? Stock { get; init; }
+    public SourceCounts? Source { get; init; }
 }

@@ -12,8 +12,8 @@ public readonly record struct HighwayExit(double X, double Y, int Dx, int Dy,
     internal bool Valid => Ramps is not { Valid:false } && Reverse is not { Valid:false };
 }
 
-/// <summary>Frozen highway geometry shared by the exit tool and the planning graph.
-/// Only installed exits split the mainline in the traffic estimator.</summary>
+/// <summary>Frozen highway geometry shared by the exit tool and the road graph.
+/// Only installed exits split the mainline in the road graph.</summary>
 internal sealed class HighwayPlan
 {
     internal const double SpeedKmh = P.Roads.SpeedKmh;
@@ -22,10 +22,9 @@ internal sealed class HighwayPlan
     internal const double RampMeters = P.Roads.RampMeters;
     internal const double RampSpeedKmh = P.Roads.RampSpeedKmh;
 
-    private readonly List<TrafficNode> _nodes = new();
+    private readonly List<RoadGraphNode> _nodes = new();
     private readonly List<(int[] Nodes, HighwayLanes Lanes)> _runs = new();
     private readonly Dictionary<int,HighwayTurn[]> _turns = new();
-    private readonly HashSet<int> _legacy = new();
     private readonly Dictionary<HighwayExit,int> _crossings = new();
     private readonly Dictionary<int,HighwayExit> _installed = new();
     private readonly Dictionary<int,double> _nearby = new();
@@ -37,19 +36,19 @@ internal sealed class HighwayPlan
     internal bool Available(HighwayExit site) => _crossings.TryGetValue(site.Site,out int node)
         && !_nearby.ContainsKey(node) && !_installed.ContainsKey(node);
 
-    internal static HighwayPlan Capture(CityDocument city, IReadOnlyList<TrafficParcel> parcels)
+    internal static HighwayPlan Capture(CityDocument city, IReadOnlyList<MapParcel> parcels)
     {
         var links = city.Infrastructure.Links();
         var highways = links.Where(l => l.Kind == InfrastructureKind.Highway &&
             (l.X0 != l.X1 || l.Y0 != l.Y1)).Distinct().ToArray();
-        var connected = city.HighwayJunctions.Where(j => j.Kind == HighwayJunctionKind.Connected)
-            .ToDictionary(j => (j.X,j.Y), j => j.Turns);
+        var connected = city.HighwayJunctions.Where(j => j.Kind == HighwayJunctionKind.Connected && j.Turns is { Length: > 0 })
+            .ToDictionary(j => (j.X,j.Y), j => j.Turns!);
         return new HighwayPlan(highways, connected, parcels, city.HighwayExits,
             links.Where(l=>l.Kind==InfrastructureKind.SurfaceRoad).ToArray());
     }
 
-    private HighwayPlan(InfrastructureLink[] highways, Dictionary<(int,int),HighwayTurn[]?> connected,
-        IReadOnlyList<TrafficParcel> parcels, List<HighwayExit> requested, InfrastructureLink[] roads)
+    private HighwayPlan(InfrastructureLink[] highways, Dictionary<(int,int),HighwayTurn[]> connected,
+        IReadOnlyList<MapParcel> parcels, List<HighwayExit> requested, InfrastructureLink[] roads)
     {
         SurfaceRoads=roads;
         // InfrastructureNetwork already cuts highways at highway intersections.
@@ -79,8 +78,7 @@ internal sealed class HighwayPlan
                 if (degree[(x,y)] <= 2) return Node(new(x,y,0,0));
                 if (!connected.TryGetValue((x,y), out var turns)) return Node(Site(x,y));
                 int id = Node(new(x,y,0,0));
-                if (turns == null) _legacy.Add(id);
-                else _turns[id] = turns;
+                _turns[id] = turns;
                 return id;
             }
 
@@ -154,34 +152,33 @@ internal sealed class HighwayPlan
     private double Meters(int i,int j)
     {
         double x = _nodes[i].XCells-_nodes[j].XCells, y = _nodes[i].YCells-_nodes[j].YCells;
-        return Math.Sqrt(x*x+y*y)*SimConstants.CellSizeMeters;
+        return Math.Sqrt(x*x+y*y)*EditorConstants.CellSizeMeters;
     }
 
     // A turn leaves an arrival port and ends at a departure port. Separate ports
     // prevent chaining two connectors to bypass a prohibited movement.
     private readonly record struct Port(int In, int Out, double Setback, int InLanes, int OutLanes);
 
-    internal void Append(List<TrafficNode> nodes, List<TrafficLink> links, Func<double,double,int> boulevard)
+    internal void Append(List<RoadGraphNode> nodes, List<RoadLink> links, Func<double,double,int> boulevard)
     {
-        const double rate = IntersectionModel.SaturationFlowPerLane;
+        const double rate = EditorDefaults.Roads.NominalVehiclesPerLaneHour;
         var centers = new Dictionary<int,(int Arm,Port Port)>();
         var junctions = new Dictionary<int,SortedDictionary<int,Port>>();
         var rampNodes = new Dictionary<int,(int Forward,int Reverse)>();
         bool directional = _turns.Count > 0 || _installed.Values.Any(e => e.Reverse.HasValue);
-        int Node(TrafficNode point)
+        int Node(RoadGraphNode point)
         {
             nodes.Add(point);
             return nodes.Count - 1;
         }
 
         // Ordinary bends join each arriving side to the other departing side.
-        // On unchanged maps preserve node order and the original shared exits.
         Port Center(int id, int arm)
         {
             if (!centers.TryGetValue(id, out var item))
             {
                 int a = Node(_nodes[id]);
-                bool shared = !directional || _legacy.Contains(id) ||
+                bool shared = !directional ||
                     _installed.TryGetValue(id, out var exit) && exit.Reverse == null;
                 int b = shared ? a : Node(_nodes[id]);
                 item = (arm, new Port(a,b,0,0,0));
@@ -209,7 +206,7 @@ internal sealed class HighwayPlan
             // Take the through distance out of the adjoining mainlines, even
             // when a short stretch lies between two closely spaced junctions.
             double setback = Math.Min(RampMeters / 2, length / 4);
-            var point = new TrafficNode(a.XCells + dx * setback / length, a.YCells + dy * setback / length);
+            var point = new RoadGraphNode(a.XCells + dx * setback / length, a.YCells + dy * setback / length);
             var port = new Port(Node(point),Node(point),setback,incoming,outgoing);
             if (!junctions.TryGetValue(id,out var arms)) junctions[id] = arms = new();
             // From the junction side, arrivals leave the approach, and
@@ -218,18 +215,16 @@ internal sealed class HighwayPlan
             return port;
         }
 
-        int road = links.Count / 2;
         void Pair(Port a, Port b, double meters, double speed, double forward, double reverse, RoadKind kind, int side = 0)
         {
             int first = links.Count;
             double seconds = meters * 3.6 / speed;
             if (forward > 0)
-                links.Add(new TrafficLink(a.Out,b.In,meters,seconds,forward,road,reverse > 0 ? first+1 : -1)
+                links.Add(new RoadLink(a.Out,b.In,meters,seconds,forward,reverse > 0 ? first+1 : -1)
                     { Kind=kind, RampSide=side });
             if (reverse > 0)
-                links.Add(new TrafficLink(b.Out,a.In,meters,seconds,reverse,road,forward > 0 ? first : -1)
+                links.Add(new RoadLink(b.Out,a.In,meters,seconds,reverse,forward > 0 ? first : -1)
                     { Kind=kind, RampSide=side });
-            road++;
         }
 
         foreach (var (run,lanes) in _runs)

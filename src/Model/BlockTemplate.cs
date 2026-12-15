@@ -20,7 +20,7 @@ public sealed class BlockTemplate
     {
         if (string.IsNullOrWhiteSpace(id))
             throw new ArgumentException("Block id is required.", nameof(id));
-        if (width < 1 || height < 1 || width > SimConstants.MaxTemplateSize || height > SimConstants.MaxTemplateSize)
+        if (width < 1 || height < 1 || width > EditorConstants.MaxTemplateSize || height > EditorConstants.MaxTemplateSize)
             throw new ArgumentOutOfRangeException(nameof(width), "Block size is out of range.");
 
         Id = id;
@@ -97,7 +97,7 @@ public sealed class BlockTemplate
         }
     }
     public int Revision { get; private set; }
-    public TemplateStats Stats { get; private set; } = TemplateStats.Zero;
+    public TemplateStats Stats { get; private set; }
 
     public bool SetRuler(int spacingX, int spacingY, int originX, int originY)
     {
@@ -197,47 +197,26 @@ public sealed class BlockTemplate
         return true;
     }
 
-    public void AddZoneMark(float x, float y, BuildingUse use, byte floors, string? zoneId = null, float peoplePerSquareMeter = 0f, float jobsPerSquareMeter = 0f)
+    public void AddZoneMark(float x, float y, BuildingUse use, byte floors, string? zoneId = null)
     {
-        if (!float.IsFinite(peoplePerSquareMeter) || peoplePerSquareMeter < 0f)
-            peoplePerSquareMeter = 0f;
-        if (!float.IsFinite(jobsPerSquareMeter) || jobsPerSquareMeter < 0f)
-            jobsPerSquareMeter = 0f;
         _zones.Add(new ZoneMark(
             x,
             y,
             use,
-            Math.Clamp(floors, (byte)1, (byte)SimConstants.MaxBuildingFloors),
-            string.IsNullOrWhiteSpace(zoneId) ? null : zoneId,
-            peoplePerSquareMeter,
-            jobsPerSquareMeter));
+            Math.Clamp(floors, (byte)1, (byte)EditorConstants.MaxBuildingFloors),
+            string.IsNullOrWhiteSpace(zoneId) ? null : zoneId));
         Revision++;
     }
 
-    /// <summary>
-    /// Copies each saved zone's people per square metre onto the fills that use it.
-    /// A fill saved before zones carried an id takes the only saved zone with the same use and floor count.
-    /// </summary>
-    internal bool ApplyZonePopulation(IReadOnlyList<SavedZone> zones)
+    internal bool RefreshZoneDesigns(IReadOnlyDictionary<string, ZoneDesign> designs)
     {
-        var byId = new Dictionary<string, SavedZone>(StringComparer.Ordinal);
-        foreach (var zone in zones)
-            byId[zone.Id] = zone;
-
         var changed = false;
         for (var i = 0; i < _zones.Count; i++)
         {
             var mark = _zones[i];
-            if (!ZonePopulation.TryDesign(mark, byId, zones, out var id, out var design))
+            if (mark.ZoneId is not string id || !designs.TryGetValue(id, out var design))
                 continue;
-            var next = new ZoneMark(
-                mark.X,
-                mark.Y,
-                design.Use,
-                (byte)Math.Clamp(design.MaxFloors, 1, SimConstants.MaxBuildingFloors),
-                id,
-                design.PeoplePerSquareMeter,
-                design.JobsPerSquareMeter);
+            var next = mark with { Use = design.Use, Floors = (byte)design.MaxFloors };
             if (next == mark)
                 continue;
             _zones[i] = next;
@@ -285,9 +264,7 @@ public sealed class BlockTemplate
                 surface.RealAreaM2,
                 surface.Roads,
                 surface.Intersections,
-                pair.Value.ZoneId,
-                pair.Value.PeoplePerSquareMeter,
-                pair.Value.JobsPerSquareMeter);
+                pair.Value.ZoneId);
         }).ToArray();
     }
 
@@ -348,7 +325,7 @@ public sealed class BlockTemplate
             if (seed < 0 || Spills(face, held, seed, previous))
                 continue;
             var kept = held[seed];
-            _zones.Add(new ZoneMark(face.Sample.X, face.Sample.Y, kept.Use, kept.Floors, kept.ZoneId, kept.PeoplePerSquareMeter, kept.JobsPerSquareMeter));
+            _zones.Add(new ZoneMark(face.Sample.X, face.Sample.Y, kept.Use, kept.Floors, kept.ZoneId));
         }
     }
 
@@ -399,7 +376,7 @@ public sealed class BlockTemplate
             if (index < 0 || !taken.Add(index))
                 continue;
             var sample = layout.Faces[index].Sample;
-            _zones.Add(new ZoneMark(sample.X, sample.Y, mark.Use, mark.Floors, mark.ZoneId, mark.PeoplePerSquareMeter, mark.JobsPerSquareMeter));
+            _zones.Add(mark with { X = sample.X, Y = sample.Y });
         }
     }
 
@@ -412,7 +389,7 @@ public sealed class BlockTemplate
             if (index < 0)
                 continue;
             var sample = layout.Faces[index].Sample;
-            kept[index] = new ZoneMark(sample.X, sample.Y, mark.Use, mark.Floors, mark.ZoneId, mark.PeoplePerSquareMeter, mark.JobsPerSquareMeter);
+            kept[index] = mark with { X = sample.X, Y = sample.Y };
         }
 
         _zones.Clear();
@@ -501,7 +478,7 @@ public sealed class BlockTemplate
             Revision++;
     }
 
-    public void LoadContents(Cell[] cells, IReadOnlyList<Placement> children, IReadOnlyList<RoadLine>? roads = null, IReadOnlyList<ZoneMark>? zones = null, IReadOnlyList<SurveyLine>? surveys = null)
+    public void LoadContents(Cell[] cells, IReadOnlyList<Placement> children, IReadOnlyList<ZoneMark>? zones = null, IReadOnlyList<SurveyLine>? surveys = null)
     {
         if (cells.Length != Cells.Length)
             throw new InvalidDataException("Cell count does not match the block size.");
@@ -515,8 +492,6 @@ public sealed class BlockTemplate
         _children.Clear();
         _children.AddRange(children);
         _roads.Clear();
-        if (roads != null)
-            _roads.AddRange(roads);
         _network = RoadNetwork.Empty;
         _surveys.Clear();
         if (surveys != null)
@@ -643,7 +618,7 @@ public sealed class BlockTemplate
 
     private void EnsureBorder()
     {
-        var thickness = SimConstants.TwoLaneThicknessMeters;
+        var thickness = EditorConstants.TwoLaneThicknessMeters;
         var combined = new List<RoadLine>(_roads.Count + 4);
         combined.AddRange(_roads);
         combined.Add(new RoadLine(0, 0, Width, 0, thickness));

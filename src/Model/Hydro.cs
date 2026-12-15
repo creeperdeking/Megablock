@@ -3,7 +3,7 @@ namespace Megablock;
 /// <summary>A hydro powerplant. The square is half a block, aligned to the half-block grid.</summary>
 public readonly record struct HydroPlant(int X, int Y, float PowerWatts)
 {
-    public int Size => SimConstants.InfrastructureCells;
+    public int Size => EditorConstants.InfrastructureCells;
     public int CenterX => X + Size / 2;
     public int CenterY => Y + Size / 2;
 
@@ -82,7 +82,7 @@ public static class HydroRoute
     public static bool TryFirstSpan(int plantX, int plantY, int targetX, int targetY, out InfrastructureSpan span)
     {
         span = default;
-        var step = SimConstants.InfrastructureCells;
+        var step = EditorConstants.InfrastructureCells;
         (int X, int Y)[] corners =
         [
             (plantX, plantY),

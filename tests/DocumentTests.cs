@@ -7,22 +7,10 @@ public class DocumentTests
     private static List<RoadLine> Drawn(BlockTemplate block) =>
         block.Roads.Where(road => !RoadGeometry.IsBorder(road, block.Width, block.Height)).ToList();
 
-    private static double JobsIn(TemplateStats stats, BuildingUse use) => use switch
-    {
-        BuildingUse.Office => stats.OfficeJobs,
-        BuildingUse.Commercial => stats.CommercialJobs,
-        BuildingUse.Industrial => stats.IndustrialJobs,
-        BuildingUse.Services => stats.ServicesJobs,
-        _ => 0,
-    };
-
-    private static double RingCapacity(int width, int height) =>
-        2d * (width + height) * 2d * SimConstants.RoadVehiclesPerHourPerCell;
-
     [Fact]
     public void Map_cursor_counts_blocks_from_the_center_and_reads_altitude()
     {
-        var block = SimConstants.BlockCells;
+        var block = EditorConstants.BlockCells;
         var width = block * 4;
         var height = block * 4;
         Assert.True(MapCursor.TryBlock(width / 2, height / 2, width, height, out var centerX, out var centerY));
@@ -38,8 +26,8 @@ public class DocumentTests
         var grid = new HalfBlockAltitudes(block, 2, 2, [0f, 10f, 0f, 40f]);
         Assert.Equal("0 m · -2, -2", MapCursor.Describe(0, 0, width, height, grid));
 
-        var map = SimConstants.DefaultCitySize;
-        var blocks = SimConstants.MapBlocks;
+        var map = EditorConstants.DefaultCitySize;
+        var blocks = EditorConstants.MapBlocks;
         (float X, float Y)[] through = [(2.2f / blocks, 1.2f / blocks), (2.8f / blocks, 3.5f / blocks)];
         (float X, float Y)[] other = [(2.1f / blocks, 1.1f / blocks), (2.6f / blocks, 1.4f / blocks)];
         RiverCourse.Use(new RiverGraph(
@@ -53,10 +41,10 @@ public class DocumentTests
                 new RiverEdge(0, 1, 8500f, through),
                 new RiverEdge(2, 3, 2500f, other),
             ]));
-        var inside = 2 * SimConstants.BlockCells + 10;
-        var down = SimConstants.BlockCells + 10;
+        var inside = 2 * EditorConstants.BlockCells + 10;
+        var down = EditorConstants.BlockCells + 10;
         Assert.Equal("—", MapCursor.Describe(-1, down, map, map, null));
-        Assert.Contains("River flow 8.5 m³/s", MapCursor.Describe(inside, SimConstants.BlockCells * 3 + 10, map, map, null));
+        Assert.Contains("River flow 8.5 m³/s", MapCursor.Describe(inside, EditorConstants.BlockCells * 3 + 10, map, map, null));
         Assert.Contains("2 rivers, 11.0 m³/s", MapCursor.Describe(inside, down, map, map, null));
         Assert.DoesNotContain("m³/s", MapCursor.Describe(10, 10, map, map, null));
         RiverCourse.Use(RiverGraph.Empty);
@@ -138,7 +126,7 @@ public class DocumentTests
     [Fact]
     public void Choosing_a_saved_zone_arms_it_on_the_block()
     {
-        var session = new EditorSession(new CityDocument(SimConstants.BlockCells, SimConstants.BlockCells));
+        var session = new EditorSession(new CityDocument(EditorConstants.BlockCells, EditorConstants.BlockCells));
         var design = ZoneDesign.Residential() with { MaxFloors = 3 };
         session.UseBlockZone(new SavedZone("houses", "Houses", design));
 
@@ -152,8 +140,8 @@ public class DocumentTests
     [Fact]
     public void Holding_a_block_on_the_map_does_not_follow_into_the_block_editor()
     {
-        var session = new EditorSession(new CityDocument(SimConstants.BlockCells, SimConstants.BlockCells));
-        var block = session.CreateTemplate("House", SimConstants.BlockCells);
+        var session = new EditorSession(new CityDocument(EditorConstants.BlockCells, EditorConstants.BlockCells));
+        var block = session.CreateTemplate("House", EditorConstants.BlockCells);
         session.SetTool(PaintTool.Road);
         session.SetMode(EditorMode.City);
         session.UseStamp(block.Id);
@@ -168,19 +156,19 @@ public class DocumentTests
     }
 
     [Fact]
-    public void New_cities_start_in_1950_and_legacy_saves_keep_their_year()
+    public void New_cities_start_in_1860_and_explicit_years_round_trip()
     {
         var directory = Path.Combine(Path.GetTempPath(), "megablock-tests", Guid.NewGuid().ToString("N"));
         try
         {
             var session = new EditorSession(new CityDocument(8, 8));
-            Assert.Equal(1950, session.City.Year);
+            Assert.Equal(1860, session.City.Year);
             session.City.Year += 2;
             ProjectStore.Save(session, directory);
-            Assert.Equal(1952, ProjectStore.Load(directory).Session.City.Year);
+            Assert.Equal(1862, ProjectStore.Load(directory).Session.City.Year);
 
-            File.WriteAllText(Path.Combine(directory, "city.json"), """{"version":1,"width":8,"height":8,"placements":[]}""");
-            Assert.Equal(1866, ProjectStore.Load(directory).Session.City.Year);
+            Assert.Throws<InvalidDataException>(() =>
+                ProjectStore.ParseCity("""{"version":1,"width":8,"height":8,"placements":[]}""", []));
         }
         finally
         {
@@ -212,7 +200,7 @@ public class DocumentTests
     }
 
     [Fact]
-    public void Residential_floor_area_becomes_population_capacity()
+    public void Residential_cells_contribute_physical_floor_area()
     {
         var library = new TemplateLibrary();
         var block = new BlockTemplate("house", "House", 2, 2);
@@ -221,10 +209,8 @@ public class DocumentTests
         TemplateMath.Recompute(block, library);
 
         Assert.Equal(36, block.Stats.FloorAreaM2, 3);
-        Assert.Equal(36.0 / 30.0, block.Stats.PopulationCapacity, 3);
-        Assert.Equal(0, block.Stats.Jobs, 3);
+        Assert.Equal(0, block.Stats.Dwellings);
         Assert.Equal(CellKind.Empty, block.Get(1, 0).Kind);
-        Assert.Equal(RingCapacity(2, 2), block.Stats.RoadCapacityPerHour, 3);
     }
 
     [Theory]
@@ -232,7 +218,7 @@ public class DocumentTests
     [InlineData(BuildingUse.Commercial)]
     [InlineData(BuildingUse.Industrial)]
     [InlineData(BuildingUse.Services)]
-    public void Employment_and_mixed_uses_split_floor_area(BuildingUse employment)
+    public void Mixed_and_nonresidential_cells_contribute_their_full_area(BuildingUse employment)
     {
         var library = new TemplateLibrary();
         var block = new BlockTemplate("uses", "Uses", 2, 1);
@@ -244,10 +230,7 @@ public class DocumentTests
         TemplateMath.Recompute(block, library);
 
         Assert.Equal(72, block.Stats.FloorAreaM2, 3);
-        Assert.Equal(36.0 / 20.0, block.Stats.Jobs - (36.0 / 40.0), 3);
-        Assert.Equal(36.0 / 60.0, block.Stats.PopulationCapacity, 3);
-        Assert.Equal(36.0 / 20.0 + 36.0 / 40.0, block.Stats.Jobs, 3);
-        Assert.Equal(36.0 / 20.0, JobsIn(block.Stats, employment), 3);
+        Assert.Equal(0, block.Stats.Dwellings);
     }
 
     [Fact]
@@ -263,7 +246,7 @@ public class DocumentTests
         session.BuildingUse = BuildingUse.Residential;
         Assert.True(session.TryFillZone(4f, 22f));
         session.EndStroke();
-        Assert.True(child.Stats.PopulationCapacity > 0);
+        Assert.True(child.Stats.UnspecifiedLandM2 > 0);
 
         var parent = session.CreateTemplate("Mega", 512);
         session.UseStamp(child.Id);
@@ -273,7 +256,7 @@ public class DocumentTests
         Assert.Equal(CellKind.Empty, parent.Get(0, 128).Kind);
         Assert.False(session.TryStamp(0, 128));
         Assert.True(parent.Children.Count > 1);
-        Assert.Equal(child.Stats.PopulationCapacity * parent.Children.Count, parent.Stats.PopulationCapacity, 3);
+        Assert.Equal(child.Stats.UnspecifiedLandM2 * parent.Children.Count, parent.Stats.UnspecifiedLandM2, 3);
         Assert.DoesNotContain(parent.Cells, cell => cell.Kind == CellKind.Building);
     }
 
@@ -286,7 +269,7 @@ public class DocumentTests
         session.SetTool(PaintTool.Building);
         Assert.False(session.TryFillZone(40, 30));
 
-        Assert.True(block.AddRoad(new RoadLine(0, 40, 80, 40, SimConstants.LaneThicknessMeters)));
+        Assert.True(block.AddRoad(new RoadLine(0, 40, 80, 40, EditorConstants.LaneThicknessMeters)));
         session.SetTool(PaintTool.Building);
         Assert.True(session.TryFillZone(24, 30));
         Assert.True(block.ZoneCovers(24, 30));
@@ -305,8 +288,8 @@ public class DocumentTests
     public void A_cell_on_a_road_is_not_zoneable_from_another_road()
     {
         var block = new BlockTemplate("pair", "Pair", 40, 40);
-        Assert.True(block.AddRoad(new RoadLine(0, 10, 30, 10, SimConstants.LaneThicknessMeters)));
-        Assert.True(block.AddRoad(new RoadLine(0, 18, 30, 18, SimConstants.LaneThicknessMeters)));
+        Assert.True(block.AddRoad(new RoadLine(0, 10, 30, 10, EditorConstants.LaneThicknessMeters)));
+        Assert.True(block.AddRoad(new RoadLine(0, 18, 30, 18, EditorConstants.LaneThicknessMeters)));
 
         Assert.False(block.IsZoneable(12, 18));
         Assert.False(block.IsZoneable(12, 17));
@@ -320,14 +303,14 @@ public class DocumentTests
         var session = new EditorSession(new CityDocument(128, 128));
         var block = new BlockTemplate("from-road", "From road", 80, 60);
         session.AdoptLoaded(block, select: true);
-        Assert.True(block.AddRoad(new RoadLine(0, 20, 80, 20, SimConstants.LaneThicknessMeters)));
+        Assert.True(block.AddRoad(new RoadLine(0, 20, 80, 20, EditorConstants.LaneThicknessMeters)));
         session.SetTool(PaintTool.Building);
         Assert.False(block.IsZoneable(16, 20));
         Assert.True(session.TryFillZone(16, 20));
         Assert.True(block.ZoneCovers(16, 10) ^ block.ZoneCovers(16, 30));
         Assert.Equal(CellKind.Empty, block.Get(16, 18).Kind);
 
-        Assert.True(block.AddRoad(new RoadLine(0, 50, 80, 50, SimConstants.TwoLaneThicknessMeters)));
+        Assert.True(block.AddRoad(new RoadLine(0, 50, 80, 50, EditorConstants.TwoLaneThicknessMeters)));
         session.SetTool(PaintTool.Building);
         Assert.True(session.TryFillZone(16, 40));
         Assert.True(block.ZoneCovers(16, 40));
@@ -341,7 +324,7 @@ public class DocumentTests
         var session = new EditorSession(new CityDocument(128, 128));
         var block = new BlockTemplate("erase", "Erase", 80, 60);
         session.AdoptLoaded(block, select: true);
-        Assert.True(block.AddRoad(new RoadLine(0, 30, 40, 30, SimConstants.LaneThicknessMeters)));
+        Assert.True(block.AddRoad(new RoadLine(0, 30, 40, 30, EditorConstants.LaneThicknessMeters)));
         session.SetTool(PaintTool.Building);
         Assert.True(session.TryFillZone(20, 20));
         Assert.True(block.ZoneCovers(20, 20));
@@ -363,7 +346,7 @@ public class DocumentTests
     [Fact]
     public void A_zone_cuts_only_the_road_inside_it()
     {
-        var road = new RoadLine(0, 0, 10, 0, SimConstants.LaneThicknessMeters);
+        var road = new RoadLine(0, 0, 10, 0, EditorConstants.LaneThicknessMeters);
         var zone = new (float X, float Y)[] { (3f, -2f), (7f, -2f), (7f, 2f), (3f, 2f) };
         var clip = RoadGeometry.Clip(road, zone);
 
@@ -384,11 +367,11 @@ public class DocumentTests
         var session = new EditorSession(new CityDocument(128, 128));
         var block = new BlockTemplate("pick", "Pick", 80, 60);
         session.AdoptLoaded(block, select: true);
-        Assert.True(block.AddRoad(new RoadLine(0, 30, 80, 30, SimConstants.LaneThicknessMeters)));
+        Assert.True(block.AddRoad(new RoadLine(0, 30, 80, 30, EditorConstants.LaneThicknessMeters)));
         session.SetTool(PaintTool.Building);
         session.BuildingUse = BuildingUse.Residential;
         Assert.True(session.TryFillZone(20, 20));
-        Assert.True(block.AddRoad(new RoadLine(0, 8, 80, 8, SimConstants.LaneThicknessMeters)));
+        Assert.True(block.AddRoad(new RoadLine(0, 8, 80, 8, EditorConstants.LaneThicknessMeters)));
         BlockSymmetry.Reflect(block);
         session.SetTool(PaintTool.Building);
         session.BuildingUse = BuildingUse.Office;
@@ -412,7 +395,7 @@ public class DocumentTests
     public void A_road_is_a_line_between_corners_and_its_zone_edge_is_parallel()
     {
         var block = new BlockTemplate("edge", "Edge", 16, 16);
-        var road = new RoadLine(2, 2, 12, 12, SimConstants.LaneThicknessMeters);
+        var road = new RoadLine(2, 2, 12, 12, EditorConstants.LaneThicknessMeters);
         Assert.True(block.AddRoad(road));
         Assert.False(block.AddRoad(road));
 
@@ -420,7 +403,7 @@ public class DocumentTests
         Assert.Equal(4, corners.Length);
         var width = MathF.Sqrt(MathF.Pow(corners[3].X - corners[0].X, 2) + MathF.Pow(corners[3].Y - corners[0].Y, 2));
         Assert.Equal(road.HalfWidthCells * 2f, width, 3);
-        Assert.Equal(SimConstants.LaneThicknessMeters / SimConstants.CellSizeMeters, width, 3);
+        Assert.Equal(EditorConstants.LaneThicknessMeters / EditorConstants.CellSizeMeters, width, 3);
 
         Assert.True(RoadGeometry.TryDragBand(block.Roads, 8.5f, 6.5f, 10.5f, 8.5f, out var band));
         var zone = band.Corners();
@@ -441,7 +424,7 @@ public class DocumentTests
     public void Zone_beside_a_straight_road_stays_a_square()
     {
         var block = new BlockTemplate("square", "Square", 12, 8);
-        Assert.True(block.AddRoad(new RoadLine(1, 4, 9, 4, SimConstants.LaneThicknessMeters)));
+        Assert.True(block.AddRoad(new RoadLine(1, 4, 9, 4, EditorConstants.LaneThicknessMeters)));
         for (var x = 1; x <= 8; x++)
             block.SetCell(x, 3, Cell.Building(1, BuildingUse.Residential));
 
@@ -461,7 +444,7 @@ public class DocumentTests
     {
         var library = new TemplateLibrary();
         var block = new BlockTemplate("edge", "Edge", 6, 6);
-        Assert.True(block.AddRoad(new RoadLine(1, 1, 5, 5, SimConstants.LaneThicknessMeters)));
+        Assert.True(block.AddRoad(new RoadLine(1, 1, 5, 5, EditorConstants.LaneThicknessMeters)));
         for (var i = 2; i <= 4; i++)
             block.SetCell(i, i - 1, Cell.Building(1, BuildingUse.Residential));
 
@@ -481,7 +464,7 @@ public class DocumentTests
         var session = new EditorSession(new CityDocument(128, 128));
         var block = new BlockTemplate("diagonal", "Diagonal zone", 80, 70);
         session.AdoptLoaded(block, select: true);
-        Assert.True(block.AddRoad(new RoadLine(0, 0, 70, 70, SimConstants.LaneThicknessMeters)));
+        Assert.True(block.AddRoad(new RoadLine(0, 0, 70, 70, EditorConstants.LaneThicknessMeters)));
         session.SetTool(PaintTool.Building);
         Assert.True(session.TryFillZone(26.5f, 33.5f));
 
@@ -548,14 +531,11 @@ public class DocumentTests
 
         session.EndStroke();
         Assert.True(parent.Revision > parentRevision);
-        Assert.Equal(
-            child.Stats.RoadCapacityPerHour * parent.Children.Count + RingCapacity(parent.Width, parent.Height),
-            parent.Stats.RoadCapacityPerHour,
-            3);
+        Assert.Equal(parent.Children.Count * child.Stats.CurbSpaces, parent.Stats.CurbSpaces);
     }
 
     [Fact]
-    public void City_placements_sum_template_stats()
+    public void City_placements_without_imports_have_zero_source_totals()
     {
         var session = new EditorSession(new CityDocument(8, 6));
         var block = new BlockTemplate("row", "Row", 2, 1);
@@ -566,7 +546,7 @@ public class DocumentTests
         Assert.True(session.TryStamp(0, 0));
         Assert.True(session.TryStamp(2, 0));
 
-        Assert.Equal(block.Stats.RoadCapacityPerHour * 2, session.City.SumPlacements(session.Library).RoadCapacityPerHour, 3);
+        Assert.Equal((0d, 0d, 0d), session.City.SourceTotals());
     }
 
     [Fact]
@@ -599,7 +579,7 @@ public class DocumentTests
     {
         var library = new TemplateLibrary();
         var block = new BlockTemplate("diag", "Diag", 4, 4);
-        Assert.True(block.AddRoad(new RoadLine(0, 0, 3, 3, SimConstants.LaneThicknessMeters)));
+        Assert.True(block.AddRoad(new RoadLine(0, 0, 3, 3, EditorConstants.LaneThicknessMeters)));
         library.Add(block);
         const int ppc = 8;
         var pixels = TemplateImage.Bake(block, library, ppc);
@@ -643,7 +623,7 @@ public class DocumentTests
             Assert.Empty(compact.Warnings);
             Assert.Equal(child.Cells.ToArray(), compact.Session.Library.Find(child.Id)!.Cells.ToArray());
 
-            // Legacy indented arrays must still load through the same reader.
+            // Whitespace does not affect the cell array.
             File.WriteAllText(file, File.ReadAllText(file).Replace(cells, cells.Replace(",", ",\n    ")));
             var loaded = ProjectStore.Load(directory);
             Assert.Empty(loaded.Warnings);
@@ -695,15 +675,6 @@ public class DocumentTests
             File.WriteAllText(Path.Combine(directory, "view.json"), """{"tab":0,"mapX":1200,"mapY":-40,"mapZoom":0.25}""");
             Assert.Equal(MapLayers.All, ProjectStore.Load(directory).View.ShownLayers);
 
-            // Legacy simulation views still supply the camera for the map.
-            ProjectStore.SaveView(directory, new EditorView(EditorTab.CitySimulation, 3600f, 720f, 0.5f));
-            var simulation = ProjectStore.Load(directory).View;
-            Assert.Equal(4, simulation.Tab);
-            Assert.True(simulation.HasMapCamera);
-            Assert.Equal(3600f, simulation.MapX);
-            Assert.Equal(720f, simulation.MapY);
-            Assert.Equal(0.5f, simulation.MapZoom);
-
             ProjectStore.SaveView(directory, new EditorView(1, 1200f, -40f, 0.25f));
             var block = ProjectStore.Load(directory);
             Assert.Equal(1, block.View.Tab);
@@ -724,7 +695,7 @@ public class DocumentTests
         var directory = Path.Combine(Path.GetTempPath(), "megablock-tests", Guid.NewGuid().ToString("N"));
         try
         {
-            var block = SimConstants.BlockCells;
+            var block = EditorConstants.BlockCells;
             short[] samples = [10, 30, 50, 70];
             var grid = TerrainElevation.BuildGrid(block * 2, block * 2, 2, 2, samples);
             Assert.NotNull(grid);
@@ -747,7 +718,7 @@ public class DocumentTests
             Assert.NotNull(stored);
             Assert.Equal(grid.Meters, stored!.Meters);
 
-            File.WriteAllText(Path.Combine(directory, "city.json"), """{"version":1,"width":512,"height":512,"placements":[]}""");
+            File.WriteAllText(Path.Combine(directory, "city.json"), """{"version":3,"width":512,"height":512,"placements":[]}""");
             Directory.CreateDirectory(Path.Combine(directory, "terrain"));
             var bytes = new byte[samples.Length * sizeof(short)];
             Buffer.BlockCopy(samples, 0, bytes, 0, bytes.Length);
@@ -770,8 +741,8 @@ public class DocumentTests
         var directory = Path.Combine(Path.GetTempPath(), "megablock-tests", Guid.NewGuid().ToString("N"));
         try
         {
-            var block = SimConstants.BlockCells;
-            var step = SimConstants.InfrastructureCells;
+            var block = EditorConstants.BlockCells;
+            var step = EditorConstants.InfrastructureCells;
             short[] coarse = [10, 30, 50, 70];
             var averaged = TerrainElevation.BuildGrid(block * 2, block * 2, 2, 2, coarse);
             Assert.NotNull(averaged);
@@ -812,7 +783,7 @@ public class DocumentTests
     [Fact]
     public void Contours_cross_a_cell_every_ten_meters()
     {
-        var step = SimConstants.InfrastructureCells;
+        var step = EditorConstants.InfrastructureCells;
         var grid = new HalfBlockAltitudes(step, 2, 2, [0f, 0f, 0f, 40f]);
         var lines = ContourLines.Build(grid);
         Assert.Equal(3, lines.Count);
@@ -826,7 +797,7 @@ public class DocumentTests
     [Fact]
     public void Sea_level_contour_is_marked_apart_from_the_index_lines()
     {
-        var step = SimConstants.InfrastructureCells;
+        var step = EditorConstants.InfrastructureCells;
         var grid = new HalfBlockAltitudes(step, 2, 2, [-20f, -20f, -20f, 20f]);
         var lines = ContourLines.Build(grid);
         Assert.Contains(lines, line => line.SeaLevel);
@@ -836,7 +807,7 @@ public class DocumentTests
     [Fact]
     public void Every_hundred_meters_is_written_on_the_contour()
     {
-        var step = SimConstants.InfrastructureCells;
+        var step = EditorConstants.InfrastructureCells;
         var grid = new HalfBlockAltitudes(step, 6, 2,
         [
             0f, 0f, 0f, 0f, 0f, 0f,
@@ -859,7 +830,7 @@ public class DocumentTests
     [Fact]
     public void Contour_numbers_face_the_higher_ground()
     {
-        var step = SimConstants.InfrastructureCells;
+        var step = EditorConstants.InfrastructureCells;
         var hill = new HalfBlockAltitudes(step, 3, 3,
         [
             0f, 0f, 0f,
@@ -900,8 +871,8 @@ public class DocumentTests
     [Fact]
     public void Infrastructure_elevation_averages_blocks_that_meet()
     {
-        var block = SimConstants.BlockCells;
-        var half = SimConstants.InfrastructureCells;
+        var block = EditorConstants.BlockCells;
+        var half = EditorConstants.InfrastructureCells;
         short[] samples =
         [
             10, 30,
@@ -937,18 +908,18 @@ public class DocumentTests
     [Fact]
     public void Infrastructure_snaps_to_the_half_block_grid()
     {
-        var half = SimConstants.InfrastructureCells;
-        var session = new EditorSession(new CityDocument(SimConstants.BlockCells, SimConstants.BlockCells));
+        var half = EditorConstants.InfrastructureCells;
+        var session = new EditorSession(new CityDocument(EditorConstants.BlockCells, EditorConstants.BlockCells));
         session.SetMode(EditorMode.City);
         session.UseInfrastructure(InfrastructureKind.Railway);
         Assert.True(session.TryTraceInfrastructure(half - 20, 10));
         Assert.Equal(half, session.TraceOriginX);
         Assert.Equal(0, session.TraceOriginY);
-        Assert.True(session.TryTraceInfrastructure(SimConstants.BlockCells - 10, half + 15));
+        Assert.True(session.TryTraceInfrastructure(EditorConstants.BlockCells - 10, half + 15));
         Assert.True(session.FinishTrace());
         var link = Assert.Single(session.City.Infrastructure.Links());
         Assert.Equal(half, Math.Min(link.X0, link.X1));
-        Assert.Equal(SimConstants.BlockCells, Math.Max(link.X0, link.X1));
+        Assert.Equal(EditorConstants.BlockCells, Math.Max(link.X0, link.X1));
         Assert.Equal(0, Math.Min(link.Y0, link.Y1));
         Assert.Equal(half, Math.Max(link.Y0, link.Y1));
     }
@@ -1035,7 +1006,7 @@ public class DocumentTests
     public void A_dam_on_the_map_can_miss_a_river_and_still_records_the_flow()
     {
         var valley = Band(10, [100f, 100f, 70f, 40f, 70f, 100f, 140f, 100f, 100f]);
-        var city = new CityDocument(SimConstants.DefaultCitySize, SimConstants.DefaultCitySize);
+        var city = new CityDocument(EditorConstants.DefaultCitySize, EditorConstants.DefaultCitySize);
         city.HalfBlockAltitudes = valley;
         var session = new EditorSession(city);
         session.SetMode(EditorMode.City);
@@ -1050,7 +1021,7 @@ public class DocumentTests
         Assert.Contains("River flow —", dryLines);
         Assert.True(session.TryUndo());
 
-        var y = 7.25f / SimConstants.DefaultCitySize;
+        var y = 7.25f / EditorConstants.DefaultCitySize;
         RiverCourse.Use(new RiverGraph(
             [new RiverNode(0f, y), new RiverNode(1f, y)],
             [new RiverEdge(0, 1, 8500f, [(0f, y), (1f, y)])]));
@@ -1114,7 +1085,7 @@ public class DocumentTests
         }
 
         Assert.True(highest > crest);
-        var cap = DamFace.CrestWidthMeters / SimConstants.CellSizeMeters;
+        var cap = DamFace.CrestWidthMeters / EditorConstants.CellSizeMeters;
         var foundCap = false;
         foreach (var face in faces)
         {
@@ -1401,7 +1372,7 @@ public class DocumentTests
         var plant = Assert.Single(session.City.HydroPlants);
         Assert.Equal(0, plant.X);
         Assert.Equal(0, plant.Y);
-        Assert.Equal(SimConstants.InfrastructureCells, plant.Size);
+        Assert.Equal(EditorConstants.InfrastructureCells, plant.Size);
 
         Assert.True(session.TryHydroClick(40f, 40f));
         Assert.True(session.HasHydroOrigin);
@@ -1470,22 +1441,22 @@ public class DocumentTests
         Assert.Equal((int)end.X, session.TraceOriginX);
         Assert.Equal((int)end.Y, session.TraceOriginY);
 
-        Assert.True(session.TryHydroClick(end.X + SimConstants.InfrastructureCells, end.Y));
+        Assert.True(session.TryHydroClick(end.X + EditorConstants.InfrastructureCells, end.Y));
         Assert.True(session.FinishTrace());
         Assert.Single(session.City.HydroPlants);
         Assert.Equal(3, session.City.HydroConduits.Count);
-        Assert.Equal(end.X + SimConstants.InfrastructureCells, session.City.HydroConduits[^1].X, 0.1f);
+        Assert.Equal(end.X + EditorConstants.InfrastructureCells, session.City.HydroConduits[^1].X, 0.1f);
         Assert.Equal(end.Y, session.City.HydroConduits[^1].Y, 0.1f);
         Assert.Equal(start.X, session.City.HydroConduits[0].X, 0.1f);
 
         Assert.True(session.TryHydroClick(start.X, start.Y + 12f, 8f));
         Assert.Equal((int)start.X, session.TraceOriginX);
         Assert.Equal((int)start.Y, session.TraceOriginY);
-        Assert.True(session.TryHydroClick(start.X, start.Y - SimConstants.InfrastructureCells));
+        Assert.True(session.TryHydroClick(start.X, start.Y - EditorConstants.InfrastructureCells));
         Assert.True(session.FinishTrace());
         Assert.Equal(start.X, session.City.HydroConduits[^1].X, 0.1f);
-        Assert.Equal(start.Y - SimConstants.InfrastructureCells, session.City.HydroConduits[^1].Y, 0.1f);
-        Assert.Equal(end.X + SimConstants.InfrastructureCells, session.City.HydroConduits[0].X, 0.1f);
+        Assert.Equal(start.Y - EditorConstants.InfrastructureCells, session.City.HydroConduits[^1].Y, 0.1f);
+        Assert.Equal(end.X + EditorConstants.InfrastructureCells, session.City.HydroConduits[0].X, 0.1f);
     }
 
     [Fact]
@@ -1512,24 +1483,24 @@ public class DocumentTests
 
         (float X, float Y)[] regional =
         [
-            (2.2f / SimConstants.MapBlocks, 1.2f / SimConstants.MapBlocks),
-            (2.8f / SimConstants.MapBlocks, 1.8f / SimConstants.MapBlocks),
+            (2.2f / EditorConstants.MapBlocks, 1.2f / EditorConstants.MapBlocks),
+            (2.8f / EditorConstants.MapBlocks, 1.8f / EditorConstants.MapBlocks),
         ];
         RiverCourse.Use(new RiverGraph(
             [new RiverNode(regional[0].X, regional[0].Y), new RiverNode(regional[1].X, regional[1].Y)],
             [new RiverEdge(0, 1, 300f, regional)]));
-        var session = new EditorSession(new CityDocument(SimConstants.DefaultCitySize, SimConstants.DefaultCitySize));
+        var session = new EditorSession(new CityDocument(EditorConstants.DefaultCitySize, EditorConstants.DefaultCitySize));
         session.SetMode(EditorMode.City);
         session.UseInfrastructure(InfrastructureKind.Conduit);
         Assert.False(session.TryHydroClick(20f, 30f));
         Assert.Empty(session.City.HydroPlants);
         Assert.Contains("river", session.Status, StringComparison.OrdinalIgnoreCase);
 
-        var placed = session.TryHydroClick(2 * SimConstants.BlockCells + 20f, SimConstants.BlockCells + 20f);
+        var placed = session.TryHydroClick(2 * EditorConstants.BlockCells + 20f, EditorConstants.BlockCells + 20f);
         Assert.True(placed);
         var plant = Assert.Single(session.City.HydroPlants);
-        Assert.Equal(2 * SimConstants.BlockCells, plant.X);
-        Assert.Equal(SimConstants.BlockCells, plant.Y);
+        Assert.Equal(2 * EditorConstants.BlockCells, plant.X);
+        Assert.Equal(EditorConstants.BlockCells, plant.Y);
         RiverCourse.Use(RiverGraph.Empty);
     }
 
@@ -1639,7 +1610,7 @@ public class DocumentTests
         var directory = Path.Combine(Path.GetTempPath(), "megablock-tests", Guid.NewGuid().ToString("N"));
         try
         {
-            var block = SimConstants.BlockCells;
+            var block = EditorConstants.BlockCells;
             var session = new EditorSession(new CityDocument(block * 2, block * 2));
             session.SetMode(EditorMode.City);
             session.UseInfrastructure(InfrastructureKind.Highway);
@@ -1674,7 +1645,7 @@ public class DocumentTests
         var directory = Path.Combine(Path.GetTempPath(), "megablock-tests", Guid.NewGuid().ToString("N"));
         try
         {
-            var block = SimConstants.BlockCells;
+            var block = EditorConstants.BlockCells;
             var session = new EditorSession(new CityDocument(block * 2, block * 2));
             session.SetMode(EditorMode.City);
             Assert.Equal("Aqueduct", CityPlan.Label(InfrastructureKind.Aqueduct));
@@ -1711,7 +1682,7 @@ public class DocumentTests
         Assert.Equal(40f, attachY, 3);
         Assert.False(DamFace.TryAttach(null, 20f, 40f, 80f, 40f, 0f, 1f, 50f, 80f, 4f, out _, out _, out _));
 
-        var block = SimConstants.BlockCells;
+        var block = EditorConstants.BlockCells;
         var session = new EditorSession(new CityDocument(block * 4, block * 4));
         session.SetMode(EditorMode.City);
         Assert.True(session.City.Infrastructure.TryConnectPrecise(InfrastructureKind.Dam, 20f, 40f, 80f, 40f));
@@ -1854,7 +1825,7 @@ public class DocumentTests
     [Fact]
     public void Highway_junctions_follow_how_the_roads_meet()
     {
-        var block = SimConstants.BlockCells;
+        var block = EditorConstants.BlockCells;
         var cross = new InfrastructureNetwork();
         Assert.True(cross.TryConnect(InfrastructureKind.Highway, 0, block, block, block));
         Assert.True(cross.TryConnect(InfrastructureKind.Highway, block, block, block * 2, block));
@@ -1872,13 +1843,6 @@ public class DocumentTests
         Assert.Equal(3, HighwayJunctions.Legs(tee, block * 2, block));
         Assert.Equal("Separated", HighwayJunctions.Label(HighwayJunctionKind.GradeSeparated));
         Assert.Equal("Connected", HighwayJunctions.Label(HighwayJunctionKind.Connected));
-        Assert.True(HighwayJunctions.TryParse("Cloverleaf", out var legacy));
-        Assert.Equal(HighwayJunctionKind.Connected, legacy);
-        Assert.True(HighwayJunctions.TryParse("Stack", out legacy));
-        Assert.Equal(HighwayJunctionKind.Connected, legacy);
-        Assert.True(HighwayJunctions.TryParse("Trumpet", out legacy));
-        Assert.Equal(HighwayJunctionKind.Connected, legacy);
-
         Assert.Equal(192, HighwayJunctions.FootprintMeters(HighwayJunctionKind.GradeSeparated));
         Assert.Equal(768, HighwayJunctions.FootprintMeters(HighwayJunctionKind.Connected));
         Assert.True(HighwayJunctions.FootprintCells(HighwayJunctionKind.GradeSeparated) < HighwayJunctions.FootprintCells(HighwayJunctionKind.Connected));
@@ -1908,10 +1872,6 @@ public class DocumentTests
             var loaded = ProjectStore.Load(directory).Session;
             Assert.True(loaded.TryJunction(block * 2, block, out var kind));
             Assert.Equal(HighwayJunctionKind.Connected, kind);
-            File.WriteAllText(Path.Combine(directory, "city.json"), json.Replace("\"kind\": \"Connected\"", "\"kind\": \"Cloverleaf\"", StringComparison.Ordinal));
-            var migrated = ProjectStore.Load(directory).Session;
-            Assert.True(migrated.TryJunction(block * 2, block, out var oldKind));
-            Assert.Equal(HighwayJunctionKind.Connected, oldKind);
             Assert.Equal(3, HighwayJunctions.Legs(loaded.City.Infrastructure, block * 2, block));
         }
         finally
@@ -1924,7 +1884,7 @@ public class DocumentTests
     [Fact]
     public void Straight_strokes_merge_and_a_junction_keeps_its_node()
     {
-        var block = SimConstants.BlockCells;
+        var block = EditorConstants.BlockCells;
         var network = new InfrastructureNetwork();
         Assert.True(network.TryConnect(InfrastructureKind.Highway, 0, 0, block, 0));
         Assert.True(network.TryConnect(InfrastructureKind.Highway, block, 0, block * 2, 0));
@@ -1994,8 +1954,8 @@ public class DocumentTests
     [Fact]
     public void Only_a_highway_crossing_a_highway_is_cut_at_a_shared_node()
     {
-        var block = SimConstants.BlockCells;
-        var half = SimConstants.InfrastructureCells;
+        var block = EditorConstants.BlockCells;
+        var half = EditorConstants.InfrastructureCells;
         var network = new InfrastructureNetwork();
         Assert.True(network.TryConnect(InfrastructureKind.Railway, 0, half, block * 2, half));
         Assert.True(network.TryConnect(InfrastructureKind.Aqueduct, block, 0, block, block * 2));
@@ -2075,11 +2035,11 @@ public class DocumentTests
             Assert.False(session.TryPlaceZone(10, 20));
             session.UseInfrastructure(InfrastructureKind.Railway);
             Assert.True(session.TryTraceInfrastructure(0, 0));
-            Assert.True(session.TryTraceInfrastructure(SimConstants.BlockCells, 0));
-            Assert.True(session.TryTraceInfrastructure(SimConstants.BlockCells, SimConstants.BlockCells));
+            Assert.True(session.TryTraceInfrastructure(EditorConstants.BlockCells, 0));
+            Assert.True(session.TryTraceInfrastructure(EditorConstants.BlockCells, EditorConstants.BlockCells));
             session.UndoTraceNode();
             Assert.Single(session.OpenTrace);
-            Assert.Equal(SimConstants.BlockCells, session.TraceOriginX);
+            Assert.Equal(EditorConstants.BlockCells, session.TraceOriginX);
             Assert.Equal(0, session.TraceOriginY);
             session.UndoTraceNode();
             Assert.Empty(session.OpenTrace);
@@ -2088,11 +2048,11 @@ public class DocumentTests
             Assert.Empty(session.City.Infrastructure.Edges);
             Assert.False(session.HasTraceOrigin);
             Assert.True(session.TryTraceInfrastructure(0, 0));
-            Assert.True(session.TryTraceInfrastructure(SimConstants.BlockCells, 0));
+            Assert.True(session.TryTraceInfrastructure(EditorConstants.BlockCells, 0));
             Assert.True(session.FinishTrace());
             session.UseInfrastructure(InfrastructureKind.Aqueduct);
             Assert.True(session.TryTraceInfrastructure(0, 0));
-            Assert.True(session.TryTraceInfrastructure(0, SimConstants.BlockCells));
+            Assert.True(session.TryTraceInfrastructure(0, EditorConstants.BlockCells));
             Assert.True(session.FinishTrace());
             ProjectStore.Save(session, directory);
 
@@ -2102,8 +2062,8 @@ public class DocumentTests
             Assert.Equal(10, loaded.Session.City.Zones[0].X);
             Assert.Equal(3, loaded.Session.City.Infrastructure.Nodes.Count);
             Assert.Equal(2, loaded.Session.City.Infrastructure.Edges.Count);
-            Assert.Contains(loaded.Session.City.Infrastructure.Links(), link => link.Kind == InfrastructureKind.Railway && link.X1 == SimConstants.BlockCells);
-            Assert.Contains(loaded.Session.City.Infrastructure.Links(), link => link.Kind == InfrastructureKind.Aqueduct && link.Y1 == SimConstants.BlockCells);
+            Assert.Contains(loaded.Session.City.Infrastructure.Links(), link => link.Kind == InfrastructureKind.Railway && link.X1 == EditorConstants.BlockCells);
+            Assert.Contains(loaded.Session.City.Infrastructure.Links(), link => link.Kind == InfrastructureKind.Aqueduct && link.Y1 == EditorConstants.BlockCells);
 
             Assert.True(session.TryUndo());
             Assert.Single(session.City.Infrastructure.Edges);
@@ -2122,7 +2082,7 @@ public class DocumentTests
     [Fact]
     public void Map_placement_snaps_a_block_onto_the_city_grid()
     {
-        var step = SimConstants.BlockCells;
+        var step = EditorConstants.BlockCells;
         var session = new EditorSession(new CityDocument(step * 2, step * 2));
         var block = session.CreateTemplate("House", step);
         var shop = session.CreateTemplate("Shop", step);
@@ -2153,7 +2113,7 @@ public class DocumentTests
     [Fact]
     public void Map_brush_places_every_block_inside_its_radius()
     {
-        var step = SimConstants.BlockCells;
+        var step = EditorConstants.BlockCells;
         Assert.Equal(1, BrushCount(StampBrushShape.Square, 1));
         Assert.Equal(1, BrushCount(StampBrushShape.Circle, 1));
         Assert.Equal(4, BrushCount(StampBrushShape.Square, 2));
@@ -2197,7 +2157,7 @@ public class DocumentTests
 
     private static int BrushCount(StampBrushShape shape, int size)
     {
-        var step = SimConstants.BlockCells;
+        var step = EditorConstants.BlockCells;
         var cells = new List<(int X, int Y)>();
         StampBrush.Collect(step * 10, step * 10, step * 40, step * 40, shape, size, cells);
         return cells.Count;
@@ -2206,7 +2166,7 @@ public class DocumentTests
     [Fact]
     public void Area_delete_clips_the_part_inside_the_rectangle()
     {
-        var block = SimConstants.BlockCells;
+        var block = EditorConstants.BlockCells;
         var session = new EditorSession(new CityDocument(block * 4, block * 4));
         session.SetMode(EditorMode.City);
         session.UseInfrastructure(InfrastructureKind.Railway);
@@ -2261,8 +2221,8 @@ public class DocumentTests
     [Fact]
     public void Area_delete_removes_a_clicked_line_up_to_the_next_bend()
     {
-        var block = SimConstants.BlockCells;
-        var half = SimConstants.InfrastructureCells;
+        var block = EditorConstants.BlockCells;
+        var half = EditorConstants.InfrastructureCells;
         var session = new EditorSession(new CityDocument(block * 4, block * 4));
         session.SetMode(EditorMode.City);
         session.UseInfrastructure(InfrastructureKind.Railway);
@@ -2310,10 +2270,10 @@ public class DocumentTests
             Assert.True(loaded.CreatedDefault);
             Assert.Single(loaded.Session.Library.All);
             var block = loaded.Session.Library.All.Single();
-            Assert.Equal(SimConstants.DefaultTemplateSize, block.Width);
-            Assert.Equal(SimConstants.DefaultTemplateSize, block.Height);
-            Assert.Equal(SimConstants.DefaultCitySize, loaded.Session.City.Width);
-            Assert.Equal(SimConstants.MapBlocks, loaded.Session.City.Width / SimConstants.BlockCells);
+            Assert.Equal(EditorConstants.DefaultTemplateSize, block.Width);
+            Assert.Equal(EditorConstants.DefaultTemplateSize, block.Height);
+            Assert.Equal(EditorConstants.DefaultCitySize, loaded.Session.City.Width);
+            Assert.Equal(EditorConstants.MapBlocks, loaded.Session.City.Width / EditorConstants.BlockCells);
         }
         finally
         {
@@ -2434,7 +2394,7 @@ public class DocumentTests
     public void A_road_that_meets_the_border_is_marked_and_the_ring_corners_are_not()
     {
         var block = new BlockTemplate("edge", "Edge", 32, 32);
-        Assert.True(block.AddRoad(new RoadLine(0, 10, 8, 10, SimConstants.LaneThicknessMeters)));
+        Assert.True(block.AddRoad(new RoadLine(0, 10, 8, 10, EditorConstants.LaneThicknessMeters)));
 
         var links = RoadGeometry.BorderConnections(block.Roads, block.Width, block.Height);
         Assert.Contains(links, point => point.X == 0 && point.Y == 10);
@@ -2445,7 +2405,7 @@ public class DocumentTests
     public void Outside_connections_sit_every_96_metres_and_roads_may_meet_only_there()
     {
         Assert.Equal(32, RoadGeometry.ExternalConnectionCells);
-        Assert.Equal(96, SimConstants.ExternalConnectionMeters);
+        Assert.Equal(96, EditorConstants.ExternalConnectionMeters);
 
         var wide = RoadGeometry.ExternalConnections(256, 128);
         Assert.Equal(24, wide.Count);
@@ -2483,7 +2443,7 @@ public class DocumentTests
         Assert.True(session.TryRoadClick(24, 32));
         Assert.Contains(block.Roads, road => road.X0 == 0 && road.Y0 == 32 && road.X1 == 24 && road.Y1 == 32);
 
-        Assert.True(block.AddRoad(new RoadLine(20, 40, 70, 40, SimConstants.LaneThicknessMeters)));
+        Assert.True(block.AddRoad(new RoadLine(20, 40, 70, 40, EditorConstants.LaneThicknessMeters)));
         Assert.True(session.TryRoadClick(40, 40));
         Assert.Equal(40, session.RoadOriginX);
         Assert.Equal(40, session.RoadOriginY);
@@ -2592,21 +2552,6 @@ public class DocumentTests
             Assert.Contains(loaded.Network.Nodes, node => node.X == 0 && node.Y == 8 && node.Outside);
             Assert.Contains(loaded.Network.Edges, edge => edge.Type == "arterial");
 
-            File.WriteAllText(Path.Combine(directory, "templates", "legacy.json"), """
-                {
-                  "version": 1,
-                  "id": "legacy",
-                  "name": "Legacy",
-                  "width": 4,
-                  "height": 4,
-                  "cells": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-                  "roads": [{ "x0": 0, "y0": 2, "x1": 4, "y1": 2, "thickness": 6, "design": "lane" }]
-                }
-                """);
-            var legacy = ProjectStore.Load(directory).Session.Library.Find("legacy")!;
-            Assert.Contains(legacy.Network.Nodes, node => node.X == 0 && node.Y == 2 && node.Outside);
-            Assert.Contains(legacy.Network.Nodes, node => node.X == 4 && node.Y == 2 && node.Outside);
-            Assert.Contains(legacy.Network.Edges, edge => edge.Type == "lane" && edge.ThicknessMeters == 6f);
         }
         finally
         {
@@ -2628,34 +2573,31 @@ public class DocumentTests
         Assert.True(session.TryRoadClick(6, 32));
         Assert.False(session.HasRoadOrigin);
         var line = Assert.Single(block.Roads, road => road.X0 == 0 && road.Y0 == 32 && road.X1 == 6 && road.Y1 == 32);
-        Assert.Equal(SimConstants.LaneThicknessMeters, line.ThicknessMeters);
+        Assert.Equal(EditorConstants.LaneThicknessMeters, line.ThicknessMeters);
         Assert.Equal(RoadGeometry.Mirrors(line, block.Width, block.Mirror).Count(), Drawn(block).Count);
         Assert.All(block.Cells, cell => Assert.Equal(CellKind.Empty, cell.Kind));
         session.EndStroke();
-        Assert.Equal(RoadGeometry.Capacity(block.Roads), block.Stats.RoadCapacityPerHour, 3);
 
         session.SetTool(PaintTool.RoadTwo);
         Assert.True(session.TryRoadClick(4, 32));
-        Assert.Contains(session.PreviewRoad(12, 32), road => road.ThicknessMeters == SimConstants.TwoLaneThicknessMeters && road.Y0 == 32 && road.Y1 == 32);
+        Assert.Contains(session.PreviewRoad(12, 32), road => road.ThicknessMeters == EditorConstants.TwoLaneThicknessMeters && road.Y0 == 32 && road.Y1 == 32);
         Assert.True(session.TryRoadClick(12, 32));
-        Assert.Contains(block.Roads, road => road.ThicknessMeters == SimConstants.TwoLaneThicknessMeters && road.X0 == 4 && road.Y0 == 32 && road.X1 == 12);
+        Assert.Contains(block.Roads, road => road.ThicknessMeters == EditorConstants.TwoLaneThicknessMeters && road.X0 == 4 && road.Y0 == 32 && road.X1 == 12);
     }
 
     [Fact]
-    public void Crossing_two_lane_roads_updates_the_overlap_and_keeps_road_capacity()
+    public void Crossing_two_lane_roads_updates_the_overlap()
     {
         var session = new EditorSession(new CityDocument(8, 8));
         var block = new BlockTemplate("crossing", "Crossing", 80, 70);
         session.AdoptLoaded(block, select: true);
-        Assert.True(block.AddRoad(new RoadLine(0, 40, 30, 40, SimConstants.TwoLaneThicknessMeters)));
+        Assert.True(block.AddRoad(new RoadLine(0, 40, 30, 40, EditorConstants.TwoLaneThicknessMeters)));
         TemplateMath.Recompute(block, session.Library);
         Assert.DoesNotContain(RoadGeometry.Junctions(block.Roads), point => point.X == 20 && point.Y == 40);
-        Assert.Equal(RingCapacity(80, 70) + 30 * 2 * SimConstants.RoadVehiclesPerHourPerCell, block.Stats.RoadCapacityPerHour, 3);
 
-        Assert.True(block.AddRoad(new RoadLine(20, 10, 20, 40, SimConstants.TwoLaneThicknessMeters)));
+        Assert.True(block.AddRoad(new RoadLine(20, 10, 20, 40, EditorConstants.TwoLaneThicknessMeters)));
         TemplateMath.Recompute(block, session.Library);
         Assert.Contains(RoadGeometry.Junctions(block.Roads), point => point.X == 20 && point.Y == 40);
-        Assert.Equal(RingCapacity(80, 70) + 60 * 2 * SimConstants.RoadVehiclesPerHourPerCell, block.Stats.RoadCapacityPerHour, 3);
         Assert.All(block.Cells, cell => Assert.NotEqual(CellKind.Intersection, cell.Kind));
 
         Assert.True(session.TryErase(15, 40));
@@ -2741,7 +2683,7 @@ public class DocumentTests
         session.CancelRoad();
         Assert.False(session.TryRoadClick(18, 34));
 
-        Assert.True(block.AddRoad(new RoadLine(10, 20, 50, 20, SimConstants.LaneThicknessMeters)));
+        Assert.True(block.AddRoad(new RoadLine(10, 20, 50, 20, EditorConstants.LaneThicknessMeters)));
         session.SetTool(PaintTool.RoadOne);
         Assert.False(session.TryRoadClick(18, 21));
         Assert.False(session.HasRoadOrigin);
@@ -2761,7 +2703,7 @@ public class DocumentTests
         Assert.True(session.TryRoadClick(0, 32));
         Assert.Contains(session.PreviewRoad(33, 32), road => road.X0 == 0 && road.Y0 == 32 && road.X1 == 32 && road.Y1 == 32);
         Assert.True(session.TryRoadClick(33, 32));
-        Assert.Contains(block.Roads, road => road.X0 == 0 && road.Y0 == 32 && road.X1 == 32 && road.Y1 == 32 && road.ThicknessMeters == SimConstants.LaneThicknessMeters);
+        Assert.Contains(block.Roads, road => road.X0 == 0 && road.Y0 == 32 && road.X1 == 32 && road.Y1 == 32 && road.ThicknessMeters == EditorConstants.LaneThicknessMeters);
 
         Assert.True(session.TryRoadClick(8, 32));
         Assert.Contains(session.PreviewRoad(48, 32), road => road.X1 == 48 && road.Y0 == 32 && road.Y1 == 32);
@@ -2798,19 +2740,19 @@ public class DocumentTests
     public void Diagonal_zoneable_reach_is_measured_square_to_the_road()
     {
         var block = new BlockTemplate("gap", "Gap", 140, 140);
-        Assert.True(block.AddRoad(new RoadLine(40, 40, 90, 90, SimConstants.LaneThicknessMeters)));
+        Assert.True(block.AddRoad(new RoadLine(40, 40, 90, 90, EditorConstants.LaneThicknessMeters)));
 
         Assert.True(block.IsZoneable(49, 71));
         Assert.True(block.IsZoneable(48, 72));
         Assert.False(block.IsZoneable(46, 74));
 
         var straight = new BlockTemplate("flat", "Flat", 80, 80);
-        Assert.True(straight.AddRoad(new RoadLine(20, 40, 60, 40, SimConstants.LaneThicknessMeters)));
+        Assert.True(straight.AddRoad(new RoadLine(20, 40, 60, 40, EditorConstants.LaneThicknessMeters)));
         Assert.True(straight.IsZoneable(40, 23));
         Assert.False(straight.IsZoneable(40, 22));
 
         var wide = new BlockTemplate("wide", "Wide", 80, 80);
-        Assert.True(wide.AddRoad(new RoadLine(20, 20, 30, 30, SimConstants.TwoLaneThicknessMeters)));
+        Assert.True(wide.AddRoad(new RoadLine(20, 20, 30, 30, EditorConstants.TwoLaneThicknessMeters)));
         Assert.False(wide.IsZoneable(21, 20));
         Assert.True(wide.IsZoneable(22, 20));
     }
@@ -2820,7 +2762,7 @@ public class DocumentTests
     {
         var session = new EditorSession(new CityDocument(128, 128));
         var block = session.CreateTemplate("Gap", 128);
-        Assert.True(block.AddRoad(new RoadLine(34, 50, 70, 86, SimConstants.LaneThicknessMeters)));
+        Assert.True(block.AddRoad(new RoadLine(34, 50, 70, 86, EditorConstants.LaneThicknessMeters)));
         Assert.True(block.IsZoneable(39, 77));
         Assert.False(block.IsZoneable(32, 84));
 
@@ -2851,24 +2793,21 @@ public class DocumentTests
     public void Thickness_changes_which_cells_are_zoned_without_counting_cells()
     {
         var thin = new BlockTemplate("thin", "Thin", 80, 80);
-        Assert.True(thin.AddRoad(new RoadLine(20, 40, 28, 40, SimConstants.LaneThicknessMeters)));
+        Assert.True(thin.AddRoad(new RoadLine(20, 40, 28, 40, EditorConstants.LaneThicknessMeters)));
         Assert.False(thin.IsZoneable(23, 40));
         Assert.False(thin.IsZoneable(23, 39));
         Assert.True(thin.IsZoneable(23, 41));
         Assert.True(thin.IsZoneable(23, 38));
         var diagonal = new BlockTemplate("diag", "Diag", 80, 80);
-        Assert.True(diagonal.AddRoad(new RoadLine(20, 20, 60, 60, SimConstants.LaneThicknessMeters)));
+        Assert.True(diagonal.AddRoad(new RoadLine(20, 20, 60, 60, EditorConstants.LaneThicknessMeters)));
         Assert.True(diagonal.IsZoneable(21, 20));
 
         var thick = new BlockTemplate("thick", "Thick", 80, 80);
-        Assert.True(thick.AddRoad(new RoadLine(20, 40, 28, 40, SimConstants.TwoLaneThicknessMeters)));
+        Assert.True(thick.AddRoad(new RoadLine(20, 40, 28, 40, EditorConstants.TwoLaneThicknessMeters)));
         Assert.False(thick.IsZoneable(23, 40));
         Assert.False(thick.IsZoneable(23, 39));
         Assert.True(thick.IsZoneable(23, 41));
         Assert.True(thick.IsZoneable(23, 38));
-        var ring = RingCapacity(80, 80);
-        Assert.Equal(ring + 8 * 2 * SimConstants.RoadVehiclesPerHourPerCell, RoadGeometry.Capacity(thick.Roads), 3);
-        Assert.Equal((RoadGeometry.Capacity(thin.Roads) - ring) * 2, RoadGeometry.Capacity(thick.Roads) - ring, 3);
     }
 
     [Fact]
@@ -2879,45 +2818,45 @@ public class DocumentTests
         Assert.Equal((10, 10), RoadStroke.Project(0, 0, 10, 10));
 
         var block = new BlockTemplate("snap", "Snap", 16, 12);
-        Assert.True(RoadGeometry.TryLine(1, 2, 9, 3, block.Width, block.Height, SimConstants.LaneThicknessMeters, out var flat));
-        Assert.Equal(new RoadLine(1, 2, 9, 2, SimConstants.LaneThicknessMeters), flat);
-        Assert.False(RoadGeometry.TryLine(1, 2, 1, 2, block.Width, block.Height, SimConstants.LaneThicknessMeters, out _));
-        Assert.False(RoadGeometry.TryLine(-1, 2, 4, 2, block.Width, block.Height, SimConstants.LaneThicknessMeters, out _));
+        Assert.True(RoadGeometry.TryLine(1, 2, 9, 3, block.Width, block.Height, EditorConstants.LaneThicknessMeters, out var flat));
+        Assert.Equal(new RoadLine(1, 2, 9, 2, EditorConstants.LaneThicknessMeters), flat);
+        Assert.False(RoadGeometry.TryLine(1, 2, 1, 2, block.Width, block.Height, EditorConstants.LaneThicknessMeters, out _));
+        Assert.False(RoadGeometry.TryLine(-1, 2, 4, 2, block.Width, block.Height, EditorConstants.LaneThicknessMeters, out _));
     }
 
     [Fact]
     public void Collinear_roads_merge_and_a_narrower_road_stops_at_a_wider_one()
     {
         var block = new BlockTemplate("join", "Join", 80, 60);
-        Assert.True(block.AddRoad(new RoadLine(0, 10, 6, 10, SimConstants.LaneThicknessMeters)));
-        Assert.True(block.AddRoad(new RoadLine(6, 10, 12, 10, SimConstants.LaneThicknessMeters)));
-        Assert.Equal(new RoadLine(0, 10, 12, 10, SimConstants.LaneThicknessMeters), Assert.Single(Drawn(block)));
+        Assert.True(block.AddRoad(new RoadLine(0, 10, 6, 10, EditorConstants.LaneThicknessMeters)));
+        Assert.True(block.AddRoad(new RoadLine(6, 10, 12, 10, EditorConstants.LaneThicknessMeters)));
+        Assert.Equal(new RoadLine(0, 10, 12, 10, EditorConstants.LaneThicknessMeters), Assert.Single(Drawn(block)));
 
-        Assert.True(block.AddRoad(new RoadLine(14, 10, 18, 10, SimConstants.LaneThicknessMeters)));
+        Assert.True(block.AddRoad(new RoadLine(14, 10, 18, 10, EditorConstants.LaneThicknessMeters)));
         Assert.Equal(2, Drawn(block).Count);
 
-        Assert.True(block.AddRoad(new RoadLine(0, 0, 4, 4, SimConstants.LaneThicknessMeters)));
-        Assert.True(block.AddRoad(new RoadLine(4, 4, 8, 8, SimConstants.LaneThicknessMeters)));
+        Assert.True(block.AddRoad(new RoadLine(0, 0, 4, 4, EditorConstants.LaneThicknessMeters)));
+        Assert.True(block.AddRoad(new RoadLine(4, 4, 8, 8, EditorConstants.LaneThicknessMeters)));
         Assert.Contains(block.Roads, road => road.X0 == 0 && road.Y0 == 0 && road.X1 == 8 && road.Y1 == 8);
-        Assert.True(block.AddRoad(new RoadLine(0, 8, 4, 4, SimConstants.LaneThicknessMeters)));
-        Assert.True(block.AddRoad(new RoadLine(4, 4, 8, 0, SimConstants.LaneThicknessMeters)));
+        Assert.True(block.AddRoad(new RoadLine(0, 8, 4, 4, EditorConstants.LaneThicknessMeters)));
+        Assert.True(block.AddRoad(new RoadLine(4, 4, 8, 0, EditorConstants.LaneThicknessMeters)));
         Assert.Contains(block.Roads, road => road.X0 == 0 && road.Y0 == 8 && road.X1 == 4 && road.Y1 == 4);
         Assert.Contains(block.Roads, road => road.X0 == 4 && road.Y0 == 4 && road.X1 == 8 && road.Y1 == 0);
 
-        Assert.True(block.AddRoad(new RoadLine(0, 20, 10, 20, SimConstants.TwoLaneThicknessMeters)));
-        Assert.False(block.AddRoad(new RoadLine(2, 20, 6, 20, SimConstants.LaneThicknessMeters)));
-        Assert.True(block.AddRoad(new RoadLine(4, 20, 16, 20, SimConstants.LaneThicknessMeters)));
-        Assert.Contains(block.Roads, road => road.ThicknessMeters == SimConstants.TwoLaneThicknessMeters && road.X0 == 0 && road.X1 == 10 && road.Y0 == 20);
-        Assert.Contains(block.Roads, road => road.ThicknessMeters == SimConstants.LaneThicknessMeters && road.X0 == 10 && road.X1 == 16 && road.Y0 == 20);
-        Assert.DoesNotContain(block.Roads, road => road.ThicknessMeters == SimConstants.LaneThicknessMeters && road.Y0 == 20 && road.X0 < 10);
+        Assert.True(block.AddRoad(new RoadLine(0, 20, 10, 20, EditorConstants.TwoLaneThicknessMeters)));
+        Assert.False(block.AddRoad(new RoadLine(2, 20, 6, 20, EditorConstants.LaneThicknessMeters)));
+        Assert.True(block.AddRoad(new RoadLine(4, 20, 16, 20, EditorConstants.LaneThicknessMeters)));
+        Assert.Contains(block.Roads, road => road.ThicknessMeters == EditorConstants.TwoLaneThicknessMeters && road.X0 == 0 && road.X1 == 10 && road.Y0 == 20);
+        Assert.Contains(block.Roads, road => road.ThicknessMeters == EditorConstants.LaneThicknessMeters && road.X0 == 10 && road.X1 == 16 && road.Y0 == 20);
+        Assert.DoesNotContain(block.Roads, road => road.ThicknessMeters == EditorConstants.LaneThicknessMeters && road.Y0 == 20 && road.X0 < 10);
 
-        Assert.True(block.AddRoad(new RoadLine(0, 30, 16, 30, SimConstants.LaneThicknessMeters)));
-        Assert.True(block.AddRoad(new RoadLine(6, 30, 10, 30, SimConstants.TwoLaneThicknessMeters)));
-        Assert.Contains(block.Roads, road => road.ThicknessMeters == SimConstants.LaneThicknessMeters && road.X0 == 0 && road.X1 == 6 && road.Y0 == 30);
-        Assert.Contains(block.Roads, road => road.ThicknessMeters == SimConstants.LaneThicknessMeters && road.X0 == 10 && road.X1 == 16 && road.Y0 == 30);
-        Assert.Contains(block.Roads, road => road.ThicknessMeters == SimConstants.TwoLaneThicknessMeters && road.X0 == 6 && road.X1 == 10 && road.Y0 == 30);
+        Assert.True(block.AddRoad(new RoadLine(0, 30, 16, 30, EditorConstants.LaneThicknessMeters)));
+        Assert.True(block.AddRoad(new RoadLine(6, 30, 10, 30, EditorConstants.TwoLaneThicknessMeters)));
+        Assert.Contains(block.Roads, road => road.ThicknessMeters == EditorConstants.LaneThicknessMeters && road.X0 == 0 && road.X1 == 6 && road.Y0 == 30);
+        Assert.Contains(block.Roads, road => road.ThicknessMeters == EditorConstants.LaneThicknessMeters && road.X0 == 10 && road.X1 == 16 && road.Y0 == 30);
+        Assert.Contains(block.Roads, road => road.ThicknessMeters == EditorConstants.TwoLaneThicknessMeters && road.X0 == 6 && road.X1 == 10 && road.Y0 == 30);
 
-        Assert.True(block.AddRoad(new RoadLine(8, 0, 8, 12, SimConstants.LaneThicknessMeters)));
+        Assert.True(block.AddRoad(new RoadLine(8, 0, 8, 12, EditorConstants.LaneThicknessMeters)));
         Assert.Contains(block.Roads, road => road.X0 == 8 && road.X1 == 8 && road.Y0 == 0);
         Assert.Contains(block.Roads, road => road.X0 == 8 && road.X1 == 8 && road.Y1 == 12);
 
@@ -2928,7 +2867,7 @@ public class DocumentTests
         Assert.True(session.TryRoadClick(16, 32));
         Assert.True(session.TryRoadClick(16, 32));
         Assert.True(session.TryRoadClick(32, 32));
-        var joined = new RoadLine(0, 32, 32, 32, SimConstants.LaneThicknessMeters);
+        var joined = new RoadLine(0, 32, 32, 32, EditorConstants.LaneThicknessMeters);
         Assert.Equal(RoadGeometry.Mirrors(joined, square.Width, square.Mirror).Count(), Drawn(square).Count);
         Assert.Contains(square.Roads, road => road == joined);
 
@@ -2940,15 +2879,15 @@ public class DocumentTests
         Assert.Contains(session.PreviewRoad(36, 64), road => road.X0 == 30 && road.X1 == 36 && road.Y0 == 64 && road.Y1 == 64);
         Assert.DoesNotContain(session.PreviewRoad(36, 64), road => road.Y0 == 64 && road.Y1 == 64 && road.X0 < 30);
         Assert.True(session.TryRoadClick(36, 64));
-        Assert.Contains(square.Roads, road => road.ThicknessMeters == SimConstants.LaneThicknessMeters && road.X0 == 30 && road.X1 == 36 && road.Y0 == 64);
-        Assert.DoesNotContain(square.Roads, road => road.ThicknessMeters == SimConstants.LaneThicknessMeters && road.Y0 == 64 && road.X0 < 30);
+        Assert.Contains(square.Roads, road => road.ThicknessMeters == EditorConstants.LaneThicknessMeters && road.X0 == 30 && road.X1 == 36 && road.Y0 == 64);
+        Assert.DoesNotContain(square.Roads, road => road.ThicknessMeters == EditorConstants.LaneThicknessMeters && road.Y0 == 64 && road.X0 < 30);
     }
 
     [Fact]
     public void A_deeper_zone_keeps_the_shallower_stretch_beside_it()
     {
         var block = new BlockTemplate("depth", "Depth", 80, 80);
-        Assert.True(block.AddRoad(new RoadLine(20, 20, 20, 70, SimConstants.TwoLaneThicknessMeters)));
+        Assert.True(block.AddRoad(new RoadLine(20, 20, 20, 70, EditorConstants.TwoLaneThicknessMeters)));
         for (var y = 24; y <= 40; y++)
         {
             for (var x = 21; x <= 32; x++)
@@ -2991,7 +2930,7 @@ public class DocumentTests
         Assert.True(session.TryMeasureClick(6, 8));
         var diagonal = session.MeasureLine!.Value;
         Assert.Equal(new MeasureSegment(2, 4, 6, 8), diagonal);
-        Assert.Equal(4 * SimConstants.CellSizeMeters * MathF.Sqrt(2), diagonal.Meters, 3);
+        Assert.Equal(4 * EditorConstants.CellSizeMeters * MathF.Sqrt(2), diagonal.Meters, 3);
         Assert.Equal("17.0 m", diagonal.Label);
         Assert.Empty(Drawn(block));
 
@@ -3016,7 +2955,7 @@ public class DocumentTests
         Assert.Equal(new MeasureSegment(0, 0, 256, 128), mapPreview);
         Assert.True(map.TryMeasureClick(200, 90));
         Assert.Equal(mapPreview, map.MeasureLine);
-        var span = MathF.Sqrt(256f * 256f + 128f * 128f) * SimConstants.CellSizeMeters;
+        var span = MathF.Sqrt(256f * 256f + 128f * 128f) * EditorConstants.CellSizeMeters;
         Assert.Equal(span, map.MeasureLine!.Value.Meters, 3);
     }
 
@@ -3071,7 +3010,7 @@ public class DocumentTests
     [Fact]
     public void A_zone_face_is_the_reach_on_one_side_of_a_road()
     {
-        var layout = ZoneGeometry.Build(80, 70, new[] { new RoadLine(10, 40, 50, 40, SimConstants.LaneThicknessMeters) });
+        var layout = ZoneGeometry.Build(80, 70, new[] { new RoadLine(10, 40, 50, 40, EditorConstants.LaneThicknessMeters) });
         var above = layout.Hit(30, 48);
         var below = layout.Hit(30, 32);
         Assert.NotNull(above);
@@ -3090,10 +3029,10 @@ public class DocumentTests
     {
         var roads = new[]
         {
-            new RoadLine(20, 20, 100, 20, SimConstants.LaneThicknessMeters),
-            new RoadLine(100, 20, 100, 100, SimConstants.LaneThicknessMeters),
-            new RoadLine(100, 100, 20, 100, SimConstants.LaneThicknessMeters),
-            new RoadLine(20, 100, 20, 20, SimConstants.LaneThicknessMeters),
+            new RoadLine(20, 20, 100, 20, EditorConstants.LaneThicknessMeters),
+            new RoadLine(100, 20, 100, 100, EditorConstants.LaneThicknessMeters),
+            new RoadLine(100, 100, 20, 100, EditorConstants.LaneThicknessMeters),
+            new RoadLine(20, 100, 20, 20, EditorConstants.LaneThicknessMeters),
         };
         var layout = ZoneGeometry.Build(120, 120, roads);
         Assert.Null(layout.Hit(60, 60));
@@ -3126,8 +3065,8 @@ public class DocumentTests
         var session = new EditorSession(new CityDocument(128, 128));
         var block = new BlockTemplate("split", "Split", 80, 60);
         session.AdoptLoaded(block, select: true);
-        Assert.True(block.AddRoad(new RoadLine(0, 40, 50, 40, SimConstants.LaneThicknessMeters)));
-        Assert.True(block.AddRoad(new RoadLine(0, 20, 50, 20, SimConstants.LaneThicknessMeters)));
+        Assert.True(block.AddRoad(new RoadLine(0, 40, 50, 40, EditorConstants.LaneThicknessMeters)));
+        Assert.True(block.AddRoad(new RoadLine(0, 20, 50, 20, EditorConstants.LaneThicknessMeters)));
         Assert.Equal(block.ZoneLayout.HitIndex(25, 30), block.ZoneLayout.HitIndex(35, 30));
 
         session.SetTool(PaintTool.Survey);
@@ -3172,13 +3111,13 @@ public class DocumentTests
         var session = new EditorSession(new CityDocument(128, 128));
         var block = new BlockTemplate("join", "Join", 80, 60);
         session.AdoptLoaded(block, select: true);
-        Assert.True(block.AddRoad(new RoadLine(0, 40, 50, 40, SimConstants.LaneThicknessMeters)));
-        Assert.True(block.AddRoad(new RoadLine(0, 20, 50, 20, SimConstants.LaneThicknessMeters)));
+        Assert.True(block.AddRoad(new RoadLine(0, 40, 50, 40, EditorConstants.LaneThicknessMeters)));
+        Assert.True(block.AddRoad(new RoadLine(0, 20, 50, 20, EditorConstants.LaneThicknessMeters)));
 
         session.SetTool(PaintTool.Survey);
         Assert.True(session.TrySurveyClick(30, 40));
         Assert.True(session.TrySurveyClick(30, 20));
-        var design = new ZoneDesign(BuildingUse.Residential, 3, 0.6f, 4, 60f);
+        var design = new ZoneDesign(BuildingUse.Residential, 3, 0.6f, 4, 240f);
         session.UseBlockZone(new SavedZone("houses", "Houses", design));
         Assert.True(session.TryFillZone(25, 30));
         Assert.True(session.TryFillZone(35, 30));
@@ -3193,7 +3132,7 @@ public class DocumentTests
         var fused = Assert.Single(block.FilledZones());
         Assert.Equal(BuildingUse.Residential, fused.Use);
         Assert.Equal("houses", fused.ZoneId);
-        Assert.Equal(design.PeoplePerSquareMeter, fused.PeoplePerSquareMeter);
+        Assert.Equal(design.MaxFloors, fused.Floors);
         Assert.True(fused.Face.Contains(25, 30));
         Assert.True(fused.Face.Contains(35, 30));
     }
@@ -3204,9 +3143,9 @@ public class DocumentTests
         var session = new EditorSession(new CityDocument(128, 128));
         var block = session.CreateTemplate("Survey", 128);
         session.SetMirror(MirrorMode.Four);
-        foreach (var copy in RoadGeometry.Mirrors(new RoadLine(0, 40, 20, 40, SimConstants.LaneThicknessMeters), block.Width, MirrorMode.Four))
+        foreach (var copy in RoadGeometry.Mirrors(new RoadLine(0, 40, 20, 40, EditorConstants.LaneThicknessMeters), block.Width, MirrorMode.Four))
             Assert.True(block.AddRoad(copy));
-        foreach (var copy in RoadGeometry.Mirrors(new RoadLine(0, 20, 20, 20, SimConstants.LaneThicknessMeters), block.Width, MirrorMode.Four))
+        foreach (var copy in RoadGeometry.Mirrors(new RoadLine(0, 20, 20, 20, EditorConstants.LaneThicknessMeters), block.Width, MirrorMode.Four))
             Assert.True(block.AddRoad(copy));
 
         session.SetTool(PaintTool.Survey);
@@ -3224,8 +3163,8 @@ public class DocumentTests
         var session = new EditorSession(new CityDocument(128, 128));
         var block = new BlockTemplate("kept", "Kept", 80, 60);
         session.AdoptLoaded(block, select: true);
-        Assert.True(block.AddRoad(new RoadLine(0, 10, 80, 10, SimConstants.LaneThicknessMeters)));
-        Assert.True(block.AddRoad(new RoadLine(0, 40, 80, 40, SimConstants.LaneThicknessMeters)));
+        Assert.True(block.AddRoad(new RoadLine(0, 10, 80, 10, EditorConstants.LaneThicknessMeters)));
+        Assert.True(block.AddRoad(new RoadLine(0, 40, 80, 40, EditorConstants.LaneThicknessMeters)));
         session.SetTool(PaintTool.Building);
         session.BuildingUse = BuildingUse.Residential;
         Assert.True(session.TryFillZone(40, 25));
@@ -3233,7 +3172,7 @@ public class DocumentTests
         Assert.True(block.ZoneCovers(50, 25));
         Assert.False(block.ZoneCovers(20, 5));
 
-        Assert.True(block.AddRoad(new RoadLine(30, 0, 30, 60, SimConstants.LaneThicknessMeters)));
+        Assert.True(block.AddRoad(new RoadLine(30, 0, 30, 60, EditorConstants.LaneThicknessMeters)));
         BlockSymmetry.Reflect(block);
         Assert.NotEqual(block.ZoneLayout.HitIndex(20, 25), block.ZoneLayout.HitIndex(50, 25));
         Assert.Equal(BuildingUse.Residential, block.FilledZones().Single(zone => zone.Face.Contains(20, 25)).Use);
@@ -3246,8 +3185,8 @@ public class DocumentTests
     {
         var roads = new[]
         {
-            new RoadLine(0, 20, 40, 20, SimConstants.LaneThicknessMeters),
-            new RoadLine(0, 40, 40, 40, SimConstants.LaneThicknessMeters),
+            new RoadLine(0, 20, 40, 20, EditorConstants.LaneThicknessMeters),
+            new RoadLine(0, 40, 40, 40, EditorConstants.LaneThicknessMeters),
         };
         var line = new SurveyLine(10, 20, 10, 40);
         Assert.True(SurveyGeometry.TryVisible(line, roads, out var x0, out var y0, out var x1, out var y1));
@@ -3265,10 +3204,10 @@ public class DocumentTests
         var session = new EditorSession(new CityDocument(128, 128));
         var block = new BlockTemplate("cut-survey", "Cut survey", 80, 60);
         session.AdoptLoaded(block, select: true);
-        Assert.True(block.AddRoad(new RoadLine(0, 20, 80, 20, SimConstants.LaneThicknessMeters)));
-        Assert.True(block.AddRoad(new RoadLine(0, 40, 80, 40, SimConstants.LaneThicknessMeters)));
-        Assert.True(block.AddRoad(new RoadLine(10, 0, 10, 60, SimConstants.LaneThicknessMeters)));
-        Assert.True(block.AddRoad(new RoadLine(70, 0, 70, 60, SimConstants.LaneThicknessMeters)));
+        Assert.True(block.AddRoad(new RoadLine(0, 20, 80, 20, EditorConstants.LaneThicknessMeters)));
+        Assert.True(block.AddRoad(new RoadLine(0, 40, 80, 40, EditorConstants.LaneThicknessMeters)));
+        Assert.True(block.AddRoad(new RoadLine(10, 0, 10, 60, EditorConstants.LaneThicknessMeters)));
+        Assert.True(block.AddRoad(new RoadLine(70, 0, 70, 60, EditorConstants.LaneThicknessMeters)));
         session.SetTool(PaintTool.Survey);
         Assert.True(session.TrySurveyClick(10, 30));
         Assert.True(session.TrySurveyClick(70, 30));
@@ -3280,7 +3219,7 @@ public class DocumentTests
         session.BuildingUse = BuildingUse.Commercial;
         Assert.True(session.TryFillZone(40, 35));
 
-        Assert.True(block.AddRoad(new RoadLine(40, 0, 40, 60, SimConstants.LaneThicknessMeters)));
+        Assert.True(block.AddRoad(new RoadLine(40, 0, 40, 60, EditorConstants.LaneThicknessMeters)));
         block.PruneSurveys();
         BlockSymmetry.Reflect(block);
         Assert.Equal(2, block.Surveys.Count);
@@ -3302,8 +3241,8 @@ public class DocumentTests
         var session = new EditorSession(new CityDocument(128, 128));
         var block = new BlockTemplate("branch", "Branch", 80, 60);
         session.AdoptLoaded(block, select: true);
-        Assert.True(block.AddRoad(new RoadLine(0, 20, 80, 20, SimConstants.LaneThicknessMeters)));
-        Assert.True(block.AddRoad(new RoadLine(0, 50, 80, 50, SimConstants.LaneThicknessMeters)));
+        Assert.True(block.AddRoad(new RoadLine(0, 20, 80, 20, EditorConstants.LaneThicknessMeters)));
+        Assert.True(block.AddRoad(new RoadLine(0, 50, 80, 50, EditorConstants.LaneThicknessMeters)));
         session.SetTool(PaintTool.Survey);
         Assert.True(session.TrySurveyClick(20, 20));
         Assert.True(session.TrySurveyClick(20, 50));
@@ -3316,7 +3255,7 @@ public class DocumentTests
         Assert.True(session.TrySurveyClick(80, 35));
         Assert.Contains(block.Surveys, line => line.X0 == 20 && line.X1 == 80 && line.Y0 == 35 && line.Y1 == 35);
 
-        Assert.True(block.AddRoad(new RoadLine(70, 0, 70, 60, SimConstants.LaneThicknessMeters)));
+        Assert.True(block.AddRoad(new RoadLine(70, 0, 70, 60, EditorConstants.LaneThicknessMeters)));
         block.PruneSurveys();
         session.SetTool(PaintTool.Survey);
         Assert.True(session.TrySurveyClick(60, 35));
@@ -3332,7 +3271,7 @@ public class DocumentTests
         var session = new EditorSession(new CityDocument(128, 128));
         var block = session.CreateTemplate("Cross", 128);
         session.SetMirror(MirrorMode.Four);
-        foreach (var copy in RoadGeometry.Mirrors(new RoadLine(0, 40, 40, 40, SimConstants.LaneThicknessMeters), block.Width, MirrorMode.Four))
+        foreach (var copy in RoadGeometry.Mirrors(new RoadLine(0, 40, 40, 40, EditorConstants.LaneThicknessMeters), block.Width, MirrorMode.Four))
             Assert.True(block.AddRoad(copy));
 
         session.SetTool(PaintTool.Survey);
@@ -3439,10 +3378,10 @@ public class DocumentTests
     {
         var session = new EditorSession(new CityDocument(32, 32));
         var block = session.CreateTemplate("Ring", 128);
-        Assert.Contains(block.Roads, road => road.X0 == 0 && road.Y0 == 0 && road.X1 == 128 && road.Y1 == 0 && road.ThicknessMeters == SimConstants.TwoLaneThicknessMeters);
-        Assert.Contains(block.Roads, road => road.X0 == 0 && road.Y0 == 0 && road.X1 == 0 && road.Y1 == 128 && road.ThicknessMeters == SimConstants.TwoLaneThicknessMeters);
-        Assert.Contains(block.Roads, road => road.X0 == 128 && road.Y0 == 0 && road.X1 == 128 && road.Y1 == 128 && road.ThicknessMeters == SimConstants.TwoLaneThicknessMeters);
-        Assert.Contains(block.Roads, road => road.X0 == 0 && road.Y0 == 128 && road.X1 == 128 && road.Y1 == 128 && road.ThicknessMeters == SimConstants.TwoLaneThicknessMeters);
+        Assert.Contains(block.Roads, road => road.X0 == 0 && road.Y0 == 0 && road.X1 == 128 && road.Y1 == 0 && road.ThicknessMeters == EditorConstants.TwoLaneThicknessMeters);
+        Assert.Contains(block.Roads, road => road.X0 == 0 && road.Y0 == 0 && road.X1 == 0 && road.Y1 == 128 && road.ThicknessMeters == EditorConstants.TwoLaneThicknessMeters);
+        Assert.Contains(block.Roads, road => road.X0 == 128 && road.Y0 == 0 && road.X1 == 128 && road.Y1 == 128 && road.ThicknessMeters == EditorConstants.TwoLaneThicknessMeters);
+        Assert.Contains(block.Roads, road => road.X0 == 0 && road.Y0 == 128 && road.X1 == 128 && road.Y1 == 128 && road.ThicknessMeters == EditorConstants.TwoLaneThicknessMeters);
         Assert.Equal(4, block.Roads.Count);
 
         session.SetTool(PaintTool.Empty);
@@ -3457,11 +3396,11 @@ public class DocumentTests
 
         Assert.True(session.TryRoadClick(0, 32));
         Assert.True(session.TryRoadClick(12, 32));
-        Assert.Contains(block.Roads, road => road.X0 == 0 && road.Y0 == 32 && road.X1 == 12 && road.Y1 == 32 && road.ThicknessMeters == SimConstants.LaneThicknessMeters);
+        Assert.Contains(block.Roads, road => road.X0 == 0 && road.Y0 == 32 && road.X1 == 12 && road.Y1 == 32 && road.ThicknessMeters == EditorConstants.LaneThicknessMeters);
 
         Assert.True(session.TryRoadClick(0, 40));
         Assert.False(session.TryRoadClick(0, 55));
-        Assert.DoesNotContain(block.Roads, road => road.ThicknessMeters == SimConstants.LaneThicknessMeters && road.X0 == 0 && road.X1 == 0);
+        Assert.DoesNotContain(block.Roads, road => road.ThicknessMeters == EditorConstants.LaneThicknessMeters && road.X0 == 0 && road.X1 == 0);
     }
 
     [Fact]
@@ -3518,8 +3457,8 @@ public class DocumentTests
         var session = new EditorSession(new CityDocument(128, 128));
         var block = new BlockTemplate("cross", "Cross", 80, 60);
         session.AdoptLoaded(block, select: true);
-        Assert.True(block.AddRoad(new RoadLine(0, 30, 80, 30, SimConstants.LaneThicknessMeters)));
-        Assert.True(block.AddRoad(new RoadLine(40, 0, 40, 60, SimConstants.LaneThicknessMeters)));
+        Assert.True(block.AddRoad(new RoadLine(0, 30, 80, 30, EditorConstants.LaneThicknessMeters)));
+        Assert.True(block.AddRoad(new RoadLine(40, 0, 40, 60, EditorConstants.LaneThicknessMeters)));
 
         session.SetTool(PaintTool.Empty);
         Assert.True(session.TryErasePoint(20, 30));
@@ -3564,7 +3503,7 @@ public class DocumentTests
         var session = new EditorSession(new CityDocument(128, 128));
         var block = new BlockTemplate("preview", "Preview", 80, 60);
         session.AdoptLoaded(block, select: true);
-        Assert.True(block.AddRoad(new RoadLine(0, 30, 80, 30, SimConstants.LaneThicknessMeters)));
+        Assert.True(block.AddRoad(new RoadLine(0, 30, 80, 30, EditorConstants.LaneThicknessMeters)));
         session.SetTool(PaintTool.Building);
         session.BuildingUse = BuildingUse.Residential;
         Assert.NotNull(session.PreviewZone(40, 20));
@@ -3591,7 +3530,7 @@ public class DocumentTests
         var session = new EditorSession(new CityDocument(32, 32));
         var block = new BlockTemplate("limit", "Limit", 160, 80);
         session.AdoptLoaded(block, select: true);
-        Assert.True(block.AddRoad(new RoadLine(0, 40, 80, 40, SimConstants.LaneThicknessMeters)));
+        Assert.True(block.AddRoad(new RoadLine(0, 40, 80, 40, EditorConstants.LaneThicknessMeters)));
 
         session.SetTool(PaintTool.Survey);
         Assert.True(session.TrySurveyClick(60, 40));
@@ -3601,7 +3540,7 @@ public class DocumentTests
         Assert.True(session.TrySurveyClick(60, 57));
         Assert.Contains(block.Surveys, line => line.X0 == 60 && line.X1 == 60 && line.Y0 == 40 && line.Y1 == 57);
 
-        var diagonal = ZoneGeometry.Build(80, 80, new[] { new RoadLine(20, 10, 40, 30, SimConstants.LaneThicknessMeters) });
+        var diagonal = ZoneGeometry.Build(80, 80, new[] { new RoadLine(20, 10, 40, 30, EditorConstants.LaneThicknessMeters) });
         Assert.True(SurveyGeometry.OnZoneBoundary(diagonal, 8, 22));
         Assert.False(SurveyGeometry.OnZoneBoundary(diagonal, 8, 23));
     }
@@ -3612,7 +3551,7 @@ public class DocumentTests
         var session = new EditorSession(new CityDocument(32, 32));
         var block = new BlockTemplate("cross", "Cross", 80, 60);
         session.AdoptLoaded(block, select: true);
-        Assert.True(block.AddRoad(new RoadLine(0, 41, 41, 0, SimConstants.LaneThicknessMeters)));
+        Assert.True(block.AddRoad(new RoadLine(0, 41, 41, 0, EditorConstants.LaneThicknessMeters)));
 
         session.SetTool(PaintTool.Survey);
         Assert.True(session.TrySurveyClick(0, 20));
@@ -3623,7 +3562,7 @@ public class DocumentTests
         Assert.True(session.TrySurveyClick(15, 25));
         Assert.Contains(block.Surveys, line => line.X0 == 0 && line.Y0 == 10 && line.X1 == 15.5f && line.Y1 == 25.5f);
 
-        Assert.True(block.AddRoad(new RoadLine(0, 40, 40, 0, SimConstants.LaneThicknessMeters)));
+        Assert.True(block.AddRoad(new RoadLine(0, 40, 40, 0, EditorConstants.LaneThicknessMeters)));
         session.SetTool(PaintTool.Survey);
         Assert.True(session.TrySurveyClick(0, 24));
         Assert.True(session.TrySurveyClick(8, 32));
@@ -3636,7 +3575,7 @@ public class DocumentTests
         var session = new EditorSession(new CityDocument(32, 32));
         var block = new BlockTemplate("snap", "Snap", 80, 60);
         session.AdoptLoaded(block, select: true);
-        Assert.True(block.AddRoad(new RoadLine(40, 0, 40, 60, SimConstants.TwoLaneThicknessMeters)));
+        Assert.True(block.AddRoad(new RoadLine(40, 0, 40, 60, EditorConstants.TwoLaneThicknessMeters)));
 
         session.SetTool(PaintTool.Survey);
         Assert.True(session.TrySurveyClick(41, 20));
@@ -3655,8 +3594,8 @@ public class DocumentTests
         var session = new EditorSession(new CityDocument(128, 128));
         var block = new BlockTemplate("near", "Near", 80, 60);
         session.AdoptLoaded(block, select: true);
-        Assert.True(block.AddRoad(new RoadLine(0, 20, 80, 20, SimConstants.LaneThicknessMeters)));
-        Assert.True(block.AddRoad(new RoadLine(0, 40, 80, 40, SimConstants.LaneThicknessMeters)));
+        Assert.True(block.AddRoad(new RoadLine(0, 20, 80, 20, EditorConstants.LaneThicknessMeters)));
+        Assert.True(block.AddRoad(new RoadLine(0, 40, 80, 40, EditorConstants.LaneThicknessMeters)));
 
         session.SetTool(PaintTool.Survey);
         Assert.True(session.TrySurveyClick(10, 20));
@@ -3694,10 +3633,10 @@ public class DocumentTests
         var session = new EditorSession(new CityDocument(128, 128));
         var block = new BlockTemplate("cut", "Cut", 80, 60);
         session.AdoptLoaded(block, select: true);
-        Assert.True(block.AddRoad(new RoadLine(10, 0, 10, 60, SimConstants.LaneThicknessMeters)));
-        Assert.True(block.AddRoad(new RoadLine(70, 0, 70, 60, SimConstants.LaneThicknessMeters)));
-        Assert.True(block.AddRoad(new RoadLine(0, 20, 80, 20, SimConstants.LaneThicknessMeters)));
-        Assert.True(block.AddRoad(new RoadLine(0, 50, 80, 50, SimConstants.LaneThicknessMeters)));
+        Assert.True(block.AddRoad(new RoadLine(10, 0, 10, 60, EditorConstants.LaneThicknessMeters)));
+        Assert.True(block.AddRoad(new RoadLine(70, 0, 70, 60, EditorConstants.LaneThicknessMeters)));
+        Assert.True(block.AddRoad(new RoadLine(0, 20, 80, 20, EditorConstants.LaneThicknessMeters)));
+        Assert.True(block.AddRoad(new RoadLine(0, 50, 80, 50, EditorConstants.LaneThicknessMeters)));
 
         session.SetTool(PaintTool.Survey);
         Assert.True(session.TrySurveyClick(10, 30));
@@ -3719,7 +3658,7 @@ public class DocumentTests
     [Fact]
     public void A_closed_surveyor_surface_away_from_roads_is_not_zoneable()
     {
-        var roads = new List<RoadLine> { new(0, 30, 80, 30, SimConstants.LaneThicknessMeters) };
+        var roads = new List<RoadLine> { new(0, 30, 80, 30, EditorConstants.LaneThicknessMeters) };
         var closed = new List<SurveyLine>
         {
             new(30, 36, 50, 36),

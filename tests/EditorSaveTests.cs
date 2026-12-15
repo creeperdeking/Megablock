@@ -1,4 +1,3 @@
-using System.Text.Json.Nodes;
 using Xunit;
 
 namespace Megablock.Tests;
@@ -16,16 +15,14 @@ public sealed class EditorSaveTests : IDisposable
         var zone = new SavedZone("homes", "Homes", ZoneDesign.Residential());
         ZoneStore.Write(Path.Combine(_root, "zones"), zone);
         var block = _session.CreateTemplate("Town", 256);
-        block.AddRoad(new RoadLine(0, 128, 256, 128, SimConstants.LaneThicknessMeters));
+        block.AddRoad(new RoadLine(0, 128, 256, 128, EditorConstants.LaneThicknessMeters));
         _session.UseBlockZone(zone);
-        block.AddZoneMark(64, 120, BuildingUse.Residential, 5, zone.Id, zone.Design.PeoplePerSquareMeter);
-        block.AddZoneMark(64, 136, BuildingUse.Office, 4, "office", 0, .01f);
+        block.AddZoneMark(64, 120, BuildingUse.Residential, 5, zone.Id);
+        block.AddZoneMark(64, 136, BuildingUse.Office, 4, "office");
         TemplateMath.RecomputeAll(_session.Library);
         for (int i = 0; i < 3; i++)
             Assert.True(StampRules.TryPlaceIntoCity(city, _session.Library, block.Id, 256*i, 0, out _));
-        _session.SetStock(city.Placements[0].Stock!.Id, .7, .8, .2, 1);
-        _session.SetStock(city.Placements[1].Stock!.Id, 0, 0, .9, 1);
-        _session.SetStock(city.Placements[2].Stock!.Id, 0, 0, 0, 0);
+        city.Placements[2] = city.Placements[2] with { Source = new(123, 44, 71, 25, 30, 10, 6) };
         city.HydroPlants.Add(new(0, 0, 35));
         Assert.True(city.Infrastructure.TryConnect(InfrastructureKind.Highway, 0, 0, 256, 0));
         ProjectStore.Save(_session, _root);
@@ -42,7 +39,7 @@ public sealed class EditorSaveTests : IDisposable
         using (var play = new GameSaveSession(_root, _maps))
         {
             _session.CreateTemplate("Temporary", 256);
-            _session.City.Traffic.BoulevardSpeedKmh = 41;
+            _session.City.Year = 1995;
             play.MarkChanged();
             Assert.True(play.Dirty);
             Assert.Equal(original, File.ReadAllText(active));
@@ -50,17 +47,17 @@ public sealed class EditorSaveTests : IDisposable
         }
         _session.AdoptProject(ProjectStore.Load(_root).Session);
         Assert.DoesNotContain(_session.Library.All, t => t.Name == "Temporary");
-        Assert.NotEqual(41, _session.City.Traffic.BoulevardSpeedKmh);
+        Assert.NotEqual(1995, _session.City.Year);
         using var saving = new GameSaveSession(_root, _maps);
         _session.CreateTemplate("Permanent", 256);
-        _session.City.Traffic.BoulevardSpeedKmh = 41;
+        _session.City.Year = 1995;
         saving.MarkChanged();
         saving.Save(_session, view);
         Assert.False(saving.Dirty);
         Assert.Equal(File.ReadAllText(active), File.ReadAllText(slot));
         var loaded = ProjectStore.Load(_root);
         Assert.Equal(view, loaded.View);
-        Assert.Equal(41, loaded.Session.City.Traffic.BoulevardSpeedKmh);
+        Assert.Equal(1995, loaded.Session.City.Year);
         Assert.Contains(loaded.Session.Library.All, t => t.Name == "Permanent");
         saving.Save(_session, view);
     }
@@ -94,7 +91,7 @@ public sealed class EditorSaveTests : IDisposable
         string slot = Path.Combine(_root, "maps", _maps.CurrentId, "city.json");
         string original = File.ReadAllText(active);
         using var play = new GameSaveSession(_root, _maps);
-        _session.City.Traffic.BoulevardSpeedKmh = 41;
+        _session.City.Year = 1995;
         play.MarkChanged();
         if (OperatingSystem.IsWindows())
         {
@@ -110,23 +107,67 @@ public sealed class EditorSaveTests : IDisposable
     }
 
     [Fact]
-    public void EditorKeepsHistoricalReportsWithoutRecalculatingThem()
+    public void SourceCountsSurviveTemplateEditsAndSave()
     {
         var city = _session.City;
-        var before = JsonNode.Parse(ProjectStore.CityJson(city))!;
-        before["lastTurn"] = JsonNode.Parse("""{"year":1980,"rounds":[{"filled":25.5}],"parameters":{"version":"1.9.0"}}""");
-        before["expectations"] = JsonNode.Parse("""{"network":"legacy","shopping":[0.5,2.25]}""");
-        before["previousTurn"] = JsonNode.Parse("""{"year":1978,"digest":"legacy-archive"}""");
-        before["placements"]![0]!["stock"]!["last"] = JsonNode.Parse("""{"year":1980,"employed":25.5,"census":{"income":125}}""");
-        var warnings = new List<string>();
-        var loaded = ProjectStore.ParseCity(before.ToJsonString(), warnings);
-        Assert.Empty(warnings);
-        loaded.Reconcile(_session.Library);
-        var after = JsonNode.Parse(ProjectStore.CityJson(loaded))!;
-        foreach (var key in new[] { "lastTurn", "expectations", "previousTurn" })
-            Assert.True(JsonNode.DeepEquals(before[key], after[key]), key);
-        Assert.True(JsonNode.DeepEquals(before["placements"]![0]!["stock"]!["last"],
-            after["placements"]![0]!["stock"]!["last"]));
+        var block = _session.Library.Find(city.Placements[2].TemplateId)!;
+        block.ApplyStats(new(100, 1, 2, 0));
+        var totals = city.SourceTotals();
+        Assert.Equal(123, totals.Residents);
+        Assert.Equal(44, totals.Homes);
+        Assert.Equal(71, totals.Jobs);
+        Assert.Equal(25, city.Placements[2].Source!.Office);
+        var json = ProjectStore.CityJson(city);
+        var loaded = ProjectStore.ParseCity(json, []);
+        Assert.Equal(city.Placements, loaded.Placements);
+    }
+
+    [Fact]
+    public void RepeatedStampsStayUndevelopedAfterReload()
+    {
+        var city = new CityDocument(512,512);
+        var library = new TemplateLibrary();
+        var design = new BlockTemplate("mixed", "Mixed", 256, 256);
+        library.Add(design);
+        design.ApplyStats(new(500, 20, 12, 0));
+        Assert.True(StampRules.TryPlaceIntoCity(city, library, design.Id, 0, 0, out _));
+        Assert.True(StampRules.TryPlaceIntoCity(city, library, design.Id, 0, 0, out _));
+        var loaded = ProjectStore.ParseCity(ProjectStore.CityJson(city), []);
+        Assert.Null(Assert.Single(loaded.Placements).Source);
+        var empty = loaded.SourceTotals();
+        Assert.Equal(0, empty.Residents);
+        Assert.Equal(0, empty.Homes);
+        Assert.Equal(0, empty.Jobs);
+        Assert.Equal(500, design.Stats.FloorAreaM2);
+    }
+
+    [Theory]
+    [InlineData(StampBrushShape.Square)]
+    [InlineData(StampBrushShape.Circle)]
+    public void PaintingAnImportedDesignDoesNotCopyOrEraseItsCounts(StampBrushShape shape)
+    {
+        var city = _session.City;
+        var imported = city.Placements[2];
+        _session.SetMode(EditorMode.City);
+        _session.SetBrush(shape, 3);
+        _session.UseStamp(imported.TemplateId);
+        Assert.True(_session.TryStamp(imported.X + 1, imported.Y + 1));
+        Assert.True(city.Placements.Count > 3);
+        Assert.Equal(imported, Assert.Single(city.Placements, p => p.Source != null));
+        var totals = city.SourceTotals();
+        Assert.Equal(123, totals.Residents);
+        Assert.Equal(44, totals.Homes);
+        Assert.Equal(71, totals.Jobs);
+    }
+
+    [Fact]
+    public void AHomeCountDoesNotRequireResidents()
+    {
+        var p = _session.City.Placements[0] with { Source = new(0, 17, 0, 0, 0, 0, 0) };
+        var city = new CityDocument(512, 512);
+        city.Placements.Add(p);
+        Assert.Equal(17, city.SourceTotals().Homes);
+        Assert.Equal(0, city.SourceTotals().Residents);
     }
 
     public void Dispose()

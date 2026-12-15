@@ -28,7 +28,7 @@ Check(!input.Warnings.Any(),string.Join("\n",input.Warnings));
 var city=input.Session.City;
 Check(city.Year==2019 && city.Placements.Count==12726 && city.HighwayExits.Count==0 &&
     city.Infrastructure.Links().Length==819 && city.HighwayJunctions.Count==84 &&
-    city.PreviousTurn==null && city.PerimeterRoads.Count==0,"Expected populated unedited opening");
+    city.PerimeterRoads.Count==0,"Expected populated unedited opening");
 Check(File.ReadAllText(path)==ProjectStore.CityJson(city),"Opening changed on load");
 var parcels=MapParcels.CaptureParcels(city,input.Session.Library);
 var sites=File.ReadLines(root+"/highways/exits.csv").Skip(1).Select(line=>
@@ -50,7 +50,7 @@ Check(ProjectStore.CityJson(reloaded)==json && reloaded.HighwayExits.SequenceEqu
 reloaded.HighwayExits.Clear();
 Check(ProjectStore.CityJson(reloaded)==File.ReadAllText(path),"Unexpected non-exit changes");
 
-var graph=BoulevardGraph.FromParcels(parcels,city.Traffic,plan,city.PerimeterRoads);
+var graph=RoadGraph.FromParcels(parcels,plan,city.PerimeterRoads);
 var links=graph.Links;
 Check(links.All(l=>l.LengthMeters>0 && l.TimeSeconds>0 && l.CapacityPerHour>0),"Empty link");
 Check(links.Count(l=>l.Kind==RoadKind.Connector)==498,"Interchange changed");
@@ -93,7 +93,7 @@ HashSet<int> Reach(bool reverse)
 var both=Reach(false);
 both.IntersectWith(Reach(true));
 Check(streets.IsSubsetOf(both),"Disconnected ramp");
-int connected=graph.Gates.Count(g=>g.AccessNodes.Any(both.Contains));
+int connected=graph.AccessNodes.Count(g=>g.Any(both.Contains));
 Console.WriteLine($"{sites.Length} sites, {sites.Count(s=>s.Reverse!=null)} directional, {ramps.Length} directed ramp links");
 Console.WriteLine($"{connected}/{parcels.Length} blocks in the same round-trip component as all exits");
 Console.WriteLine("Validated staging only: "+Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(stage+"/city.json"))));

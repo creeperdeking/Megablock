@@ -3,12 +3,7 @@
   "name": "LA Community Services",
   "use": 6,
   "floors": 4,
-  "lotWidth": 0,
   "coverage": 0.45,
-  "dwellings": 8,
-  "dwellingM2": 90,
-  "perJob": 48,
-  "parkingPerHousehold": 1,
-  "parkingPerJob": 0.8,
-  "commercialM2PerParkingSpace": 50
+  "dwellings": 0,
+  "usableAreaM2": 720
 }

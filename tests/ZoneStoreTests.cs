@@ -10,7 +10,7 @@ public class ZoneStoreTests
         var directory = Path.Combine(Path.GetTempPath(), "megablock-zones-" + Guid.NewGuid().ToString("N"));
         try
         {
-            var design = new ZoneDesign(BuildingUse.Residential, 8, 0.55f, 6, 126f);
+            var design = new ZoneDesign(BuildingUse.Residential, 8, 0.55f, 6, 756f);
             ZoneStore.Write(directory, new SavedZone("lot", "Courtyard", design));
 
             var loaded = Assert.Single(ZoneStore.ReadAll(directory));
@@ -26,7 +26,9 @@ public class ZoneStoreTests
             Assert.Equal(0.55f, loaded.Design.Coverage, 3);
             Assert.Equal(6, loaded.Design.Dwellings);
             Assert.Equal(126f, loaded.Design.DwellingM2, 3);
-            Assert.Equal(SimConstants.SquareMetersPerJob, loaded.Design.SquareMetersPerJob);
+            Assert.Equal(design, loaded.Design);
+            Assert.Equal(0, office.Design.Dwellings);
+            Assert.Equal(720, office.Design.UsableAreaM2);
 
             ZoneStore.Remember(directory, office.Id);
             Assert.Equal(office.Id, ZoneStore.LastId(directory));
@@ -35,45 +37,6 @@ public class ZoneStoreTests
             Assert.Null(ZoneStore.LastId(directory));
             ZoneStore.Delete(directory, office.Id);
             Assert.Empty(ZoneStore.ReadAll(directory));
-
-            File.WriteAllText(
-                Path.Combine(directory, "old.json"),
-                """
-                {
-                  "id": "old",
-                  "name": "Shared",
-                  "use": 0,
-                  "floors": 3,
-                  "lotWidth": 18,
-                  "coverage": 0.5,
-                  "setback": 4
-                }
-                """);
-            var legacy = Assert.Single(ZoneStore.ReadAll(directory));
-            Assert.Equal(1, legacy.Design.Dwellings);
-            Assert.Equal(0.5f * 18f * 48f * 3f, legacy.Design.DwellingM2, 2);
-
-            File.WriteAllText(
-                Path.Combine(directory, "cubic.json"),
-                """
-                {
-                  "id": "cubic",
-                  "name": "Cubic",
-                  "use": 0,
-                  "floors": 5,
-                  "lotWidth": 18,
-                  "coverage": 0.6,
-                  "front": 3,
-                  "back": 3,
-                  "side": 3,
-                  "households": 4,
-                  "people": 2.5,
-                  "living": 300,
-                  "wealth": 60000
-                }
-                """);
-            var cubic = ZoneStore.ReadAll(directory).Single(zone => zone.Id == "cubic");
-            Assert.Equal(300f / 3f, cubic.Design.DwellingM2, 2);
         }
         finally
         {

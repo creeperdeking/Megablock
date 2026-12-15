@@ -631,7 +631,6 @@
       "use": 1,
       "floors": 1,
       "zoneId": "2f9097cab6a10e64e55874191ee32143",
-      "peoplePerSquareMeter": 0.005290522,
       "nodeArea": 18432,
       "area": 14996.502307891846,
       "roads": [
@@ -653,7 +652,6 @@
       "use": 1,
       "floors": 1,
       "zoneId": "2f9097cab6a10e64e55874191ee32143",
-      "peoplePerSquareMeter": 0.005290522,
       "nodeArea": 18432,
       "area": 14286.9814453125,
       "roads": [
@@ -675,7 +673,6 @@
       "use": 1,
       "floors": 1,
       "zoneId": "2f9097cab6a10e64e55874191ee32143",
-      "peoplePerSquareMeter": 0.005290522,
       "nodeArea": 18432,
       "area": 14605.505859375,
       "roads": [
@@ -697,7 +694,6 @@
       "use": 1,
       "floors": 1,
       "zoneId": "2f9097cab6a10e64e55874191ee32143",
-      "peoplePerSquareMeter": 0.005290522,
       "nodeArea": 18432,
       "area": 14605.505859375,
       "roads": [
@@ -719,7 +715,6 @@
       "use": 1,
       "floors": 1,
       "zoneId": "2f9097cab6a10e64e55874191ee32143",
-      "peoplePerSquareMeter": 0.005290522,
       "nodeArea": 18432,
       "area": 14287.025390625,
       "roads": [
@@ -741,7 +736,6 @@
       "use": 1,
       "floors": 1,
       "zoneId": "2f9097cab6a10e64e55874191ee32143",
-      "peoplePerSquareMeter": 0.005290522,
       "nodeArea": 18432,
       "area": 14996.49609375,
       "roads": [
@@ -763,7 +757,6 @@
       "use": 1,
       "floors": 1,
       "zoneId": "2f9097cab6a10e64e55874191ee32143",
-      "peoplePerSquareMeter": 0.005290522,
       "nodeArea": 18432,
       "area": 14286.996139526367,
       "roads": [
@@ -785,7 +778,6 @@
       "use": 1,
       "floors": 1,
       "zoneId": "2f9097cab6a10e64e55874191ee32143",
-      "peoplePerSquareMeter": 0.005290522,
       "nodeArea": 18432,
       "area": 14605.503662109375,
       "roads": [
@@ -807,7 +799,6 @@
       "use": 1,
       "floors": 1,
       "zoneId": "2f9097cab6a10e64e55874191ee32143",
-      "peoplePerSquareMeter": 0.005290522,
       "nodeArea": 18432,
       "area": 14605.50146484375,
       "roads": [
@@ -829,7 +820,6 @@
       "use": 1,
       "floors": 1,
       "zoneId": "2f9097cab6a10e64e55874191ee32143",
-      "peoplePerSquareMeter": 0.005290522,
       "nodeArea": 18432,
       "area": 14287.001564025879,
       "roads": [
@@ -851,7 +841,6 @@
       "use": 1,
       "floors": 1,
       "zoneId": "2f9097cab6a10e64e55874191ee32143",
-      "peoplePerSquareMeter": 0.005290522,
       "nodeArea": 18432,
       "area": 13972.998779296875,
       "roads": [
@@ -873,7 +862,6 @@
       "use": 1,
       "floors": 1,
       "zoneId": "2f9097cab6a10e64e55874191ee32143",
-      "peoplePerSquareMeter": 0.005290522,
       "nodeArea": 18432,
       "area": 13972.9921875,
       "roads": [
@@ -895,7 +883,6 @@
       "use": 1,
       "floors": 1,
       "zoneId": "2f9097cab6a10e64e55874191ee32143",
-      "peoplePerSquareMeter": 0.005290522,
       "nodeArea": 27648,
       "area": 23421.500252723694,
       "roads": [
@@ -917,7 +904,6 @@
       "use": 1,
       "floors": 1,
       "zoneId": "2f9097cab6a10e64e55874191ee32143",
-      "peoplePerSquareMeter": 0.005290522,
       "nodeArea": 27648,
       "area": 23421.50168609619,
       "roads": [
@@ -939,7 +925,6 @@
       "use": 1,
       "floors": 1,
       "zoneId": "2f9097cab6a10e64e55874191ee32143",
-      "peoplePerSquareMeter": 0.005290522,
       "nodeArea": 27648,
       "area": 21823.00927734375,
       "roads": [
@@ -963,7 +948,6 @@
       "use": 1,
       "floors": 1,
       "zoneId": "2f9097cab6a10e64e55874191ee32143",
-      "peoplePerSquareMeter": 0.005290522,
       "nodeArea": 27648,
       "area": 21823.03125,
       "roads": [
@@ -987,7 +971,6 @@
       "use": 1,
       "floors": 1,
       "zoneId": "2f9097cab6a10e64e55874191ee32143",
-      "peoplePerSquareMeter": 0.005290522,
       "nodeArea": 27648,
       "area": 23421.48046875,
       "roads": [
@@ -1009,7 +992,6 @@
       "use": 1,
       "floors": 1,
       "zoneId": "2f9097cab6a10e64e55874191ee32143",
-      "peoplePerSquareMeter": 0.005290522,
       "nodeArea": 27648,
       "area": 23421.500999450684,
       "roads": [
@@ -1031,7 +1013,6 @@
       "use": 1,
       "floors": 1,
       "zoneId": "2f9097cab6a10e64e55874191ee32143",
-      "peoplePerSquareMeter": 0.005290522,
       "nodeArea": 27648,
       "area": 21822.988815307617,
       "roads": [
@@ -1055,7 +1036,6 @@
       "use": 1,
       "floors": 1,
       "zoneId": "2f9097cab6a10e64e55874191ee32143",
-      "peoplePerSquareMeter": 0.005290522,
       "nodeArea": 27648,
       "area": 21822.999767303467,
       "roads": [
@@ -1079,7 +1059,6 @@
       "use": 1,
       "floors": 1,
       "zoneId": "2f9097cab6a10e64e55874191ee32143",
-      "peoplePerSquareMeter": 0.005290522,
       "nodeArea": 36864,
       "area": 29045.00390625,
       "roads": [
@@ -1105,7 +1084,6 @@
       "use": 1,
       "floors": 1,
       "zoneId": "2f9097cab6a10e64e55874191ee32143",
-      "peoplePerSquareMeter": 0.005290522,
       "nodeArea": 36864,
       "area": 29692.491943359375,
       "roads": [
@@ -1129,7 +1107,6 @@
       "use": 1,
       "floors": 1,
       "zoneId": "2f9097cab6a10e64e55874191ee32143",
-      "peoplePerSquareMeter": 0.005290522,
       "nodeArea": 36864,
       "area": 29692.5029296875,
       "roads": [
@@ -1153,7 +1130,6 @@
       "use": 1,
       "floors": 1,
       "zoneId": "2f9097cab6a10e64e55874191ee32143",
-      "peoplePerSquareMeter": 0.005290522,
       "nodeArea": 36864,
       "area": 29044.9775390625,
       "roads": [
@@ -1174,11 +1150,5 @@
       ]
     }
   ],
-  "children": [],
-  "stats": {
-    "floorAreaM2": 471961.99958896637,
-    "populationCapacity": 2496.9252355341428,
-    "jobs": 0,
-    "roadCapacityPerHour": 11673600.3125
-  }
+  "children": []
 }

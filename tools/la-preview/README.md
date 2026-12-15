@@ -4,34 +4,30 @@
 
 **Los Angeles 2019 is populated in the local game.** The active city and named slot `3ef44815b16b40299bda90a7f9e649d5` received 12,726 blocks across all 17 designs. The initial layout had 819 highway sections and 84 interchanges. The [local access stage](#add-local-highway-exits) added 813 sites. The [surface road stage](#connect-the-mainland-groups) joined every mainland group. The [terminal stage](#connect-every-freeway-end) brought the total to 838 exits, 827 highway sections, 84 interchanges and 358 surface links. Perimeter roads keep their default widths. The five island blocks remain separate. The saved city remains at the opening.
 
-The local, Git-ignored highway-only backup is `data/maps/3ef44815b16b40299bda90a7f9e649d5/highways-only-2019.bak`. The game and importer share the same [block templates](../../data/templates/) and [zone definitions](../../data/zones/). Any game session opened before the import needs to reopen the project to see them.
+### Source counts and building designs
 
-### Density and construction
+The editor keeps the source estimates for the 12,726 selected locations. Each imported placement has a `source` object containing residents, homes, primary jobs and the four broad job categories from [tiles.csv](out/tiles.csv). Counts retain the precision of the grid. The template supplies the drawing and design geometry. Editing the shared design leaves the imported counts alone. Replacing the placement removes its source data. The original grid stays available in the map tools.
 
-Each placement stores separate housing and employment fractions of the shared template in `stock.density`. Omitted density means the full design. A zero multiplier excludes that use. If the design has no such use the importer leaves its multiplier at one. Editing a shared design keeps these local multipliers. New player placements use the full design.
+The selected tiles contain **17,137,191 residents, 5,966,316 homes and 7,008,784 primary jobs** rounded to whole units. The other 52,810 tiles include 325,106 residents, 133,355 homes and 78,639 primary jobs. These remain in the full source grid outside the placed city. The selection rule and the 17 designs describe this opening map. Future experiments can read `x,y,residents,homes,jobs,office,commercial,industrial,services` directly for all 65,536 tiles without applying a selection rule.
 
-At opening, built capacity equals the local cap on all 12,726 placements. This removes about 3.80 million unbuilt homes and 4.85 million unbuilt job spaces previously implied by the template choices. Vacancy, household sharing, subdivision, removal and subsequent rebuilding within the cap remain separate. The density fractions are fitted to observed stocks and do not estimate real-world legal zoning.
+Player-placed blocks start undeveloped. The block editor previews floor area, dwellings and curb spaces from the design. These quantities have no effect on the imported residents, homes or jobs.
 
-The ordinary map shows built capacity from the bottom in solid colour, remaining allowable construction above that in faded colour, and the excluded part at the top as transparent terrain. Mixed designs average the two uses equally after multiplying each by its own density. These bands do not describe the physical location of buildings. The construction report measures completion against local limits.
-
-The original populated opening is backed up as `data/maps/3ef44815b16b40299bda90a7f9e649d5/before-density-2019.bak`. To reproduce the migration with the original IDs, append `-- --migrate-opening data/maps/3ef44815b16b40299bda90a7f9e649d5/before-density-2019.bak` to the command below. This checks the original checksum and writes only the staging directory. The migrated opening SHA-256 is `f2b7c37a843623e72a93afb3ebabe07a27aef85a57b401b5b68c6c810adac97f`.
+The counts say nothing about which homes are occupied, which residents work or where people commute. A design may depict more or less space than the source suggests. The atlas's fitted counts and sector comparisons below are diagnostics of the historical placement study. They do not determine the editor totals.
 
 ### Reproduce the placement stage
 
-After rebuilding the baseline and tile CSV below, run `dotnet run -c Release --project tools/la-preview/populate/Populate.csproj` from the root with all 17 LA templates, roads and zones available under `data/`. This rebuilds only `tools/la-preview/out/populate/`. It requires the original highway checksum, checks the complete tile grid, reloads the staged city through ProjectStore and checks all placements and traffic parcels. Placement IDs are newly generated on each run. Never replace a subsequently edited save with this opening snapshot.
-
-The importer caps local homes and jobs at the exact template limits, scales residents by the share of local homes accommodated and assigns built workplaces in the design's sector proportions with all built positions active. The initial import totals **16,653,561 residents, 5,777,389 homes and 6,260,740 active positions** rounded to whole units. Differences from the atlas below reflect fractional design capacities. Perimeter roads keep their game defaults.
+After rebuilding the baseline and tile CSV below, run `dotnet run -c Release --project tools/la-preview/populate/Populate.csproj` from the root with all 17 LA templates, roads and zones available under `data/`. This rebuilds only `tools/la-preview/out/populate/`. It requires the original highway checksum, checks the complete tile grid, reloads the staged city through ProjectStore and checks all placements and block footprints. The check uses the [shared templates](../../data/templates/) and [zone definitions](../../data/zones/).
 
 - To reproduce the network without any save or downloads, follow [Rebuild the highway baseline](#rebuild-the-highway-baseline).
 - For a fresh atlas, rebuild the highways first, then [build the placement preview](#build-the-placement-preview). If the local cache already contains `.godot/la-inputs/tiles.npz`, start at `classify.py`.
-- To inspect a placement, look up its zero-based column and row in [tiles.csv](out/tiles.csv). Use `design`, `homes_fit`, `residents_fit` and `jobs_fit` for the latest proposal. A tile starts at game coordinates `(256*x, 256*y)`. Class 0 leaves it empty. The fit is an estimate based on rounded capacities. Before importing, cross-check the actual block and zone library against the capacity arrays in [classify.py](classify.py).
+- To inspect a placement, look up its zero-based column and row in [tiles.csv](out/tiles.csv). The `design` column selects the drawing. A tile starts at game coordinates `(256*x, 256*y)`. Class 0 leaves it empty. Use the original count columns for imports. Columns ending in `_fit` describe the historical template capacity comparison.
 - The commands below write to local caches and `out/`. They never publish to the game. The active city and per-map saves, generated previews and download caches are excluded from Git. A new checkout needs the source scripts, their inputs and the project model code. Preserve player changes and use the game's manual save workflow for any future publication.
 
 Open [the offline map](out/explore.html) or the [full grid](out/los-angeles-2019.png). Compare the first pass, the revised 14-design pass and the 17-design proposal. The Jobs gained layer compares the current choice with the first pass at the same cutoff. The map has seven layers and nine cutoffs. Select a tile for its local estimates, design capacity and deficits. The transparent PNG has 6 × 6 pixels per game tile. Its top left is game tile (0, 0). The game grid rotates north toward the upper right.
 
 ## Add local highway exits
 
-Run from the root after the placement stage. Use the populated opening **without exits**. To reproduce the exact local save, use `data/maps/3ef44815b16b40299bda90a7f9e649d5/before-exits-2019.bak` as the input in both commands. This is the density-capped opening with the original placement IDs. The staged placement file shown below also works with fresh IDs.
+Run from the root after the placement stage. Use the populated opening **without exits**. Use the file staged by the preceding command.
 
 ```powershell
 python tools/la-preview/highways/exits.py tools/la-preview/out/populate/city.json
@@ -46,7 +42,7 @@ dotnet run -c Release --project tools/la-preview/exits/Exits.csproj -- tools/la-
 4. Use separate ramp pairs where all four movements were identified and the highway continues. Otherwise use the game's shared pair, combining directional rates separately for entry and exit, rounding down to a supported tier. This permits unobserved directions at partial interchanges. At 29 sites only entrance or only exit evidence was found and the missing movement gets the minimum 900. These are service assumptions, not observed traffic volumes.
 5. [Exits.csproj](exits/Program.cs) checks the legal crossings with HighwayPlan, reloads the staged save, verifies that removing the exits restores the input exactly, then checks every ramp against adjacent road links and verifies mutual reachability. Only use `out/exits/city.json` after a successful run. The scripts do not publish to the game. Preserve subsequent edits and turn history.
 
-The local reference output SHA-256 is `a9332b03aac50236e5f5186ea728fc1bcf8faeccf51a49067c2a76be0cd73846`. The [site list](out/highways/exits.csv) uses game cells and the game's positive axis. Zero in the reverse columns means shared ramps. The [trace audit](out/highways/ramp-audit.csv) lists the OSM way at the freeway, offset in metres, source type and rate adjustments. The [unmatched rows](out/highways/unmatched.csv) use half-block coordinates.
+The local reference output SHA-256 is `d0ede9dad5676c0ad357a6dde8ef16015d79f91ac442bb056666076229f5df97`. The [site list](out/highways/exits.csv) uses game cells and the game's positive axis. Zero in the reverse columns means shared ramps. The [trace audit](out/highways/ramp-audit.csv) lists the OSM way at the freeway, offset in metres, source type and rate adjustments. The [unmatched rows](out/highways/unmatched.csv) use half-block coordinates.
 
 - 3,571 of 3,713 traces were represented. 64 had no modelled route, seven were outside the drawn section, and 71 lacked a nearby suitable crossing. Median street-end offset was 311 m, the 95th percentile was 899 m and the largest was 2,905 m.
 - 813 sites include 614 directional and 199 shared pairs. Of 2,854 directed ramp links, 297 have 900 vehicles/hour, 2,220 have 1,800 and 337 have 3,600. All 498 freeway turn links remain.
@@ -54,14 +50,14 @@ The local reference output SHA-256 is `a9332b03aac50236e5f5186ea728fc1bcf8faeccf
 
 ## Connect the mainland groups
 
-The [route plan](streets/roads.csv) is the reproducible input for the surface road stage. One row is a player-drawable stroke. Coordinates are half-block vertices from 0 to 512 and lanes apply in each direction. Start with the unedited opening after the exit stage, using the local backup below or the previous stage's `tools/la-preview/out/exits/city.json`.
+The [route plan](streets/roads.csv) is the reproducible input for the surface road stage. One row is a player-drawable stroke. Coordinates are half-block vertices from 0 to 512 and lanes apply in each direction. Start with the unedited opening after the exit stage, using the previous stage's `tools/la-preview/out/exits/city.json`.
 
 ```powershell
-$opening = 'data/maps/3ef44815b16b40299bda90a7f9e649d5/before-surface-roads-2019.bak'
+$opening = 'tools/la-preview/out/exits/city.json'
 dotnet run -c Release --project tools/la-preview/streets/Streets.csproj -- $opening
 ```
 
-[Program.cs](streets/Program.cs) checks the source, applies the strokes through the infrastructure network, reloads the staged file and validates ramp counts, street widths, duplicate links and two-way access from a reference ramp. It also checks that removing the added infrastructure restores the original serialized city. Only use `tools/la-preview/out/streets/city.json` after a successful run. This command never publishes a save. The SHA-256 for the local opening with original placement IDs and these roads is `2ae56a628d6cb2f7b3466c90b72a61cab760d80a59dea540893150006db7d177`.
+[Program.cs](streets/Program.cs) checks the source, applies the strokes through the infrastructure network, reloads the staged file and validates ramp counts, street widths, duplicate links and two-way access from a reference ramp. It also checks that removing the added infrastructure restores the original serialized city. Only use `tools/la-preview/out/streets/city.json` after a successful run. This command never publishes a save. The SHA-256 for the local opening with source counts and these roads is `8baeae7a4c3c4af5ae27c137226d859255eecb909ba45582879e8af07139af47`.
 
 ### Optional route regeneration
 
@@ -76,22 +72,22 @@ The algorithm joins touching block perimeters and seeds the main component with 
 
 Each connection uses the lower median of local lane estimates along its path. A step without a closely aligned road defaults to one lane each way. 91 connections have one lane per direction and 18 have two. No highway exit, block, population, employment, density cap or street width override was changed.
 
-The 342 strokes form 344 sections totalling 455.904 km. The round-trip component grew from 12,214 to 12,721 of 12,726 blocks, adding 109 groups and 507 blocks with about 182,886 residents and 37,337 positions. Only five Catalina Island blocks remain separate. No mainland road was invented over the ocean. This tests connectivity, leaving travel times, congestion and employment outcomes for a live developing turn.
+The 342 strokes form 344 sections totalling 455.904 km. The round-trip component grew from 12,214 to 12,721 of 12,726 blocks, adding 109 groups and 507 blocks. Only five Catalina Island blocks remain separate. No mainland road was invented over the ocean. This checks connectivity only.
 
 ## Connect every freeway end
 
-The [terminal script](terminals/Program.cs) expects the output from the surface road stage. From the repository root use the original local backup or substitute `tools/la-preview/out/streets/city.json` after rebuilding that stage.
+The [terminal script](terminals/Program.cs) expects the output from the surface road stage. Use `tools/la-preview/out/streets/city.json` after rebuilding that stage.
 
 ```powershell
-$opening = 'data/maps/3ef44815b16b40299bda90a7f9e649d5/before-terminal-exits-2019.bak'
+$opening = 'tools/la-preview/out/streets/city.json'
 dotnet run -c Release --project tools/la-preview/terminals/Terminals.csproj -- $opening
 ```
 
 All 31 highway ends need explicit entry and exit ramps. Six already had them. Preserve the 813 previous sites and add 25 shared pairs. Extend 12 stubs by one half-grid step to make a transverse meeting or respect the 800 m spacing rule. Add 14 surface strokes over open land, including a common northern feeder. These are schematic links to the populated grid, including at the map edge. They do not model traffic outside the map. Use the supported two-lane rate of 3,600 vehicles per hour per direction at 16 new boulevard sites and 1,800 at nine street connections. These are design assumptions with no measured counts.
 
-The tool stages `out/terminals/city.json` only. It reloads the file, checks ramp capacities and interchange counts, and requires a two-way street-only path between each ramp and a block gate, plus mainland connectivity. The five island blocks stay separate. The published opening SHA256 is `76468F5C48C7E3CFEF785D38566723A6A6219E5BEDE5FC321B1EB357F933A664`.
+The tool stages `out/terminals/city.json` only. It reloads the file, checks ramp capacities and interchange counts, and requires a two-way street-only path between each ramp and a block gate, plus mainland connectivity. The five island blocks stay separate. The published opening SHA256 is `64BA854B2ABCFFA495010CB5448FBC7CEF7B77B6419723669BE3487616297A73`.
 
-## Results
+## Historical placement study
 
 Among the nine cutoffs, **200 residents or 100 primary jobs** gives the fewest occupied tiles while retaining at least 98% of each geographic total. It selects 12,726 of 65,536 tiles. This is a placement study with no city writes and no turn calculations.
 
@@ -101,11 +97,11 @@ Among the nine cutoffs, **200 residents or 100 primary jobs** gives the fewest o
 | Dwellings | 6,099,672 | 5,966,316 | 5,777,331 | 94.7% |
 | Primary jobs | 7,087,423 | 7,008,784 | 6,260,767 | 88.3% |
 
-Each design can be built and occupied in part. These estimates cap housing and employment separately at full design capacity. Residents scale with the share of observed dwellings that fits, a conservative proxy that excludes people on tiles with no measured homes. The game itself can allow crowding. Job counts refer to primary workplaces, with no vacancy allowance. No employment allocation has been simulated. Positions may change sector. Only 3,531,033 of the fitted positions overlap the four broad target sectors locally, using proportional template job shares. The sector crosswalk is approximate, particularly for services.
+For the historical comparison only, these estimates cap housing and employment separately at full design capacity. Residents scale with the share of observed dwellings that fits, a conservative proxy that excludes people on tiles with no measured homes. Job counts refer to primary workplaces, with no vacancy allowance. No employment allocation has been simulated. Positions may change sector. Only 3,531,033 of the fitted positions overlap the four broad target sectors locally, using proportional template job shares. The sector crosswalk is approximate, particularly for services.
 
 ## Comparing passes
 
-The same 12,726 tiles are selected throughout. A replacement must preserve the fitted number of homes, jobs and local sector overlap on **each** tile. No residents or workplaces are moved between tiles. Counts are rounded independently.
+The study selected the same 12,726 tiles throughout and required each replacement to preserve fitted homes, jobs and local sector overlap on **each** tile. No residents or workplaces are moved between tiles. Counts are rounded independently.
 
 | Pass | Estimated residents accommodated | Primary jobs accommodated | Local sector overlap | Large gaps |
 |---|---:|---:|---:|---:|
@@ -115,7 +111,7 @@ The same 12,726 tiles are selected throughout. A replacement must preserve the f
 
 The revised rules recover about 222,401 jobs. The three prototypes together add a further 502,120 jobs. The best two-design combination for jobs is Main Street plus Boulevard Center. Including Workshop District adds 106,044 jobs to that pair and improves local sector overlap by 140,343 positions. See [all combinations](out/comparison.csv).
 
-[Prototype layouts](out/mixed-blocks.png) show the three additional designs. LA 15–17 live in the shared game library. The importer refreshes its working copies in the ignored output directory on each run. They use the existing LA roads and zones plus Storefront Offices, Workshops and Community Services. Each prototype was tested in the game model with both fully built and empty-zoned placements. No special facility mechanics are assumed.
+[Prototype layouts](out/mixed-blocks.png) show the three additional designs. LA 15–17 live in the shared game library. The importer refreshes its working copies in the ignored output directory on each run. They use the existing LA roads and zones plus Storefront Offices, Workshops and Community Services. The earlier comparison of occupied and empty placements belongs to the archived simulation.
 
 | Prototype | Full homes | Full jobs | Selected tiles |
 |---|---:|---:|---:|
@@ -123,7 +119,7 @@ The revised rules recover about 222,401 jobs. The three prototypes together add 
 | LA 16 Workshop District | 794 | 3,754 | 168 |
 | LA 17 Boulevard Center | 4,395 | 5,114 | 83 |
 
-**Limitations.** The cutoff excludes 78,639 jobs. The chosen designs leave another 748,017 jobs without space. Only 56.4% of fitted positions match the local sector estimates. The proposed mix still overrepresents offices and retail and underrepresents services and industry. Full zoning grows from 9.12 million to 11.11 million job slots. An eventual city import should use the fitted stocks rather than filling every design to capacity. No gameplay outcomes or future development were tested.
+**Historical fit limitations.** The cutoff excludes 78,639 jobs. The old capacity screen excluded another 748,017 jobs in this study. The current import retains these jobs. Only 56.4% of fitted positions match the local sector estimates. The proposed mix still overrepresents offices and retail and underrepresents services and industry. Full zoning grows from 9.12 million to 11.11 million job slots. An eventual city import should use the fitted stocks rather than filling every design to capacity. No gameplay outcomes or future development were tested.
 
 - [Design totals](out/designs.csv) include empty land as row 0. [Cutoff trials](out/thresholds.csv) hold the design ranking fixed. The zero cutoff includes any positive population or jobs, including tiny polygon slivers.
 - [Tile inventory](out/tiles.csv) uses zero-based coordinates and geographic centres. A large gap exceeds 20% of target **and** 50 homes or 100 jobs. The selected design has a large gap on 1,058 tiles. All 17 designs are short by this test on 28 tiles.
@@ -158,7 +154,7 @@ Expected results for the supplied layout are 768 nodes, 819 sections, 84 interch
 2. [axes.py](highways/axes.py) chooses a guide for each main corridor from length-ranked chains. It handles branches, trims and the northern US 101 extension. Index choices depend on the frozen extract. Running the script separately prints candidate crossings and median lane hints. A question mark flags a separation above 0.75 half-blocks. The hints do not determine connectivity.
 3. [layout.txt](highways/layout.txt) is the human-edited route plan. Each line starts with a corridor name, then ordered `x,y/lanes:headings` anchors. Coordinates range from 0 to 512. One step is 128 game cells or 384 m. Lanes apply in each direction until the next anchor. The final anchor omits the lane count. Headings are optional, numbered clockwise from 0 at screen right to 7 at upper right. A single digit fixes both arrival and departure. Two digits specify arrival then departure, with `-` unconstrained. For example, `203,263/5:67` arrives going up and leaves going upper right with five lanes per direction.
 4. [design.py](highways/design.py) finds half-block paths between anchors, penalizing deviation from the guide and sharp turns. Short connections without guides use straight interpolation. [create.py](highways/create.py) checks for loops, duplicate steps, unexpected junctions and below-water points, then merges straight runs of constant width. [turns.py](highways/turns.py) controls non-straight movements. A pair of arm numbers enables both directions. The restricted table limits allowed pairs, boost and heavy request two and three lanes respectively, capped by both arms.
-5. [create.py](highways/create.py) restores the original [traffic settings](highways/traffic.json) and expands [half-block terrain](../../data/terrain/elevation-half.bin) to the game's altitude format. [Program.cs](highways/Program.cs) checks the result. If intentionally changing the layout, review the expected counts and connectivity before changing any reference values.
+5. [create.py](highways/create.py) expands [half-block terrain](../../data/terrain/elevation-half.bin) to the game's altitude format. [Program.cs](highways/Program.cs) checks the result. If intentionally changing the layout, review the expected counts and connectivity before changing any reference values.
 
 For source inspection, run `python tools/la-preview/highways/geo.py` to export projected chains, or pass it the original local `tools/age-pyramid/data/metro/highways-raw.json` to regenerate the compact extract in `out/highways/` and compare the uncompressed data. Each row keeps the route reference, lane tag, first and last node IDs, and ordered latitude/longitude pairs. The original raw download is optional. The extractor never replaces the bundled snapshot. Running `design.py` prints the planned junction arms.
 
@@ -184,4 +180,4 @@ The Node check verifies the embedded data and control logic with a stub canvas. 
 | California blocks archive | 67b0e53891e714d3276897e34bb060174b9289a3c184e7290ed97ba0f367bd34 |
 | California primary jobs archive | e78da71c997f44164f555912e8975aa1d7a02cd3baf36bfea22ea287e2f39923 |
 | SCAG land PNGs concatenated by filename | fa91501a09269da62355f87638b0b0b081e0c251de374ba8f8eebfd89b482b9d |
-| Highway-only Los Angeles 2019 verified.json | 97cf3544e6d31382739451846e8f976e74c645ef4f6123b4cd72a1a2649cf845 |
+| Highway-only Los Angeles 2019 verified.json | 170fe67fa354c421cd103bb1a59f5bcd807396e6448e32690476ba7190bd1975 |

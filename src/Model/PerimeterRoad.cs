@@ -3,7 +3,9 @@ namespace Megablock;
 /// <summary>A two-way road on x = At (vertical) or y = At, in map cells.</summary>
 public readonly record struct PerimeterRoad(bool Vertical, int At, int Start, int End, int Lanes)
 {
-    public const int DefaultLanes = IntersectionModel.ThroughLanes;
+    public const int DefaultLanes = EditorDefaults.Roads.ThroughLanes;
+
+    public static string LaneCount(int lanes) => lanes == 1 ? "1 lane" : $"{lanes} lanes";
 
     public static string Name(int lanes) => lanes switch
     {
@@ -19,7 +21,7 @@ public readonly record struct PerimeterRoad(bool Vertical, int At, int Start, in
 
     // Cut once at each block corner and width change. Two frontages on the
     // same interval describe the same road. Overrides cannot create roads.
-    internal static List<PerimeterRoad> Edges(IReadOnlyList<TrafficParcel> parcels,
+    internal static List<PerimeterRoad> Edges(IReadOnlyList<MapParcel> parcels,
         IReadOnlyList<PerimeterRoad>? overrides, bool checkInteriors = false)
     {
         var sides = new List<PerimeterRoad>(4 * parcels.Count);

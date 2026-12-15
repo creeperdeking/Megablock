@@ -17,7 +17,7 @@ public partial class WorldCanvas : Node2D
     private readonly Dictionary<string, MeshInstance2D> _meshes = new();
     private Camera2D _camera = null!;
     private Node2D _cityRoot = null!;
-    private TrafficParcel[] _mapBlocks = [];
+    private MapParcel[] _mapBlocks = [];
     private ViewLayer _backdrop = null!;
     private ViewLayer _scaleRuler = null!;
     private ViewLayer _junctions = null!;
@@ -475,7 +475,7 @@ public partial class WorldCanvas : Node2D
     }
 
     public void FitBlocks() => Fit(_mapBlocks);
-    private void Fit(TrafficParcel[] sites)
+    private void Fit(MapParcel[] sites)
     {
         if (sites.Length == 0 || Host==null) return;
         var start = new Vector2(sites.Min(p => p.X), sites.Min(p => p.Y)) * ViewScale.CellPixels;
@@ -923,7 +923,7 @@ public partial class WorldCanvas : Node2D
         if (lines.Count == 0)
             return;
         var placed = new List<ContourLabel>();
-        var spacing = ContourLabelSpacingMeters / SimConstants.CellSizeMeters;
+        var spacing = ContourLabelSpacingMeters / EditorConstants.CellSizeMeters;
         var pixels = ViewScale.CellPixels;
         foreach (var run in ContourLines.Runs(lines))
         {
@@ -956,7 +956,7 @@ public partial class WorldCanvas : Node2D
             return;
         var zoom = MathF.Max(_camera.Zoom.X, 0.0001f);
         var pixels = ViewScale.CellPixels;
-        var metersPerPixel = SimConstants.CellSizeMeters / (pixels * zoom);
+        var metersPerPixel = EditorConstants.CellSizeMeters / (pixels * zoom);
         var spacingMeters = Math.Clamp(252f * metersPerPixel, ContourLabelSpacingMeters, 12000f);
         var step = Math.Max(1, (int)MathF.Round(spacingMeters / ContourLabelSpacingMeters));
         var half = ViewSize() * 0.5f / zoom;
@@ -1947,7 +1947,7 @@ public partial class WorldCanvas : Node2D
             }
         }
 
-        var step = SimConstants.BlockCells;
+        var step = EditorConstants.BlockCells;
         var pixels = ViewScale.CellPixels;
         var (offset, radius) = StampBrush.Center(Session.BrushSize);
         var center = new Vector2(
@@ -2176,7 +2176,7 @@ public partial class WorldCanvas : Node2D
         if (!RoadPattern.TryAxes(line, out _, out var ax, out var ay, out var px, out var py))
             return;
         var half = Math.Max(line.HalfWidthCells, 1e-4f);
-        var periodCells = texture.GetHeight() / RoadPattern.PixelsPerMeter / SimConstants.CellSizeMeters;
+        var periodCells = texture.GetHeight() / RoadPattern.PixelsPerMeter / EditorConstants.CellSizeMeters;
         if (periodCells < 1e-3f)
             periodCells = 1f;
         var pixels = ViewScale.CellPixels;
@@ -2277,7 +2277,7 @@ public partial class WorldCanvas : Node2D
             return;
         var half = line.HalfWidthCells;
         var pixels = ViewScale.CellPixels;
-        var periodCells = texture.GetHeight() / RoadPattern.PixelsPerMeter / SimConstants.CellSizeMeters;
+        var periodCells = texture.GetHeight() / RoadPattern.PixelsPerMeter / EditorConstants.CellSizeMeters;
         if (periodCells < 1e-3f)
             periodCells = center1 - center0;
         var span = center1 - center0;
@@ -2315,9 +2315,9 @@ public partial class WorldCanvas : Node2D
         if (!RoadPattern.TryAxes(line, out var length, out var ax, out var ay, out var px, out var py))
             return;
         const int steps = 20;
-        var points = new Vector2[steps + 1];
-        var uvs = new Vector2[steps + 1];
-        var colors = new Color[steps + 1];
+        var points = new Vector2[steps];
+        var uvs = new Vector2[steps];
+        var colors = new Color[steps];
         var pixels = ViewScale.CellPixels;
         var period = texture.GetHeight() / RoadPattern.PixelsPerMeter;
         if (period < 1e-3f)
@@ -2332,11 +2332,11 @@ public partial class WorldCanvas : Node2D
             colors[index] = tint;
         }
 
-        Put(0, cx, cy);
+        // DrawPolygon closes the perimeter. A repeated vertex or center point breaks triangulation.
         for (var i = 0; i < steps; i++)
         {
-            var angle = i / (float)(steps - 1) * Mathf.Tau;
-            Put(i + 1, cx + MathF.Cos(angle) * radiusCells, cy + MathF.Sin(angle) * radiusCells);
+            var angle = i / (float)steps * Mathf.Tau;
+            Put(i, cx + MathF.Cos(angle) * radiusCells, cy + MathF.Sin(angle) * radiusCells);
         }
 
         item.DrawPolygon(points, colors, uvs, texture);
@@ -2386,7 +2386,7 @@ public partial class WorldCanvas : Node2D
     {
         var zoom = Mathf.Max(_camera.Zoom.X, 0.0001f);
         var pixels = ViewScale.CellPixels;
-        var step = SimConstants.BlockCells;
+        var step = EditorConstants.BlockCells;
         var gap = step * pixels * zoom;
         var alpha = Mathf.Clamp((gap - 4f) / 18f, 0f, 1f) * 0.82f;
         if (alpha < 0.03f)
@@ -2927,7 +2927,7 @@ public partial class WorldCanvas : Node2D
 
     private static void DrawHydroMark(CanvasItem item, int originX, int originY, float pixels, float zoom, float alpha)
     {
-        var size = SimConstants.InfrastructureCells * pixels;
+        var size = EditorConstants.InfrastructureCells * pixels;
         var rect = new Rect2(originX * pixels, originY * pixels, size, size);
         var fill = new Color(0.10f, 0.32f, 0.42f, 0.92f * alpha);
         var edge = new Color(0.45f, 0.86f, 0.95f, 0.95f * alpha);
@@ -2984,7 +2984,7 @@ public partial class WorldCanvas : Node2D
         var side = DamArch.Guess(Session.City.HalfBlockAltitudes, originX, originY, endX, endY);
         DrawDamArc(overlay, Session.City.HalfBlockAltitudes, originX, originY, endX, endY, side, pixels, zoom, 0.72f, null);
         var cells = MathF.Sqrt((endX - originX) * (endX - originX) + (endY - originY) * (endY - originY));
-        var note = DamLength(cells * SimConstants.CellSizeMeters);
+        var note = DamLength(cells * EditorConstants.CellSizeMeters);
         if (Session.City.HalfBlockAltitudes is { } altitudes)
             note = $"{note} · {DamLength(Reservoir.MaximumHeight(altitudes, originX, originY, endX, endY))} high";
         var river = Session.DamRiverNote(originX, originY, endX, endY);
@@ -3372,7 +3372,7 @@ public partial class WorldCanvas : Node2D
             HoverStreet(FindStreet(local));
             SetHover(!_showInfrastructure ? "Show infrastructure to edit streets." :
                 _hoverStreet is { } r
-                    ? $"{PerimeterRoad.Name(r.Lanes)}  ·  {r.Lanes * IntersectionModel.SaturationFlowPerLane:N0} veh/h each way"
+                    ? $"{PerimeterRoad.Name(r.Lanes)}  ·  {PerimeterRoad.LaneCount(r.Lanes)} each way"
                     : "Click an edge to set both directions. Right-click to reset.");
             return;
         }
@@ -3405,14 +3405,13 @@ public partial class WorldCanvas : Node2D
             string text = MapCursor.Describe(x,y,Session.City.Width,Session.City.Height,Session.City.HalfBlockAltitudes);
             if (_showBlocks && _mapBlocks.Length==Session.City.Placements.Count)
             {
-                int i=TrafficParcel.Find(_mapBlocks,x,y);
-                if (i>=0 && Session.City.Placements[i].Stock is { } stock)
+                int i=MapParcel.Find(_mapBlocks,x,y);
+                if (i >= 0)
                 {
-                    var blockDesign=Session.Library.Find(Session.City.Placements[i].TemplateId);
-                    var (built,allowed)=stock.DevelopmentBands(blockDesign?.Stats ?? TemplateStats.Zero);
-                    text+=$"\nBlock {i}   ·   {built:P0} built   ·   {stock.Residents:N0} residents   ·   {stock.ActiveJobs.Total:N0} jobs";
-                    if (allowed<1)
-                        text+=$"\n{allowed-built:P1} available   ·   {1-allowed:P1} excluded by density cap";
+                    var placement = Session.City.Placements[i];
+                    text += placement.Source is { } source
+                        ? $"\nBlock {i}   ·   Source counts   ·   {source.Residents:N0} residents   ·   {source.Homes:N0} homes   ·   {source.Jobs:N0} jobs"
+                        : $"\nBlock {i}   ·   Undeveloped";
                 }
             }
             SetHover(text);

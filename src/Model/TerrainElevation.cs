@@ -87,7 +87,7 @@ public static class TerrainElevation
     public static bool TryAltitude(int cellX, int cellY, int columns, int rows, ReadOnlySpan<short> samples, out float meters)
     {
         meters = 0;
-        var step = SimConstants.BlockCells;
+        var step = EditorConstants.BlockCells;
         if (columns < 1 || rows < 1 || samples.Length < columns * rows || step < 2)
             return false;
         if (!TryBlocks(cellX, step, columns, out var column0, out var column1))
@@ -114,8 +114,8 @@ public static class TerrainElevation
 
     public static HalfBlockAltitudes? BuildGrid(int width, int height, int columns, int rows, ReadOnlySpan<short> samples)
     {
-        var step = SimConstants.InfrastructureCells;
-        var block = SimConstants.BlockCells;
+        var step = EditorConstants.InfrastructureCells;
+        var block = EditorConstants.BlockCells;
         if (step < 1 || block % step != 0 || width < block || height < block || width % block != 0 || height % block != 0)
             return null;
         if (columns != width / block || rows != height / block || samples.Length < columns * rows)
@@ -146,7 +146,7 @@ public static class TerrainElevation
     public static bool TryDifference(int x0, int y0, int x1, int y1, int columns, int rows, ReadOnlySpan<short> samples, out ElevationChange change)
     {
         change = default;
-        var step = SimConstants.InfrastructureCells;
+        var step = EditorConstants.InfrastructureCells;
         var runX = x1 - x0;
         var runY = y1 - y0;
         if (step < 1 || (runX == 0 && runY == 0) || runX % step != 0 || runY % step != 0)

@@ -91,7 +91,7 @@ public sealed class MapRulerState
 
     public static string GapLabel(int spacingCells)
     {
-        var meters = spacingCells * SimConstants.CellSizeMeters;
+        var meters = spacingCells * EditorConstants.CellSizeMeters;
         if (meters >= 950f)
         {
             var km = meters / 1000f;

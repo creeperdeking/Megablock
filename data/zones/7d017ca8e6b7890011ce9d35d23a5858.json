@@ -3,12 +3,7 @@
   "name": "LA Apartments",
   "use": 1,
   "floors": 3,
-  "lotWidth": 0,
   "coverage": 0.35,
   "dwellings": 12,
-  "dwellingM2": 70,
-  "perJob": 20,
-  "parkingPerHousehold": 0.9,
-  "parkingPerJob": 1,
-  "commercialM2PerParkingSpace": 50
+  "usableAreaM2": 840
 }

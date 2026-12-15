@@ -66,8 +66,8 @@ def build():
     assert set(restricted.keys() | boost.keys() | heavy.keys()) <= {p for p in ids if len(adjacency[p]) >= 3}
     assert (len(nodes),len(edges),len(junctions)) == (768,819,84)
     meters = base64.b64encode(struct.pack("<263169f", *heights)).decode("ascii")
-    doc = dict(displaced=dict(people=0,positions=0), version=2, width=65536, height=65536,
-               year=2019, placements=[], traffic=json.loads((HERE / "traffic.json").read_bytes()),
+    doc = dict(version=3, width=65536, height=65536,
+               year=2019, placements=[],
                halfBlockAltitudes=dict(step=128, columns=513, rows=513, meters=meters),
                infrastructure=dict(nodes=nodes, edges=edges, junctions=junctions))
     OUT.mkdir(parents=True, exist_ok=True)
