@@ -164,7 +164,8 @@ internal sealed partial class FractionalHiring : IDisposable
 
     internal TrafficDemand.Allocation Allocate(WorkAccess plan, double[] workers, double[] capacities,
         Func<int,int> site, Func<int,int,bool> eligible, Func<int,int,double> cost,
-        double tau, CancellationToken token, WorkNetwork? network = null, List<PriorityBid>? priority=null, PayBids? bids=null)
+        double tau, CancellationToken token, WorkNetwork? network = null, List<PriorityBid>? priority=null, PayBids? bids=null,
+        TurnWorkspace.ProposalScratch? scratch=null,EmploymentCandidates? candidates=null)
     {
         var tier = _tiers[_tier++];
         int n = workers.Length, m = capacities.Length;
@@ -174,7 +175,8 @@ internal sealed partial class FractionalHiring : IDisposable
         {
             // Priority seeds the initial assignment. Later rounds must still
             // cut quantities whose own demand made the commute infeasible.
-            var initial = TrafficDemand.AllocateCapacity(workers,capacities,eligible,cost,tau,token,repair:true,priority,bids);
+            var initial = TrafficDemand.AllocateCapacity(workers,capacities,eligible,cost,tau,token,repair:true,priority,bids,scratch:scratch,candidates:candidates,
+                restrictions:new EmploymentCandidates.Restrictions(null,null));
             AllocationStep(initial.Residual,null);
             if (Corridors!=null && TravelTable.Large(n))
                 tier.Initial=((int,double)[][])initial.ByOrigin.Clone();
@@ -184,7 +186,8 @@ internal sealed partial class FractionalHiring : IDisposable
 
         // Reserve only still-eligible contracts. Track the changing worker
         // margin of the general tier after restricted jobs have been filled.
-        var priorRows = network?.Coordinate==true && Corridors==null ? new double[n][] : null;
+        using var stage=SimulationProfile.Stage("retention");
+        var growth=network?.Coordinate==true && Corridors==null ? new ComparisonGrowth(network,n,m) : null;
         var byHome = new double[n];
         var bySlot = new double[m];
         var bound = new bool[n][];
@@ -192,11 +195,10 @@ internal sealed partial class FractionalHiring : IDisposable
         {
             token.ThrowIfCancellationRequested();
             var row = rows[h];
-            if (priorRows!=null) priorRows[h]=new double[row.Length];
+            growth?.Capture(h,row);
             for (int i=0; i<row.Length; i++)
             {
                 var old = row[i];
-                if (priorRows!=null) priorRows[h][i]=old.Amount;
                 int k = old.Slot;
                 int j = site(k);
                 if (Clearing)
@@ -271,31 +273,16 @@ internal sealed partial class FractionalHiring : IDisposable
         bool Open(int h,int k) => (bound[h] == null || !bound[h][k]) && eligible(h,k)
             && (!Clearing || Corridors!.Open(h,site(k)));
         Checkpoint("retention");
-        var fill = TrafficDemand.AllocateCapacity(remaining,openings,Open,cost,tau,token,repair:!Clearing,bids:bids);
-        bool retryRoads=Clearing && Corridors!.Refill(fill,site,token,bids);
-        void Review(TrafficDemand.Allocation offers)
-        {
-            // A simultaneous cut can leave another feasible opening.
-            // Keep those workers unresolved rather than declaring a shortage.
-            for (int h=0;h<n;h++)
-            {
-                if (offers.Unmatched[h]<=P.Solver.Tolerance) continue;
-                for (int k=0;k<m;k++)
-                {
-                    if (offers.Vacant[k]<=P.Solver.Tolerance || !Open(h,k) ||
-                        bids!=null && bids.Room(h,k)<=P.Solver.Tolerance) continue;
-                    offers.Residual[h]+=offers.Unmatched[h];
-                    offers.Unmatched[h]=0;
-                    break;
-                }
-            }
-        }
-        if (retryRoads) Review(fill);
+        stage.Next("first job allocation");
+        var rules=new EmploymentCandidates.Restrictions(bound,Clearing ? Corridors : null);
+        var fill = TrafficDemand.AllocateCapacity(remaining,openings,Open,cost,tau,token,repair:!Clearing,bids:bids,scratch:scratch,candidates:candidates,restrictions:rules);
+        stage.Next("first road check");
+        bool retryRoads=Clearing && LabourMarket.Refill(Corridors!,fill,site,Open,bids,token,candidates);
         if (Clearing) Checkpoint("corridor refill");
         Checkpoint("residual allocation");
+        stage.Next("coordinate growth");
         AllocationStep(fill.Residual,null);
         double before=Deferred;
-        var prior = new double[m];
         var counts = new double[m];
         var bounds = new Bracket?[m];
         var columns = new double[m];
@@ -304,8 +291,7 @@ internal sealed partial class FractionalHiring : IDisposable
         for (int h=0; h<n; h++)
         {
             token.ThrowIfCancellationRequested();
-            if (priorRows!=null)
-                for (int i=0;i<rows[h].Length;i++) prior[rows[h][i].Slot]=priorRows[h][i];
+            growth?.Index(h,rows[h]);
             foreach (var p in rows[h])
             {
                 if (p.Amount <= 0)
@@ -330,17 +316,7 @@ internal sealed partial class FractionalHiring : IDisposable
                 int k = active[i];
                 double w = counts[k];
                 if (!eligible(h,k) || !(w > 0)) throw new InvalidOperationException("Invalid fractional hire.");
-                if (priorRows!=null && w>prior[k])
-                {
-                    double held=(w-prior[k])*(1-network!.HiringStep(h,site(k)));
-                    // Leave the opening vacant and the worker unresolved.
-                    // Never scale a mandatory reduction back up.
-                    w-=held;
-                    fill.Vacant[k]+=held;
-                    fill.Residual[h]+=held;
-                    Deferred+=held;
-                    Hold(h,site(k),counts[k]-prior[k],held);
-                }
+                if (growth!=null) w=growth.Limit(h,k,site(k),w,fill,this);
                 output[i] = (k,w);
                 history[i] = new Flow(k,w,bounds[k]);
                 columns[k] += w;
@@ -348,8 +324,7 @@ internal sealed partial class FractionalHiring : IDisposable
                 counts[k] = 0;
                 bounds[k] = null;
             }
-            if (priorRows!=null)
-                foreach (var p in rows[h]) prior[p.Slot]=0;
+            growth?.Clear(rows[h]);
             dormant.CopyTo(history,active.Count);
             dormant.Clear();
             active.Clear();
@@ -366,8 +341,15 @@ internal sealed partial class FractionalHiring : IDisposable
         {
             for (int h=0;h<n;h++) remaining[h]=fill.Unmatched[h]+fill.Residual[h];
             bool Stable(int h,int k) => Open(h,k) && (Clearing || network!.HiringStep(h,site(k))==1);
-            var retry=TrafficDemand.AllocateCapacity(remaining,fill.Vacant,Stable,cost,tau,token,repair:false,bids:bids);
-            if (Clearing && Corridors!.Refill(retry,site,token,bids)) Review(retry);
+            stage.Next("retry job allocation");
+            var retry=TrafficDemand.AllocateCapacity(remaining,fill.Vacant,Stable,cost,tau,token,repair:false,bids:bids,scratch:scratch,candidates:candidates,
+                restrictions:Clearing ? rules : null);
+            stage.Next("retry road check");
+            if (Clearing)
+            {
+                SimulationProfile.Count("road refill retries");
+                LabourMarket.Refill(Corridors!,retry,site,Open,bids,token,candidates);
+            }
             AllocationStep(retry.Residual,retry.Assigned);
             MergeRetry(fill,retry,workers,rows,columns,Clearing);
             Checkpoint(Clearing ? "second corridor refill" : "stable refill");

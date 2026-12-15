@@ -191,7 +191,8 @@ public partial class CityCensusPanel : PanelContainer
                 if (g.Migration.RetireesWaiting>1e-7) lines.Add($"{Main.FormatCount(g.Migration.RetireesWaiting)} retirees seeking homes");
                 if (g.UnknownHousing>0) lines.Add($"{g.UnknownHousing} blocks lack housing data");
             }
-            var groups = city.Placements.Select(p=>p.Stock?.Last?.Census).OfType<CensusReport>().ToArray();
+            var groups = city.Placements.Select(p=>p.Stock?.Last?.Census)
+                .Concat(turn.AreaHistory?.Values.Select(b=>b.Census) ?? []).OfType<CensusReport>().ToArray();
             double homes = groups.Sum(c=>c.Homes.Homes);
             if (homes>0 && turn.Growth is not { Changed: >0 })
             {

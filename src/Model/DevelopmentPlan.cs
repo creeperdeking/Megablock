@@ -353,13 +353,13 @@ public sealed partial class DevelopmentPlan
         }
     }
 
-    internal static DevelopmentPlan Project(EmploymentFeedback feedback,Placement[] placements,List<MoveBid>?[] offers,
+    internal static DevelopmentPlan Project(EmploymentFeedback feedback,BlockStock[] stocks,List<MoveBid>?[] offers,
         int year,CancellationToken token,ParkingSupply[]? design,HousingPolicy policy,HomeMix?[]? floor,bool businessDecisions)
     {
         var plan=feedback.Plan;
-        var sites=new Site[placements.Length];
+        var sites=new Site[stocks.Length];
         for (int i=0;i<sites.Length;i++)
-            sites[i]=new(placements[i].Stock!,plan.Parcels[i].Population,feedback.Census![i],policy,floor?[i],feedback.DemographyPaused);
+            sites[i]=new(stocks[i],plan.Parcels[i].Population,feedback.Census![i],policy,floor?[i],feedback.DemographyPaused);
         var seed=PopulationStructure.Seed(year) ?? throw new InvalidOperationException("Growth needs age schedules.");
         // This rate belongs only to outside applicants. Zero skips ordinary
         // entry, paired construction, vacancy-chain refills and entry barriers.

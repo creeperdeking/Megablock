@@ -25,9 +25,8 @@ public class GrowthTests
         var sites=stocks.Select((s,i)=>new TrafficParcel(i,0,1,1,s.Residents,s.ActiveJobs.Total,
             s.ActiveJobs.Commercial*40) { Skills=s.Skills,
                 Qualifications=QualificationPlan.For(s,2020,null,50) }).ToArray();
-        var placements=stocks.Select((s,i)=>new Placement("p",i,0) { Stock=s }).ToArray();
         var result=EmploymentFeedback.Solve(road,sites,settings,cityTurn:true,stocks:stocks);
-        return CensusReport.Project(result,placements,2022,default,evolve:true);
+        return CensusReport.Project(result,stocks,2022,default,evolve:true);
     }
 
     [Fact]

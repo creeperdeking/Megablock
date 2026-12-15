@@ -9,7 +9,7 @@ public enum NetworkMode
 
 /// <summary>One direction of recurring work trips. A compact row exists
 /// only for destinations with jobs (AM) or resident workers (PM).</summary>
-internal sealed class WorkDirection
+internal sealed partial class WorkDirection
 {
     // Five binary64 values per direction. Reservation methods alone need
     // the last four fields. Large rows can be paged without rounding costs.
@@ -30,14 +30,17 @@ internal sealed class WorkDirection
         internal double Time => Direct+(Detour-Direct)*Share;
     }
 
-    private sealed class Row(WorkTree direct,TravelTable.Row values,int count,int stride)
+    private sealed class Row(WorkTree direct,TravelTable.Row values,WorkPairs.Columns columns,int stride)
     {
         internal readonly WorkTree Direct=direct;
         internal WorkTree? Other;
         internal WorkTree.Paths? Primary,Alternate;
         internal bool TriedPrimary,TriedAlternate;
-        private readonly System.Collections.BitArray _flags=new(2*count);
-        internal Leg this[int slot] => new(values,_flags,slot,stride);
+        internal readonly WorkPairs.Columns Columns=columns;
+        private readonly System.Collections.BitArray _flags=new(2*columns.Count);
+        internal bool HasRoom(int column) => _flags[Columns.Slot(column)*2+1];
+        internal Leg this[int column] => At(Columns.Slot(column));
+        internal Leg At(int slot) => new(values,_flags,slot,stride);
     }
     private readonly bool _shared;
     private readonly WorkTree.Storage? _storage;
@@ -50,25 +53,26 @@ internal sealed class WorkDirection
     private readonly TrafficParcel[] _sites;
     internal readonly double[] Load,Grant;
     internal Leg Get(int h,int j) => _rows[_back?h:j][_slot[_back?j:h]];
+    internal bool HasRoom(int h,int j) => _rows[_back?h:j].HasRoom(_slot[_back?j:h]);
 
     // Workplaces are already grouped by home. Write a single table in that
     // order, then read it by column for the morning and by row for the return.
     // Avoid dirtying both mapped leg tables for every assignment and reload.
-    private TravelTable? _offers;
-    internal TravelTable Offers(Employment matches,CancellationToken token,
+    private readonly WorkPairs? _pairs;
+    private WorkOffers? _offers;
+    internal WorkOffers Offers((int Destination,double Workers)[][] workplaces,CancellationToken token,
         Func<int,int,double,double>? grant=null)
     {
         if (!_back) throw new InvalidOperationException("Expected home destinations.");
-        _offers??=TravelTable.Rectangular(_destinations.Length,_origins.Length,_storage!=null);
-        var row=new double[_origins.Length];
+        _offers??=new(_destinations.Length,_origins.Length,_storage!=null,_pairs);
         for (int i=0;i<_destinations.Length;i++)
         {
             token.ThrowIfCancellationRequested();
             int h=_destinations[i];
-            Array.Clear(row);
-            foreach (var (j,w) in matches.Workplaces[h])
-                row[_slot[j]]=grant==null ? w : grant(h,j,w);
-            _offers.SetRow(i,row);
+            _offers.Clear(i);
+            foreach (var (j,w) in workplaces[h])
+                _offers.Set(i,_slot[j],grant==null ? w : grant(h,j,w));
+            _offers.Flush(i);
         }
         return _offers;
     }
@@ -159,10 +163,12 @@ internal sealed class WorkDirection
         return tree!=null && tree.Path(_back?j:h,spare,path);
     }
 
-    internal WorkDirection(AccessRoutes routes, int[] homes, int[] jobs, bool back,CancellationToken token,TrafficParcel[] sites,WorkTree?[] direct,bool shared)
+    internal WorkDirection(AccessRoutes routes, int[] homes, int[] jobs, bool back,CancellationToken token,
+        TrafficParcel[] sites,WorkTree?[] direct,bool shared,WorkPairs? pairs=null)
     {
         _sites=sites;
         _shared=shared;
+        _pairs=pairs;
         if (TravelTable.Large(sites.Length)) _storage=new();
         _routes=routes;
         _back=back;
@@ -174,17 +180,18 @@ internal sealed class WorkDirection
         _origins=back?jobs:homes;
         _destinations=back?homes:jobs;
         _rows=new Row[routes.Graph.Gates.Length];
-        _slot=new int[_rows.Length];
-        for (int i=0;i<_origins.Length;i++) _slot[_origins[i]]=i;
+        _slot=(back ? pairs?.JobSlots : pairs?.HomeSlots) ?? WorkPairs.Slots(_rows.Length,_origins);
         int stride=shared?9:5;
-        var values=TravelTable.Rectangular(_destinations.Length,checked(stride*_origins.Length),TravelTable.Large(sites.Length));
+        var columns=back ? pairs?.ByHome : pairs?.ByJob;
+        var values=TravelTable.WorkRows(_destinations.Length,_origins.Length,stride,_storage!=null,columns);
         Func<int,WorkTree>? tree=null;
         int index=0;
         foreach (int d in _destinations)
         {
             token.ThrowIfCancellationRequested();
             var path=direct[d]??=routes.Direct(d) ?? (tree??=routes.WorkTrees(_storage))(d);
-            _rows[d]=new(path,values[index++],_origins.Length,stride);
+            _rows[d]=new(path,values[index],columns?[index] ?? new(_origins.Length),stride);
+            index++;
         }
         Load=new double[routes.Gates];
         Grant=new double[routes.Gates];
@@ -200,19 +207,34 @@ internal sealed class WorkDirection
         return costs;
     }
 
-    internal void FindDetours(GateDelay[] delays,CancellationToken token)
+    private TurnAccessibility? _detourBounds;
+    internal void FindDetours(GateDelay[] delays,CancellationToken token,TurnAccessibility? bounds=null,bool transfers=false,
+        TransferAreas? areas=null)
     {
+        transfers|=areas!=null;
+        if (transfers && bounds!=null) throw new InvalidOperationException("Run the two routing experiments separately.");
         var costs=Values(delays);
+        var matrix=transfers ? new DirectionalTransfers(_routes,costs,token,areas:areas) : null;
+        _detourBounds=bounds;
+        var targets=bounds==null ? null : new DetourTargets(_routes.Graph,bounds.WorkRoute,_origins,_back);
         foreach (int d in _destinations)
         {
             token.ThrowIfCancellationRequested();
             _rows[d].Alternate=null;
             _rows[d].TriedAlternate=false;
-            _rows[d].Other=WorkTree.Detour(_routes,d,costs,token,_storage);
+            _rows[d].Other=matrix?.Search(d,token,_storage) ?? WorkTree.Detour(_routes,d,costs,token,_storage,targets);
         }
     }
 
     private double[]? _response;
+    private double[]? _steps;
+
+    private static void ApplyResponse(Leg v,bool other,double step)
+    {
+        // Only the current and newly preferred routes can gain traffic together.
+        if (!other || v.Share==1 && v.Detour<v.Direct) v.Response=step;
+        else if (v.Share>0 || v.Detour<v.Direct) v.Response=Math.Min(v.Response,step);
+    }
 
     internal static double Response(double error) =>
         Math.Clamp(SimulationParameters.Labour.FullResponseSeconds / Math.Abs(error),
@@ -239,9 +261,22 @@ internal sealed class WorkDirection
     }
 
     internal void Times(GateDelay[] delays, TravelTable free, TravelTable? target, bool update, CancellationToken token,
-        bool coordinate=false)
+        bool coordinate=false,RouteChanges? changes=null,bool joint=false)
     {
+        joint&=coordinate;
+        if (joint && changes!=null) throw new InvalidOperationException("Run the routing studies separately.");
+        bool unit=joint && !_response!.AsSpan().ContainsAnyExcept(1d);
+        if (joint)
+        {
+            SimulationProfile.Count(unit ? "unit response directions" : "joint response directions");
+            if (!unit) _steps??=new double[_routes.Links];
+        }
         var costs=Values(delays);
+        int peak=_back ? 1 : 0;
+        var time=update ? changes?.Expected[peak] : changes?.Observed[peak];
+        var response=coordinate ? changes?.Response[peak] : null;
+        time?.Begin(_routes,costs);
+        response?.Begin(_routes,_response!);
         var gates=_routes.Graph.Gates;
         foreach (int d in _destinations)
         {
@@ -249,14 +284,31 @@ internal sealed class WorkDirection
             var row=_rows[d];
             void Sweep(WorkTree tree,bool other)
             {
-                tree.Fold(costs,_scratch,false);
-                for (int i=0;i<_origins.Length;i++)
+                if (joint && !unit) tree.FoldWithResponse(costs,_scratch,_response!,_steps!);
+                else if (time==null) tree.Fold(costs,_scratch,false);
+                else tree.FoldChanges(costs,_scratch,false,time);
+                // Published prices include excluded destinations. Observations
+                // and grant updates need only the retained state.
+                var columns=target==null ? row.Columns : new WorkPairs.Columns(_origins.Length);
+                foreach (int i in columns)
                 {
                     int h=_origins[i];
                     int a=_back?d:h, b=_back?h:d;
                     double min=free[a][b];
-                    if (!double.IsFinite(min)) continue;
+                    if (!double.IsFinite(min))
+                    {
+                        int missing=joint && !other ? row.Columns.Find(i) : -1;
+                        if (missing>=0)
+                        {
+                            var unreachable=row.At(missing);
+                            unreachable.Response=1;
+                        }
+                        continue;
+                    }
                     int l=tree.Entry(h);
+                    // The primary sweep already priced both fields. A pruned
+                    // branch must not give an excluded job a delay-free trip.
+                    if (other && l<0 && _detourBounds!=null && !_detourBounds.WorkRoute(a,b)) continue;
                     double seconds=l<0 ? min : gates[h].ConnectorSeconds+gates[d].ConnectorSeconds+_scratch[l];
                     if (!double.IsFinite(seconds) || seconds<min-1e-6) throw new InvalidOperationException("Invalid route time.");
                     if (_sites[a].Parking!=null)
@@ -264,28 +316,40 @@ internal sealed class WorkDirection
                         var parking=BlockParking.Costs(_sites[a].Parking,_sites[b].Parking);
                         seconds+=_back ? parking.Back : parking.Out;
                     }
-                    var v=row[i];
-                    if (other) v.Detour=Math.Max(min,seconds);
-                    else v.Direct=v.Detour=Math.Max(min,seconds);
+                    seconds=Math.Max(min,seconds);
+                    int slot=row.Columns.Find(i);
+                    if (slot<0)
+                    {
+                        // A finite excluded day cannot split. Begin would snap
+                        // to the cheaper leg. Preserve its arithmetic, including
+                        // rounding, without retaining any per-round history.
+                        if (!other) target![a][b]=seconds;
+                        else
+                        {
+                            double direct=target![a][b];
+                            if (seconds<direct) target[a][b]=direct+(seconds-direct);
+                        }
+                        continue;
+                    }
+                    var v=row.At(slot);
+                    if (other) v.Detour=seconds;
+                    else v.Direct=v.Detour=seconds;
+                    if (joint) ApplyResponse(v,other,unit || l<0 ? 1 : _steps![l]);
                 }
-                if (!coordinate) return;
-                tree.Fold(_response!,_scratch,true);
-                for (int i=0;i<_origins.Length;i++)
+                if (!coordinate || joint) return;
+                if (response==null) tree.Fold(_response!,_scratch,true);
+                else tree.FoldChanges(_response!,_scratch,true,response);
+                foreach (int i in row.Columns)
                 {
                     int l=tree.Entry(_origins[i]);
                     double step=l<0 ? 1 : _scratch[l];
-                    var v=row[i];
-                    // Allow demand to leave a costly path. Only the current
-                    // and newly preferred routes can gain traffic together.
-                    if (!other) v.Response=step;
-                    else if (v.Share==1 && v.Detour<v.Direct) v.Response=step;
-                    else if (v.Share>0 || v.Detour<v.Direct) v.Response=Math.Min(v.Response,step);
+                    ApplyResponse(row[i],other,step);
                 }
             }
             Sweep(row.Direct,false);
             if (row.Other!=null) Sweep(row.Other,true);
             if (target==null) continue;
-            for (int i=0;i<_origins.Length;i++)
+            foreach (int i in row.Columns)
             {
                 int h=_origins[i], a=_back?d:h,b=_back?h:d;
                 if (!double.IsFinite(free[a][b])) continue;
@@ -303,14 +367,16 @@ internal sealed class WorkDirection
                 target[a][b]=v.Time;
             }
         }
+        time?.Report();
+        response?.Report();
     }
 
     // Propagate the same shares in the proposal, reservation and price
     // sweeps. Primary and alternate trees can share roads and turns.
-    internal void Push(double vehicles,Action<int,int,double>? turns,CancellationToken token,TravelTable? offers=null)
+    internal void Push(double vehicles,Action<int,int,double>? turns,CancellationToken token,WorkOffers? offers=null)
     {
         if (offers==null && !_shared) throw new InvalidOperationException("Missing work offers.");
-        var read=_back ? offers?.RowReader() : offers?.ColumnReader();
+        var read=offers?.Reader(_back);
         int destination=0;
         Array.Clear(Load);
         Array.Clear(_scratch);
@@ -321,7 +387,7 @@ internal sealed class WorkDirection
             var offered=read?.Invoke(destination++);
             void Sweep(WorkTree tree,bool other)
             {
-                for (int i=0;i<_origins.Length;i++)
+                foreach (int i in row.Columns)
                 {
                     var v=row[i];
                     double amount=offered==null ? v.Offered : offered[i];
@@ -338,26 +404,47 @@ internal sealed class WorkDirection
 
     // Keep the priced route split fixed. A commuter needs both legs,
     // including each branch carrying a nonzero fraction of a leg.
-    internal void CorridorGrants(bool remaining,CancellationToken token)
+    private readonly WorkTree.RoadSweep _roads=new();
+    internal void CorridorGrants(WorkDirection back,byte[]? room,int changed,CancellationToken token)
     {
-        foreach (int d in _destinations)
+        for (int d=0;d<_sites.Length;d++)
         {
             token.ThrowIfCancellationRequested();
-            var row=_rows[d];
-            void Sweep(WorkTree tree,bool other)
+            var am=(changed&1)!=0 ? _rows[d] : null;
+            var pm=(changed&2)!=0 ? back._rows[d] : null;
+            if (am!=null)
             {
-                tree.Fold(Grant,_scratch,true);
-                for (int i=0;i<_origins.Length;i++)
-                {
-                    var v=row[i];
-                    int l=tree.Entry(_origins[i]);
-                    double grant=l<0 || (other ? v.Share==0 : v.Share==1) ? 1 : _scratch[l];
-                    if (remaining) v.HasRoom=grant>0 && (!other || v.HasRoom);
-                    else v.Ratio=other ? Math.Min(v.Ratio,grant) : grant;
-                }
+                FoldRoads(_roads,am.Direct,room);
+                Publish(am,_roads,room);
             }
-            Sweep(row.Direct,false);
-            if (row.Other!=null) Sweep(row.Other,true);
+            if (pm==null) continue;
+            if (!ReferenceEquals(am?.Direct,pm.Direct)) back.FoldRoads(_roads,pm.Direct,room);
+            back.Publish(pm,_roads,room);
+        }
+    }
+
+    private void FoldRoads(WorkTree.RoadSweep sweep,WorkTree tree,byte[]? room)
+    {
+        sweep.Begin(tree,_sites.Length);
+        if (room==null) sweep.Fold(Grant);
+        else sweep.FoldRoom(room);
+    }
+
+    private void Publish(Row row,WorkTree.RoadSweep direct,byte[]? room)
+    {
+        if (row.Other!=null) FoldRoads(_alternateGrants,row.Other,room);
+        int direction=_back ? 2 : 1;
+        foreach (int i in row.Columns)
+        {
+            var v=row[i];
+            int origin=_origins[i];
+            double share=row.Other==null ? 0 : v.Share;
+            if (room!=null)
+                v.HasRoom=(share==1 || direct.HasRoom(origin,direction)) &&
+                    (share==0 || _alternateGrants.HasRoom(origin,direction));
+            else
+                v.Ratio=Math.Min(share==1 ? 1 : direct.Ratio(origin),
+                    share==0 ? 1 : _alternateGrants.Ratio(origin));
         }
     }
 

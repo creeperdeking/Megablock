@@ -86,7 +86,7 @@ internal sealed class EconomicWindow
 
 /// <summary>Read-only observation of developing fractional spillback turns.
 /// Reuse the route costs already needed for the next update. No extra loading.</summary>
-internal sealed partial class EconomicMonitor(Placement[] placements,int year,HomeMix?[]? floor,VitalChange[] events,bool rentResponsive=true,
+internal sealed partial class EconomicMonitor(BlockStock[] stocks,int year,HomeMix?[]? floor,VitalChange[] events,bool rentResponsive=true,
     HousingPolicy policy=HousingPolicy.Equity)
 {
     // Only the test assembly implements this observation. Never feed projected
@@ -95,28 +95,32 @@ internal sealed partial class EconomicMonitor(Placement[] placements,int year,Ho
         PopulationProfile?[] ages,WorkerDeparture[] exits,BlockOutcome[] blocks,EconomicRound outcome);
 
     private readonly EconomicWindow _window=new();
-    private readonly RentMarket?[] _markets=new RentMarket?[placements.Length];
+    private HouseholdBasis?[]? _basis;
+    // The final census can reuse the bid lists after the last observation.
+    // Estimate clears them before collecting a new distribution.
+    internal RentMarket?[] RentBuffers { get; }=new RentMarket?[stocks.Length];
 
     internal EconomicRound Observe(WorkAccess plan,WorkNetwork network,CongestionEstimate pressure,
         PopulationProfile?[] ages,WorkerDeparture[] exits,CancellationToken token)
     {
         var commute=new CommuteHistogram();
-        var reports=CensusReport.Estimate(plan,placements,year,ages,exits,events,floor,token,price:true,scratch:_markets,responsive:rentResponsive,policy:policy);
-        var blocks=new BlockOutcome[placements.Length];
+        _basis??=HouseholdBasis.Prepare(plan,stocks,year,ages,exits,true,token);
+        var estimates=HouseholdEstimate.Calculate(plan,stocks,year,_basis,events,floor,RentBuffers,
+            token,true,true,rentResponsive,policy);
+        using var indicators=SimulationProfile.Stage("economic indicators");
+        var blocks=new BlockOutcome[stocks.Length];
         double? rent=null;
         for (int h=0;h<blocks.Length;h++)
         {
             token.ThrowIfCancellationRequested();
             foreach (var (j,w) in plan.Limited.Workplaces[h])
                 commute.Add(network.Raw(h,j,previous:true),w);
-            var report=reports[h];
-            var occupied=report?.Housing?.OccupiedBySize;
-            var land=report is { Value: { } value,Income.Budget: not null }
-                ? LandRent.Measure(plan.Parcels[h],occupied,occupied,value.Asks(report.Rents)) : null;
+            var estimate=estimates[h];
+            var land=estimate?.ObserveLand(plan.Parcels[h],RentBuffers[h],stocks[h].Last?.Census,policy);
             if (land!=null) rent=(rent ?? 0)+land.Before;
             double workers=plan.Workforce[h];
             blocks[h]=new(workers,workers>0 ? plan.Limited.Assigned[h]/workers : null,
-                report?.Housing?.Occupied ?? (plan.Parcels[h].Population>0 ? -1 : 0),land?.BeforePerM2);
+                estimate?.Housing.Occupied ?? (plan.Parcels[h].Population>0 ? -1 : 0),land?.BeforePerM2);
         }
         var trips=commute.Read();
         var outcome=_window.Add(new(trips.Workers,trips.Mean,trips.P90,trips.ShareBelow90,

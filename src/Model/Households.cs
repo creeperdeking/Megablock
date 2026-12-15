@@ -211,82 +211,54 @@ public sealed record CensusReport(HouseholdMix Homes,HouseholdIncome Income,Skil
 
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public IndependentDemand? Independence { get; init; }
 
-    // A round can quote the same rents without making bids, advancing
-    // price history, recording demographics or running development.
-    internal static CensusReport?[] Estimate(WorkAccess plan, Placement[] placements,int year,
+    internal static CensusReport?[] Estimate(WorkAccess plan, BlockStock[] stocks,int year,
         PopulationProfile?[]? ages,WorkerDeparture[] exits,VitalChange[]? events,HomeMix?[]? usableFloor,
         CancellationToken token,bool price,PopulationProfile?[]? profiles=null,
         BehaviourSample? sample=null,List<MoveBid>?[]? offers=null,RentMarket?[]? scratch=null,bool sharedLiving=true,
         bool responsive=true,HousingPolicy policy=HousingPolicy.Equity)
     {
-        var reports = new CensusReport?[placements.Length];
-        var jobsByBand = sample==null ? null : new double[Levels.Count,5];
-        var markets = scratch ?? new RentMarket?[placements.Length];
-        for (int i=0; i<placements.Length; i++)
-        {
-            token.ThrowIfCancellationRequested();
-            var stock = placements[i].Stock!;
-            var people = plan.Parcels[i].Population;
-            var start = stock.Population ?? PopulationStructure.Seed(year-2);
-            if (start==null) continue;
-            var next = people<=0 ? PopulationStructure.Seed(year)! :
-                ages?[i] is { } aged ? aged.AfterFamilyExits(people+exits[i].People,exits[i]) :
-                PopulationStructure.Advance(start.AfterExits(stock.Residents,exits[i].Total),year);
-            if (people>0 && profiles!=null) profiles[i] = next;
-            var homes = HouseholdMix.Estimate(next,people,sharedLiving:sharedLiving);
-            if (!price && sharedLiving && responsive) homes=homes.WithResponse(next,stock.Sharing);
-            var skills = plan.Limited.BySkill![i];
-            // An empty and subsequently repopulated site has no incumbents.
-            var history = stock.Population==null ? null : stock.Last?.Census?.Income.Memory;
-            var terms = BudgetTerms.For(plan.Economy![i],plan.Settings.WorkplaceAttendancePercent);
-            var market = stock.BuiltBySize is { Total: >0 } ? markets[i] ?? new RentMarket() : null;
-            market?.ClearBids();
-            if (jobsByBand!=null) Array.Clear(jobsByBand);
-            var income = HouseholdIncome.Estimate(ref homes,skills,year,history,terms,market,jobsByBand,
-                next,price && sharedLiving && responsive ? stock : null,policy==HousingPolicy.Equity);
-            var housing = HousingReport.Estimate(stock,people,homes,events?[i].Net ?? 0);
-            sample?.Observe(i,skills,jobsByBand!,income.Budget!=null);
-            markets[i]=income.Budget!=null ? market : null;
-            if (Math.Abs(homes.Residents-people)>1e-7 ||
-                Math.Abs(income.Labour-plan.Economy![i].ResidentPayTotal)>1e-7)
-                throw new InvalidOperationException("Census does not balance with the employment plan.");
-            reports[i] = new(homes,income,skills,housing);
-        }
-        if (price) ResidentialValue.Price(plan,placements,reports,usableFloor,token);
+        using var phase=SimulationProfile.Stage("final census");
+        var basis=HouseholdBasis.Prepare(plan,stocks,year,ages,exits,sharedLiving,token);
+        var markets=scratch ?? new RentMarket?[stocks.Length];
+        var estimates=HouseholdEstimate.Calculate(plan,stocks,year,basis,events,usableFloor,markets,
+            token,price,sharedLiving,responsive,policy,sample);
+        var reports=new CensusReport?[stocks.Length];
+        using var quotes=SimulationProfile.Stage("rent estimates");
         for (int i=0;i<reports.Length;i++)
         {
             token.ThrowIfCancellationRequested();
-            if (reports[i] is not { } report) continue;
-            if (profiles==null && markets[i]==null) continue;
+            if (estimates[i] is not { } item) continue;
+            if (profiles!=null && plan.Parcels[i].Population>0) profiles[i]=basis[i]!.Value.Profile;
             RentReport? rents=null;
             if (markets[i] is { } market)
             {
-                var previous=placements[i].Stock!.Last?.Census;
-                rents=market.Estimate(report.Housing!,previous?.Rents,
-                    offers==null ? null : offers[i]=new List<MoveBid>(),report.Value,previous?.Land?.FirstAsks,policy,
+                var previous=stocks[i].Last?.Census;
+                rents=market.Estimate(item.Housing,previous?.Rents,
+                    offers==null ? null : offers[i]=new List<MoveBid>(),item.Value,previous?.Land?.FirstAsks,policy,
                     profiles==null ? null : BudgetTerms.For(plan.Economy![i],plan.Settings.WorkplaceAttendancePercent));
             }
-            // Only the final census has profiles. Intermediate convergence
-            // observations must not change prices or repeat the projection.
-            var independence=profiles?[i] is { } profile && report.Homes.UnsupportedYouth==0 &&
-                report.Housing?.UnitShortage is double gap
-                ? IndependentDemand.Estimate(report.Homes,profile,gap,rents) : (IndependentDemand?)null;
-            reports[i]=report with { Rents=rents,Independence=independence };
+            var independence=profiles?[i] is { } profile && item.Homes.UnsupportedYouth==0 &&
+                item.Housing.UnitShortage is double gap
+                ? IndependentDemand.Estimate(item.Homes,profile,gap,rents) : (IndependentDemand?)null;
+            reports[i]=new CensusReport(item.Homes,item.Income,plan.Limited.BySkill![i],item.Housing,rents)
+                { Value=item.Value,Independence=independence };
             if (scratch==null) markets[i]=null;
         }
         return reports;
     }
 
-    internal static EmploymentFeedback Project(EmploymentFeedback result,Placement[] placements,int year,
+    internal static EmploymentFeedback Project(EmploymentFeedback result,BlockStock[] stocks,int year,
         CancellationToken token,bool evolve=false,HomeMix?[]? usableFloor=null,ParkingSupply[]? design=null,bool sharedLiving=true,
-        bool responsive=true,HousingPolicy policy=HousingPolicy.Equity,bool businessDecisions=true)
+        bool responsive=true,HousingPolicy policy=HousingPolicy.Equity,bool businessDecisions=true,
+        RentMarket?[]? rentBuffers=null)
     {
         var plan=result.Plan;
-        var profiles=new PopulationProfile?[placements.Length];
+        var profiles=new PopulationProfile?[stocks.Length];
         var sample=plan.Sample;
-        var offers=evolve ? new List<MoveBid>?[placements.Length] : null;
-        var reports=Estimate(plan,placements,year,result.Population,result.Departures,result.VitalChanges,
-            usableFloor,token,evolve,profiles,sample,offers,sharedLiving:sharedLiving,responsive:responsive,policy:policy);
+        var offers=evolve ? new List<MoveBid>?[stocks.Length] : null;
+        using var stage=SimulationProfile.Stage("households and rents");
+        var reports=Estimate(plan,stocks,year,result.Population,result.Departures,result.VitalChanges,
+            usableFloor,token,evolve,profiles,sample,offers,scratch:rentBuffers,sharedLiving:sharedLiving,responsive:responsive,policy:policy);
         var projection = result with { Census=reports, Population=profiles };
         if (sample!=null)
         {
@@ -295,11 +267,12 @@ public sealed record CensusReport(HouseholdMix Homes,HouseholdIncome Income,Skil
         }
         if (offers==null) return projection;
         var timer=System.Diagnostics.Stopwatch.StartNew();
-        var growth=DevelopmentPlan.Project(projection,placements,offers,year,token,design,policy,usableFloor,businessDecisions);
+        stage.Next("development");
+        var growth=DevelopmentPlan.Project(projection,stocks,offers,year,token,design,policy,usableFloor,businessDecisions);
         for (int i=0;i<reports.Length;i++)
         {
             if (reports[i] is not { Value: { } value, Income.Budget: not null } report) continue;
-            var stock=placements[i].Stock!;
+            var stock=stocks[i];
             var change=growth.Changes[i];
             var end=growth.Apply(i,stock);
             var asks=value.Asks(report.Rents,policy);

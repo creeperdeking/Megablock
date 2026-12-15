@@ -312,7 +312,6 @@ public partial class WorkAccessPanel : VBoxContainer
     public void ResetHiring()
     {
         _hiring.Select(Array.IndexOf(HiringOptions, TurnSnapshot.DefaultHiring));
-        _adaptive.Visible = true;
     }
     private EmploymentFeedback? _turn;
     private int? _turnYear;
@@ -324,8 +323,6 @@ public partial class WorkAccessPanel : VBoxContainer
     private readonly OptionButton _skillMode = new();
     private Guid? _editing;
     public event Action? FeedbackRequested;
-    public event Action? AdaptiveRequested;
-    private readonly Button _adaptive = UiKit.MakeButton("Adaptive preview  ·  Experimental");
     public Func<int, BlockStock?>? StockAt;
     public event Action<Guid,double,double,double,double,QualificationMix>? EditStock;
     private readonly Label _status = UiKit.Body("", true);
@@ -351,7 +348,7 @@ public partial class WorkAccessPanel : VBoxContainer
     private int _gate = -1;
     private int _peak = -1;
     private WorkAccess? _base;
-    private int _selected = -1;
+    private int _selected = -1, _placement = -1;
 
     public event Action? FitRequested;
     public event Action? FocusPressureRequested;
@@ -376,15 +373,7 @@ public partial class WorkAccessPanel : VBoxContainer
             $"Queued capacity also limits hiring by road and signal capacity, allowing up to {TrafficSettings.Minutes} minutes of planned waiting per road or turn. " +
             "Spillback lets full roads block upstream turns. " +
             "Fractional hiring keeps a share of eligible matches while workers adjust their routes. The default uses up to 30 rounds.";
-        AddChild(_adaptive);
-        _adaptive.TooltipText = "Pool neighbouring blocks and split dense blocks into quarters. " +
-            "Area estimates use fresh market histories for changed areas. Next turn recalculates on the original blocks.";
-        _adaptive.Pressed += () => AdaptiveRequested?.Invoke();
-        _hiring.ItemSelected += _ =>
-        {
-            _adaptive.Visible = HiringChoice == TurnSnapshot.DefaultHiring;
-            HiringChanged?.Invoke();
-        };
+        _hiring.ItemSelected += _ => HiringChanged?.Invoke();
         _feedback.TooltipText = "Preview pay, shopping, departures and congestion. Next turn uses this preview if the city stays unchanged.";
         _feedback.Pressed += () => FeedbackRequested?.Invoke();
         AddChild(_basis);
@@ -528,7 +517,7 @@ public partial class WorkAccessPanel : VBoxContainer
                 double housing=_shares[0].Value/100,occupied=_shares[1].Value/100;
                 // The controls round percentages. An edit to jobs alone must
                 // preserve the exact dwelling stocks and any shared homes.
-                if (StockAt?.Invoke(_selected) is { ZonedHomes: >0 } s && s.Id==id)
+                if (StockAt?.Invoke(_placement) is { ZonedHomes: >0 } s && s.Id==id)
                 {
                     double original=s.BuiltResidents/s.ZonedResidents;
                     if (Math.Abs(housing-original)<=.000050001) housing=original;
@@ -573,7 +562,7 @@ public partial class WorkAccessPanel : VBoxContainer
         _turn = null;
         _rounds.Visible = _rounds.ButtonPressed = _history.Visible = false;
         _editing = null;
-        _selected = -1;
+        _placement = _selected = -1;
         _preferOrigins = false;
         _gate = _peak = -1;
         _basis.Text = "Daily commute limit  ·  90 minutes round trip";
@@ -585,21 +574,19 @@ public partial class WorkAccessPanel : VBoxContainer
         Changed?.Invoke();
     }
 
-    public void BeginFeedback(bool advance,bool adaptive=false)
+    public void BeginFeedback(bool advance)
     {
         InvalidatePlan();
         _saved.Disabled = true;
-        _adaptive.Disabled = true;
         _hiring.Disabled = true;
         _feedback.Text = "Cancel";
-        _status.Text = (advance ? "Advancing two years" : adaptive ? "Previewing adaptive grid" : "Previewing employment") +
+        _status.Text = (advance ? "Advancing two years" : "Previewing quadtree") +
             $" · {Method(HiringChoice.Mode, HiringChoice.Fractional)}…";
     }
 
     public void EndFeedback(string? failure)
     {
         _saved.Disabled = false;
-        _adaptive.Disabled = false;
         _hiring.Disabled = false;
         _feedback.Text = "Preview turn";
         if (failure != null) _status.Text = failure;
@@ -671,10 +658,11 @@ public partial class WorkAccessPanel : VBoxContainer
         Refresh();
     }
 
-    public void SelectBlock(int i)
+    public void SelectBlock(int i,int placement)
     {
         if (_base == null) return;
         _selected = i;
+        _placement = placement;
         Refresh();
     }
 
@@ -764,14 +752,12 @@ public partial class WorkAccessPanel : VBoxContainer
         {
             string mode = _turnYear is int year ? $"Turn {year}" : "Turn preview";
             if (_turn.Areas is { } areas)
-                mode = $"Adaptive preview  ·  {areas.Length:N0} areas";
+                mode += $" / Quadtree / {areas.Length:N0} areas";
             if (_turn.NetworkMode!=NetworkMode.None) mode = Method(_turn.NetworkMode, _turn.Fractional) + "\n" + mode;
             else if (_turn.Fractional) mode += _turn.ShadowPricing ? " · Priced hiring" : " · Fractional";
             string passes = _turn.Rounds.Length == 1 ? "1 round" : $"{_turn.Rounds.Length} rounds";
             _status.Text = $"{mode}   ·   {passes}   ·   {StabilityStatus(_turn.Rounds[^1],_turn.Settled)}" +
                 $"\n{(_turn.Warm ? "Prior expectations" : "Free-flow start")}   ·   Jobs updated after hiring";
-            if (_turn.Areas!=null)
-                _status.Text += "\nNext turn recalculates on original blocks.";
             double far = _turn.Departures.Sum(d => d.TooFar);
             double cut = _turn.Departures.Sum(d => d.NoReturnPath);
             if (far+cut>0)
@@ -801,7 +787,7 @@ public partial class WorkAccessPanel : VBoxContainer
         }
         _site.Text = Map.Roads ? PressureDetails(c!) :
             _selected < 0 ? (Map.Areas==null ? "Select a block to inspect its estimates or edit occupancy."
-                : "Select an area to see its estimates and original blocks. Use Preview turn to edit occupancy.") :
+                : "Select a block to see its area estimates and edit that block.") :
             Map.Markets ? BusinessText.Block(_selected,a,Map.Growth!.Changes[_selected],layer) :
             Map.Parking ? Map.ParkingDetails(_selected) :
             Map.Development ? GrowthText.Block(_selected,_turn!.Growth!.Changes[_selected]) :
@@ -809,7 +795,7 @@ public partial class WorkAccessPanel : VBoxContainer
             Map.Renting ? RentText.Block(_selected,_turn!.Census![_selected]) :
             housing ? HousingText.Block(_selected,_turn!.Census![_selected]) : Details(a, _selected);
         _site.Text = Map.WithArea(_selected,_site.Text);
-        _stock.Visible = _turn?.Areas==null && !Map.Roads && _selected >= 0;
+        _stock.Visible = !Map.Roads && _placement >= 0;
         if (_stock.Visible) ShowStock();
         _note.Text = "Worker departures require an infeasible commute to every compatible job. The road map shows the last matching round. The final check uses the resulting trips. " +
             (c?.Spillback == null ? "Spillback is omitted." :
@@ -850,13 +836,14 @@ public partial class WorkAccessPanel : VBoxContainer
 
     private void ShowStock()
     {
-        if (StockAt?.Invoke(_selected) is not { } s) { _stock.Visible = false; return; }
+        if (StockAt?.Invoke(_placement) is not { } s) { _stock.Visible = false; return; }
         if (_editing == s.Id) return;
         _editing = s.Id;
         _inventory.Text = $"This copy   ·   {s.Residents:N1} residents\n" +
             (s.ZonedHomes.HasValue ? $"Homes   {s.OccupiedHomes:N1} occupied of {s.BuiltHomes:N1} built   ·   {s.PotentialHomes:N1} possible" :
             s.ZonedResidents > 0 ? "Dwelling count unknown · resident capacity only" : "No housing") +
             $"\nJobs   {s.ActiveJobs.Total:N1} active of {s.BuiltJobs.Total:N1} built   ·   {s.ZonedJobs.Total:N1} zoned";
+        if (_turn?.Areas!=null) _inventory.Text=$"Editing original block {_placement}\n"+_inventory.Text;
         if (s.Division.Count>1e-7) _inventory.Text+=$"\n{2*s.Division.Count:N1} rentals from {s.Division.Count:N1} family homes";
         if (s.Residents>0) _inventory.Text+="\n"+GrowthText.HouseholdSize(s.Counts,false);
         if (s.Crowding>1e-7)

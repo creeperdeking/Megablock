@@ -48,6 +48,8 @@ internal sealed class PayBids(int homes,int slots,Func<int,int,double> willing)
     private readonly double[] _weight=new double[slots],_slack=new double[slots];
     private readonly (int First,double Weight,double Room)[] _groups=new (int,double,double)[slots];
 
+    internal double BidLimit(int h,int k)=>willing(h,k);
+
     internal void Reserve(int h,int count)
     {
         if (count>0) (_rows[h]??=new(slots)).Reserve(count);
@@ -192,36 +194,134 @@ internal sealed class PayBids(int homes,int slots,Func<int,int,double> willing)
         row.Reserve(weights.Count);
         // The retry after a road cut can have different eligible jobs.
         // Never reuse the previous allocation's candidate set for it.
-        for (int i=0;i<row.Count;i++) row.Items[i].Decay=0;
+        for (int i=0;i<row.Count;i++)
+        {
+            row.Items[i].Decay=0;
+            _weight[row.Items[i].Slot]=0;
+        }
         foreach (var (k,w) in weights)
         {
             Include(row,h,k).Decay=decay?[k] ?? 0;
             _weight[k]=w;
         }
         row.Sort();
-        Split(row,h,remaining,proposals);
+        int count=Split(row,remaining);
+        var items=row.Items;
+        for (int g=0;g<count;g++)
+        {
+            var group=_groups[g];
+            int stop=g+1<count ? _groups[g+1].First : row.Count;
+            for (int i=group.First;i<stop;i++)
+            {
+                int k=items[i].Slot;
+                if (_weight[k]<=0) continue;
+                double amount=group.Room*(_weight[k]/group.Weight);
+                if (amount>0) proposals.Add((h,k,amount));
+                _weight[k]=0;
+            }
+        }
     }
 
-    // Within a single frozen allocation, vacancies only shrink. An absent
-    // or underflowed weight cannot become positive on a later pass.
-    internal void Repeat(int h,double[] openings,double remaining,
-        List<(int Origin,int Destination,double Amount)> proposals)
+    // Repeat bids have the same decay and willingness order. Store the
+    // proportional ranges, not a second (home,slot,amount) stream. Rebuild
+    // unusually fragmented rows from frozen inputs to keep memory bounded.
+    private const int MaxRanges=16;
+    private readonly record struct Range(int First,int Stop,double Weight,double Room);
+    private readonly List<Range> _ranges=new();
+    private readonly (int First,int Count)[] _repeat=new (int,int)[homes];
+    private readonly double[] _open=new double[slots];
+
+    internal void BeginRepeat(double[] openings)
     {
-        var row=_rows[h]!;
+        Array.Copy(openings,_open,slots);
+        _ranges.Clear();
+        Array.Clear(_repeat);
+    }
+
+    private int Prepare(Row row,double remaining)
+    {
         bool any=false;
         for (int i=0;i<row.Count;i++)
         {
             ref readonly var offer=ref row.Items[i];
             int k=offer.Slot;
-            if (openings[k]<=SimulationParameters.Solver.Tolerance || offer.Decay<=0) continue;
-            double weight=openings[k]*offer.Decay;
+            double weight=_open[k]>SimulationParameters.Solver.Tolerance ? _open[k]*offer.Decay : 0;
             _weight[k]=weight;
             any|=weight>0;
         }
-        if (any) Split(row,h,remaining,proposals);
+        return any ? Split(row,remaining) : 0;
     }
 
-    private void Split(Row row,int h,double remaining,List<(int Origin,int Destination,double Amount)> proposals)
+    private Range Group(int g,int count,int end)
+    {
+        var group=_groups[g];
+        return new(group.First,g+1<count ? _groups[g+1].First : end,group.Weight,group.Room);
+    }
+
+    internal int Repeat(int h,double remaining,double[] demand)
+    {
+        var row=_rows[h]!;
+        int count=Prepare(row,remaining),offers=0;
+        if (count==0) return 0;
+        _repeat[h]=(_ranges.Count,count);
+        for (int g=0;g<count;g++)
+        {
+            var range=Group(g,count,row.Count);
+            if (count<=MaxRanges) _ranges.Add(range);
+            for (int i=range.First;i<range.Stop;i++)
+            {
+                int k=row.Items[i].Slot;
+                if (_weight[k]<=0) continue;
+                double amount=range.Room*(_weight[k]/range.Weight);
+                if (amount<=0) continue;
+                demand[k]+=amount;
+                offers++;
+            }
+        }
+        return offers;
+    }
+
+    internal double AcceptRepeat(double[] factors,double[] workers,double[] jobs,
+        AssignmentRows trips,CancellationToken token)
+    {
+        SimulationProfile.Count("stored repeat ranges",_ranges.Count);
+        double accepted=0;
+        for (int h=0;h<homes;h++)
+        {
+            token.ThrowIfCancellationRequested();
+            var (first,count)=_repeat[h];
+            if (count==0) continue;
+            var row=_rows[h]!;
+            // No other home's acceptance can change this home's pay ledger.
+            if (count>MaxRanges)
+            {
+                SimulationProfile.Count("reconstructed repeat rows");
+                Prepare(row,workers[h]);
+            }
+            for (int g=0;g<count;g++)
+            {
+                var range=count>MaxRanges ? Group(g,count,row.Count) : _ranges[first+g];
+                for (int i=range.First;i<range.Stop;i++)
+                {
+                    ref var offer=ref row.Items[i];
+                    int k=offer.Slot;
+                    if (_open[k]<=SimulationParameters.Solver.Tolerance || offer.Decay<=0) continue;
+                    double amount=range.Room*((_open[k]*offer.Decay)/range.Weight);
+                    double take=amount*factors[k];
+                    if (take<=0) continue;
+                    offer.Used+=take;
+                    if (_ready==row) _ready=null;
+                    accepted+=take;
+                    trips.Add(h,k,take);
+                    workers[h]=Math.Max(0,workers[h]-take);
+                    jobs[k]=Math.Max(0,jobs[k]-take);
+                }
+            }
+        }
+        return accepted;
+    }
+
+    private int Split(Row row,double remaining)
     {
         var items=row.Items;
         double used=0;
@@ -254,18 +354,6 @@ internal sealed class PayBids(int homes,int slots,Func<int,int,double> willing)
             }
             _groups[count++]=(first,w,room);
         }
-        for (int g=0;g<count;g++)
-        {
-            var group=_groups[g];
-            int stop=g+1<count ? _groups[g+1].First : row.Count;
-            for (int i=group.First;i<stop;i++)
-            {
-                int k=items[i].Slot;
-                if (_weight[k]<=0) continue;
-                double amount=group.Room*(_weight[k]/group.Weight);
-                if (amount>0) proposals.Add((h,k,amount));
-                _weight[k]=0;
-            }
-        }
+        return count;
     }
 }

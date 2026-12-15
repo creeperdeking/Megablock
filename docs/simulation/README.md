@@ -37,8 +37,9 @@ The arrows show dependencies. The [turn sequence](turn-lifecycle.md) gives the a
 | Why did an exit help one district and hurt another? | [Transport](systems/transport.md) · [Employment](systems/employment.md) |
 | Why do shops close when residents still want shops? | [Shopping](systems/shopping.md) · [Businesses](systems/businesses.md) |
 | Why are homes empty while residents leave? | [Housing](systems/housing.md) · [Migration](systems/migration.md) · [Development](systems/development.md) |
-| Which numbers can we justify? | [Assumptions and confidence](assumptions.md) · [All 174 parameter values](parameters.md) |
+| Which numbers can we justify? | [Assumptions and confidence](assumptions.md) · [Parameter values](parameters.md) |
 | What happens in a city of ten million? | [Reference cities and controlled comparisons](validation/reference-cities.md) |
+| How are we working toward a ten-minute LA turn? | [Transport optimization blueprint and progress](transport-optimization/README.md) |
 | How can we check a change? | [Experiments and regression checks](validation/README.md) · [Limitations](limitations.md) |
 
 ## Three distinctions to keep in mind
@@ -47,4 +48,4 @@ The arrows show dependencies. The [turn sequence](turn-lifecycle.md) gives the a
 2. **Flows and stocks.** The hiring report describes the workforce before development. The closing map includes subsequent departures, construction and closures.
 3. **Rule and observation.** The expected work budget excludes new choices above 90 minutes round trip. A mean near an hour is a diagnostic. Faster commutes can be a genuine benefit.
 
-This handbook describes the implemented turn model as of parameter version 1.7.0. The [engineering notes](../traffic/README.md) retain historical experiments. The [scenario registry](../traffic/validation/scenarios.json) is the authoritative list of test contracts. The [project policy](../../AGENTS.md) defines acceptance priorities.
+This handbook describes the implemented turn model as of parameter version 1.9.0. The [engineering notes](../traffic/README.md) retain historical experiments. The [scenario registry](../traffic/validation/scenarios.json) is the authoritative list of test contracts. The [project policy](../../AGENTS.md) defines acceptance priorities.

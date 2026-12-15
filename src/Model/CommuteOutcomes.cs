@@ -39,7 +39,7 @@ public readonly record struct WorkerDeparture(double TooFar, double NoReturnPath
     // market, a skill mismatch, transient queues or competition are not proof.
     internal static (TrafficParcel[] Remaining, WorkerDeparture[] Exits) Screen(
         TrafficParcel[] sites, TravelTable outward, TravelTable homeward, TrafficSettings settings,
-        CancellationToken token,AdaptiveGrid? grid=null)
+        CancellationToken token,IMemberAccess? grid=null)
     {
         int n = sites.Length;
         var exits = new WorkerDeparture[n];
@@ -133,10 +133,11 @@ public readonly record struct WorkerDeparture(double TooFar, double NoReturnPath
 
 /// <summary>Raw costs from one evaluation of the final allocation's own demand.
 /// The evaluation never proposes a new allocation or changes eligibility.</summary>
-public sealed record CommuteReview(double Filled, double Positions, double Below90, double Above90,
+public sealed partial record CommuteReview(double Filled, double Positions, double Below90, double Above90,
     double? OutSeconds, double? BackSeconds, double Pending, double MeterResidual, double Deferred,
     int SpillbackRisks, double UnmetShopping)
 {
+    static partial void AuditDecision(WorkAccess final,CongestionEstimate pressure,Func<int,int,Commute> read);
     public double? MeanSeconds => OutSeconds + BackSeconds;
     public double? ShareBelow90 => Filled > 0 ? Below90 / Filled : null;
     public double? PositionCoverage => Positions > 0 ? Below90 / Positions : null;
@@ -168,15 +169,23 @@ public sealed record CommuteReview(double Filled, double Positions, double Below
         var pressure = priced ?? CongestionEstimate.Price(free, routes, matches, token, final.Shops,network);
         shoppingDelays = final.Shops == null ? null : pressure.Resources.Select(r => r.ShoppingDelay).ToArray();
         var delays=pressure.Resources.Select(r => r.Delay).ToArray();
-        var times = network?.Times(delays,token,activeOnly:true) ?? routes.Costs(free,delays,token);
-        final.Sample?.Capture(pressure,times.Out,times.Back);
+        Func<int,int,Commute> read;
+        if (network!=null) read=network.ReviewPrices(delays,token);
+        else
+        {
+            var times=routes.Costs(free,delays,token);
+            read=(h,j)=>new(times.Out[h][j],times.Back[h][j]);
+        }
+        final.Sample?.Capture(pressure,read);
+        AuditDecision(final,pressure,read);
         double filled=0, below=0, above=0, am=0, pm=0, difference=0;
         for (int h=0;h<matches.Assigned.Length;h++)
         {
             token.ThrowIfCancellationRequested();
             foreach (var (j,w) in matches.Workplaces[h])
             {
-                double a = times.Out[h][j], b = times.Back[h][j];
+                var price=read(h,j);
+                double a=price.Out,b=price.Back;
                 if (!double.IsFinite(a+b) || a < free.Outward[h][j] || b < free.Homeward[h][j])
                     throw new InvalidOperationException("Invalid repriced commute.");
                 am+=w*a;

@@ -26,7 +26,7 @@ public class JointChoiceTests
         var plan=new WorkAccess(parcels,settings,times,times,feedback:true,market:market,
             hiring:fractional ? new FractionalHiring() : null);
         var result=new EmploymentFeedback(plan,new("",[]),[],false,false,0) { Departures=new WorkerDeparture[4] };
-        return CensusReport.Project(result,stocks.Select((s,i)=>new Placement("p",i,0){Stock=s}).ToArray(),
+        return CensusReport.Project(result,stocks,
             2022,default,evolve:true,usableFloor:[new HomeMix(3200,0,0),null,new HomeMix(4800,0,0),null]);
     }
 

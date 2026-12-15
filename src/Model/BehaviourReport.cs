@@ -77,7 +77,7 @@ internal sealed class BehaviourSample(int count) : IDisposable
     private readonly CommuteHistogram[] _skills = Enumerable.Range(0,Levels.Count).Select(_=>new CommuteHistogram()).ToArray();
     private readonly CommuteHistogram[] _income = Enumerable.Range(0,5).Select(_=>new CommuteHistogram()).ToArray();
     private CongestionEstimate _pressure = null!;
-    private TravelTable _out = null!, _back = null!;
+    private Func<int,int,Commute> _read = null!;
     private double _access, _minimum;
     private double _search, _walk, _drive;
 
@@ -86,7 +86,7 @@ internal sealed class BehaviourSample(int count) : IDisposable
         Array.Clear(_tiers);
         _trips?.Reset();
         _pressure=null!;
-        _out=_back=null!;
+        _read=null!;
     }
 
     internal void Record(int h,int q,(int Destination,double Workers)[] row,Levels shares)
@@ -95,8 +95,8 @@ internal sealed class BehaviourSample(int count) : IDisposable
         _tiers[h,q]=new(_trips==null ? row : [],shares);
     }
 
-    internal void Capture(CongestionEstimate pressure,TravelTable outward,TravelTable homeward) =>
-        (_pressure,_out,_back)=(pressure,outward,homeward);
+    internal void Capture(CongestionEstimate pressure,Func<int,int,Commute> read) =>
+        (_pressure,_read)=(pressure,read);
 
     internal void Observe(int h,SkillEmployment skills,double[,] jobsByBand,bool measured)
     {
@@ -119,7 +119,7 @@ internal sealed class BehaviourSample(int count) : IDisposable
             ReadOnlySpan<(int Destination,double Workers)> trips=_trips==null ? tier.Trips : _trips.Read(h*Levels.Count+q);
             foreach (var (j,w) in trips)
             {
-                double time=_out[h][j]+_back[h][j];
+                double time=_read(h,j).Total;
                 _all.Add(time,w);
                 _minimum+=w*(free.Outward[h][j]+free.Homeward[h][j]);
                 if (free.Parcels[h].Parking is { } home && free.Parcels[j].Parking is { } job)

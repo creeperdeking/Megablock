@@ -50,14 +50,15 @@ namespace Megablock.Tests
             var floor=stats.Select(x=>x.UsableFloorBySize).ToArray();
             var profiles=new PopulationProfile?[p.Length];
             var offers=new List<MoveBid>?[p.Length];
-            var reports=CensusReport.Estimate(a,p,year,ages,exits,events,floor,default,true,profiles,offers:offers);
+            var stocks=p.Select(x=>x.Stock!).ToArray();
+            var reports=CensusReport.Estimate(a,stocks,year,ages,exits,events,floor,default,true,profiles,offers:offers);
             var view=new EmploymentFeedback(a,new("",[]),[],false,false,0)
             {
                 Population=profiles,Departures=exits,VitalChanges=events,Census=reports,
                 DemographyPaused=TurnSnapshot.PauseDemography,
                 Fractional=true,NetworkMode=NetworkMode.Spillback
             };
-            return DevelopmentPlan.Project(view,p,offers,year,default,stats.Select(x=>x.Parking).ToArray(),
+            return DevelopmentPlan.Project(view,stocks,offers,year,default,stats.Select(x=>x.Parking).ToArray(),
                 HousingPolicy.Equity,floor,true);
         }
 
@@ -306,7 +307,9 @@ namespace Megablock.Tests
         }
 
         [Fact]
-        public void StorageCycle()
+        public void StorageCycle() => CheckStorageCycle();
+
+        internal static void CheckStorageCycle()
         {
             // The ring admits ten external requests and can discharge seven.
             // Almost every proportional cut travels around the ring again.
@@ -341,6 +344,18 @@ namespace Megablock.Tests
             Assert.Equal(NetworkMode.Spillback,s.City.LastTurn.NetworkMode);
             var next=new TurnSnapshot(s.City,s.Library).Calculate(evolve:true);
             Assert.True(next.Fractional && next.NetworkMode==NetworkMode.Spillback && next.Warm);
+            const string sample="-sample-64-complete-v1";
+            var live=s.City.Expectations!;
+            const string districts="-district-bids-1500-300-v1";
+            Assert.EndsWith(sample+districts,live.Network);
+            Assert.Equal(1500,turn.Parameters.Values.GetProperty("Labour").GetProperty("DistrictTarget").GetInt32());
+            Assert.Equal(300,turn.Parameters.Values.GetProperty("Labour").GetProperty("BidSpreadSeconds").GetInt32());
+            s.City.Expectations=live with { Network=live.Network[..^districts.Length] };
+            Assert.False(new TurnSnapshot(s.City,s.Library).Calculate(evolve:true).Warm);
+            Assert.Equal(64,turn.Parameters.Values.GetProperty("Labour").GetProperty("ContractTarget").GetInt32());
+            s.City.Expectations=live with { Network=live.Network[..^(sample.Length+districts.Length)] };
+            Assert.False(new TurnSnapshot(s.City,s.Library).Calculate(evolve:true).Warm);
+            s.City.Expectations=live;
 
             // Simulate older save metadata without running its solver.
             var old=s.City.LastTurn with { Fractional=false,Parameters=null };

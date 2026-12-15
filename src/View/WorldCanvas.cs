@@ -511,7 +511,7 @@ public partial class WorldCanvas : Node2D
         }
     }
 
-    public event Action<int>? ParcelChosen;
+    public event Action<int,int>? ParcelChosen;
     public event Action<string>? AccessHover;
     public event Action<int>? AccessLinkChosen;
 
@@ -796,7 +796,22 @@ public partial class WorldCanvas : Node2D
                 }
                 var parcel = TrafficParcel.Find(sites, world.X, world.Y);
                 if (parcel >= 0)
-                    ParcelChosen?.Invoke(parcel);
+                {
+                    int block=parcel;
+                    if (_access?.Areas is { } areas)
+                    {
+                        block=-1;
+                        foreach (int i in areas[parcel].Members)
+                        {
+                            var p=Session.City.Placements[i];
+                            if (world.X>=p.X && world.X<p.X+SimConstants.BlockCells &&
+                                world.Y>=p.Y && world.Y<p.Y+SimConstants.BlockCells)
+                            { block=i; break; }
+                        }
+                        if (areas[parcel].Members.Length==1) block=areas[parcel].Members[0];
+                    }
+                    ParcelChosen?.Invoke(parcel,block);
+                }
             }
 
             return;

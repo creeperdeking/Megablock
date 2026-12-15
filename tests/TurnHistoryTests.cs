@@ -34,6 +34,31 @@ public sealed class TurnHistoryTests : IDisposable
         _history = _maps.History(_root);
     }
 
+    [Fact]
+    public async Task QuadtreeHistoryKeepsAreaReportsAndRewindsOriginalBlocks()
+    {
+        var city=_session.City;
+        city.Traffic.AccessSeconds=50;
+        foreach (var p in city.Placements.ToArray()) _session.SetStock(p.Stock!.Id,1,.01,1,.01);
+        var before=ProjectStore.CityJson(city);
+        var snap=new TurnSnapshot(city,_session.Library);
+        var live=snap.CalculateTurn();
+        Assert.Contains(live.Areas!,a=>a.Members.Length>1);
+        Assert.True(await _history.AdvanceAsync(_session,snap,live));
+        var loaded=ProjectStore.Load(_root).Session;
+        var archived=_history.ReadReport(loaded.City.PreviousTurn!);
+        Assert.Equal(live.Areas!.Length,archived.Areas!.Length);
+        Assert.Equal(live.Growth!.Changes,archived.Growth!.Changes);
+        Assert.Equal(live.Plan.Economy,archived.Plan.Economy);
+        Assert.Equal(live.Plan.Parcels[0].Footprint,archived.Plan.Parcels[0].Footprint);
+        Assert.Equal(live.Plan.Limited.Assigned,archived.Plan.Limited.Assigned);
+        var next=new TurnSnapshot(loaded.City,loaded.Library);
+        Assert.False(next.Commit(loaded,archived));
+        var repeat=next.CalculateTurn();
+        Assert.True(repeat.Parameters!.Quadtree);
+        Assert.Equal(before,ProjectStore.CityJson(await _history.PreviousAsync(loaded)));
+    }
+
     private async Task<EmploymentFeedback> Advance(NetworkMode mode = NetworkMode.None, bool fractional = false,
         bool pauseDemography=TurnSnapshot.PauseDemography)
     {

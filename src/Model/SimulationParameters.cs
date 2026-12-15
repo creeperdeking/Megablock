@@ -7,7 +7,7 @@ namespace Megablock;
 // Units, evidence classes and calibration notes are in docs/simulation.
 internal static class SimulationParameters
 {
-    internal const string Version = "1.7.0";
+    internal const string Version = "1.9.0";
 
     internal static class Convergence
     {
@@ -157,6 +157,12 @@ internal static class SimulationParameters
 
     internal static class Labour
     {
+        [Parameter(Numerical, "offers", "Gravity sample target per home and skill before reopening remaining vacancies")]
+        internal const int ContractTarget = 64;
+        [Parameter(Numerical, "districts", "Target workplace districts for pooled completion bids")]
+        internal const int DistrictTarget = 1500;
+        [Parameter(Numerical, "s", "Maximum daily commute spread within a pooled bid")]
+        internal const int BidSpreadSeconds = 300;
         [Parameter(Numerical, "s", "Full route and hiring response up to this directional delay error")]
         internal const double FullResponseSeconds = 60;
         [Parameter(Numerical, "fraction", "Minimum response to a shared delay shock")]

@@ -54,11 +54,14 @@ public sealed record SimulationRecord(string Version,string ModelHash,JsonElemen
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool DemographyPaused { get; init; }
 
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Quadtree { get; init; }
+
     internal static SimulationRecord Capture(TrafficSettings settings,HousingPolicy housing,bool shared,
         bool responsive,bool decisions,bool evolve,EmploymentFeedback turn) =>
         new(SimulationParameters.Version,SimulationCatalog.Digest,SimulationCatalog.Values,
             JsonSerializer.SerializeToElement(settings),housing.ToString(),shared,responsive,
             evolve && turn.Plan.BusinessDynamics && decisions,evolve,turn.NetworkMode.ToString(),
             turn.Fractional,turn.ShadowPricing,EmploymentFeedback.RoundLimit(turn.Fractional,turn.NetworkMode))
-            { ShoppingFeedback=turn.Plan.ShoppingFeedback,DemographyPaused=turn.DemographyPaused };
+            { Quadtree=turn.Areas!=null,ShoppingFeedback=turn.Plan.ShoppingFeedback,DemographyPaused=turn.DemographyPaused };
 }

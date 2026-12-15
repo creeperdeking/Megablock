@@ -4,7 +4,33 @@
 
 [Handbook](../README.md) · [Test contracts](../../traffic/validation/scenarios.json) · [Benchmark instructions](../../traffic/validation/README.md)
 
-[GP-157 on the adaptive preview](../../../tools/la-preview/benchmark/adaptive.md) checks stock conservation and connectivity when dense sites split and nearby sites pool. It is an opt-in preview. Committed turns still use the original placements.
+[GP-171 on live district bids and compute time](../../../tools/la-preview/benchmark/live-districts.md) ranks the opening and first feedback update separately.
+
+[GP-170 on workplace district bids](../../../tools/la-preview/benchmark/district-bids.md) pools compatible wage bids in the live completion auction.
+
+[GP-169 on hierarchical employment weights](../../../tools/la-preview/benchmark/hierarchical-work.md) tests the 1,500-district prototype against the live opening market.
+
+[GP-168 on employment districts](../../../tools/la-preview/benchmark/labour-grid.md) compares opening catchments, commute classification and redistribution risks across candidate spatial scales.
+
+[GP-167 on road-capacity refills](../../../tools/la-preview/benchmark/selective-refills.md) checks which grants and loads can be reused when a limited road cuts hiring offers.
+
+[GP-166 on live sampled hiring](../../../tools/la-preview/benchmark/live-contracts.md) checks indexed gravity weights, reopening vacancies, bridge access and saved price compatibility.
+
+[GP-165 on fractional employment contracts](../../../tools/la-preview/benchmark/contracts.md) compares sampling small wage offers with the full developing turn, including neighbourhood changes and a bridge intervention.
+
+[GP-164 on grouped bids and road refills](../../../tools/la-preview/benchmark/compact-refills.md) checks frozen proportional bids, shared route grants and directional availability.
+
+[GP-163 on sparse employment candidates](../../../tools/la-preview/benchmark/sparse-employment.md) checks ordered eligibility, changing vacancies, wage thresholds and repricing against exhaustive enumeration in the same allocator.
+
+[GP-162 on shared commuting routes](../../../tools/la-preview/benchmark/shared-routes.md) checks both directions, active branches, the granted reload and the original release order for road-capacity refills.
+
+[GP-160 on accessibility, coupled employment and housing indicators](../../../tools/la-preview/benchmark/pipeline.md#accessibility) checks purpose-specific reachability, released pay and vacancy balances, stage counts and agreement between monitored and closing rents.
+
+[GP-159 on grid and road capacity boundaries](../../../tools/la-preview/benchmark/pipeline.md#grid-capacity-and-comparison-boundaries) checks stock alignment, live method selection and return-leg cuts across competing slots.
+
+[GP-158 on turn profiling and workspace reuse](../../../tools/la-preview/benchmark/pipeline.md) checks independent forecasts, cancellation, stage accounting and economic results when routes are reused.
+
+[GP-157 on the adaptive preview](../../../tools/la-preview/benchmark/adaptive.md) checks stock conservation and connectivity when dense sites split and nearby sites pool. [GP-161](../../../tools/la-preview/benchmark/quadtree-turns.md) covers the live quadtree, publishing results to original placements and restoring area reports on rewind.
 
 [GP-149](stopping.md) compares alternative stopping points with the actual close, including local changes and the availability of business rent estimates. It uses [pay-aware hiring](pay-bids.md) and [shared corridor capacity](corridors.md).
 

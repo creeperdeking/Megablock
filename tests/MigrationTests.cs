@@ -88,7 +88,7 @@ public class MigrationTests
         var plan=new WorkAccess(parcels,settings,times,times,feedback:true,market:market);
         var result=new EmploymentFeedback(plan,new("",[]),[],false,false,0)
             { Departures=new WorkerDeparture[stocks.Length] };
-        return CensusReport.Project(result,stocks.Select((s,i)=>new Placement("p",i,0){Stock=s}).ToArray(),
+        return CensusReport.Project(result,stocks,
             year,default,evolve:true,policy:policy,usableFloor:familyM2>0 ?
                 stocks.Select(s=>(HomeMix?)new HomeMix(0,0,(s.ZonedBySize?.Family ?? 0)*familyM2)).ToArray() : null);
     }

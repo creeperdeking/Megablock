@@ -65,6 +65,7 @@ internal sealed partial class Market
 {
     // Test-only observers. Calls are omitted from game builds.
     static partial void Checkpoint(string stage);
+    partial void StudyShopping(RetailPlan plan,double[] eligible,double[] benefit,TurnAccessibility? access,CancellationToken token);
     static partial void Offers(int level,TrafficDemand.Allocation result,bool accepted);
 
     internal BehaviourSample? Sample { get; set; }
@@ -94,16 +95,24 @@ internal sealed partial class Market
         (_shopOut,_shopBack)=times;
     private readonly double _tauShop;
     private readonly double[] _offices, _productivity, _market;
-    internal ReservationWages? Reservations { get; }
+    internal ReservationWages? Reservations { get; private set; }
     internal double[] Wage { get; }
     internal double[] Price { get; }
     internal double[] Variety { get; }
 
     internal static bool Cold(BlockStock[] stocks) => stocks.All(s=>s.Last?.Economy==null);
 
-    internal Market(WorkAccess start, BlockStock[] stocks, TravelTable shopOut, TravelTable shopBack,
-        CancellationToken token,bool developing=true,bool businessDynamics=false,bool reservations=false,
-        WorkAccess.MarketOpening? opening=null)
+    internal static Market Open(WorkAccess start,BlockStock[] stocks,TravelTable shopOut,TravelTable shopBack,
+        CancellationToken token,bool developing,bool businessDynamics,bool reservations,
+        WorkAccess.MarketOpening? opening,ShoppingRoads? roads,TurnAccessibility? access=null)
+    {
+        var market=new Market(start,stocks,shopOut,shopBack,developing,businessDynamics) { Roads=roads };
+        market.SetOffers(start,stocks,opening,reservations,token,access);
+        return market;
+    }
+
+    private Market(WorkAccess start,BlockStock[] stocks,TravelTable shopOut,TravelTable shopBack,
+        bool developing,bool businessDynamics)
     {
         BusinessDynamics=businessDynamics;
         int n = stocks.Length;
@@ -123,6 +132,13 @@ internal sealed partial class Market
         Wage = new double[n];
         Price = new double[n];
         Variety = new double[n];
+    }
+
+    private void SetOffers(WorkAccess start,BlockStock[] stocks,WorkAccess.MarketOpening? opening,
+        bool reservations,CancellationToken token,TurnAccessibility? access=null)
+    {
+        using var stage=SimulationProfile.Stage("market offers");
+        int n=stocks.Length;
 
         // Bootstrap legacy cities once with neutral hiring and shopping at
         // starting costs. Never mix a new city's demand with prior sales.
@@ -160,13 +176,14 @@ internal sealed partial class Market
         if (cold)
         {
             Checkpoint("opening shopping costs");
-            sales = Shop(retail, token, neutral:true).Customers;
+            using (SimulationProfile.Stage("opening shopping"))
+                sales = Shop(retail, token, neutral:true,access:access).Customers;
             Checkpoint("opening shop allocation");
         }
         var workOut=(opening?.Out ?? start.Outward).RowReader();
         var workBack=(opening?.Back ?? start.Homeward).RowReader();
-        var shoppingOut=shopOut.RowReader();
-        var shoppingBack=shopBack.RowReader();
+        var shoppingOut=_shopOut.RowReader();
+        var shoppingBack=_shopBack.RowReader();
 
         for (int i = 0; i < n; i++)
         {
@@ -206,20 +223,21 @@ internal sealed partial class Market
     // One office offer and one ordinary offer per mixed workplace. Split
     // each qualification tier by sector supply. Collapse destinations
     // only AFTER the capacity check so new slots never become road nodes.
-    internal TrafficDemand.Allocation Hire(WorkAccess a, double[] workers, double[] positions,
-        bool limit, Payroll pay, CancellationToken token,
-        FractionalHiring? hiring = null, WorkNetwork? network = null, int level = -1)
+    internal sealed record SlotPlan(List<(int Site,bool Office,double Count)> Slots,
+        double Rate,double[] RetailShare,double[] Premium,double[] Capacities);
+
+    internal SlotPlan BuildSlots(double[] positions,int level)
     {
-        int n = positions.Length;
+        SimulationProfile.Count("slot plans built");
+        int n=positions.Length;
         var slots = new List<(int Site, bool Office, double Count)>();
         double rate = level < 0 ? 1 : QualificationPlan.Pay[level];
         var retailShare = new double[n];
-        Array.Clear(pay.TierWages);
         for (int j=0; j<n; j++)
         {
             if (positions[j] <= 0) continue;
             var jobs = _jobs[j];
-            var profile = a.Parcels[j].Qualifications;
+            var profile = _sites[j].Qualifications;
             double office = jobs.Office==jobs.Total ? positions[j] : level<0 ? positions[j] * (jobs.Office/jobs.Total)
                 : Math.Min(positions[j],jobs.Office*profile!.Office[level]);
             double retail = level<0 ? positions[j] * (jobs.Commercial/jobs.Total)
@@ -228,16 +246,46 @@ internal sealed partial class Market
             if (office > 0) slots.Add((j,true,office));
             if (positions[j] > office) slots.Add((j,false,positions[j]-office));
         }
-        double tau = a.Settings.TauWorkSeconds > 0 ? a.Settings.TauWorkSeconds : P.Traffic.TauWorkSeconds;
         var premium = slots.Select(s => s.Office ? (Wage[s.Site]-1)*rate*PaySeconds : 0).ToArray();
         var capacities = slots.Select(s => s.Count*(_sites[s.Site].Parking?.JobShare ?? 1)).ToArray();
+        return new(slots,rate,retailShare,premium,capacities);
+    }
+
+    internal TrafficDemand.Allocation Hire(WorkAccess a, double[] workers, double[] positions,
+        bool limit, Payroll pay, CancellationToken token,
+        FractionalHiring? hiring = null, WorkNetwork? network = null, int level = -1,TurnWorkspace? workspace=null,
+        EmploymentCandidates? candidates=null)
+    {
+        int n = positions.Length;
+        using var stage=SimulationProfile.Stage("applicants");
+        var (slots,rate,retailShare,premium,capacities)=workspace!=null && level>=0
+            ? workspace.Slots(this,level) : BuildSlots(positions,level);
+        double tau = a.Settings.TauWorkSeconds > 0 ? a.Settings.TauWorkSeconds : P.Traffic.TauWorkSeconds;
+        Array.Clear(pay.TierWages);
         var commute=a.CostReader();
-        bool Reach(int h,int k) => commute(h,slots[k].Site).CanHire(limit);
+        var access=limit ? workspace?.Access : null;
+        bool Reach(int h,int k)
+        {
+            int j=slots[k].Site;
+            if (candidates!=null) return candidates.Reach(h,j,level);
+            return (access==null || access.WorkCandidate(h,j,level)) && commute(h,j).CanHire(limit);
+        }
         double Gross(int k) => rate*(slots[k].Office ? Wage[slots[k].Site] : 1);
         double Net(int h,int k) => Reservations!.Net(Gross(k),commute(h,slots[k].Site).Total);
         var pool=pay.Applicants;
         if (pool!=null) workers=pool.Applicants(level,workers,capacities,Reach,Net,Gross,token);
-        bool Allowed(int h,int k) => Reach(h,k) && (pool==null || pool.CanApply(h,Net(h,k)));
+        bool Accepts(int h,int k) => pool==null || pool.CanApply(h,Net(h,k));
+        if (candidates!=null)
+        {
+            // At a fixed positive wage the time deduction increases with the
+            // daily commute. Bound each sector separately using its actual pay.
+            double worst=double.PositiveInfinity;
+            for (int k=0;k<slots.Count;k++)
+                worst=Math.Min(worst,Reservations!.Net(Gross(k),Commute.HiringLimit));
+            candidates.BeginTier(level,slots,workers,Accepts,token,h=>pool!.CanApply(h,worst),
+                hiring?.Prices==null ? premium : null);
+        }
+        bool Allowed(int h,int k) => candidates!=null ? candidates.Allows(h,k) : Reach(h,k) && Accepts(h,k);
         var bids=pool==null ? null : new PayBids(n,slots.Count,(h,k)=>pool.WillingCount(h,level,Net(h,k)));
         var prices = hiring?.Prices?.ByHome;
         double Cost(int h, int k)
@@ -247,18 +295,21 @@ internal sealed partial class Market
         }
         var priority=limit ? _preferences?.For(level,slots) : null;
         Checkpoint("applicants");
+        stage.Next("hiring");
         var result = hiring != null
-            ? hiring.Allocate(a,workers,capacities,k => slots[k].Site,Allowed,Cost,tau,token,network,priority,bids)
-            : network != null
-            ? network.Allocate(workers,capacities,k => slots[k].Site,Allowed,Cost,tau,token,priority)
-            : TrafficDemand.AllocateCapacity(workers,capacities,Allowed,Cost,tau,token,limit,priority);
+            ? hiring.Allocate(a,workers,capacities,k => slots[k].Site,Allowed,Cost,tau,token,network,priority,bids,workspace?.Proposals,candidates)
+            : network?.Reservations is { } reservations
+            ? reservations.Allocate(workers,capacities,k => slots[k].Site,Allowed,Cost,tau,token,priority)
+            : TrafficDemand.AllocateCapacity(workers,capacities,Allowed,Cost,tau,token,network!=null || limit,priority);
         Checkpoint("hiring");
+        stage.Next("reservation pay");
         Offers(level,result,false);
         var choices=pay.Choices;
         pool?.Accept(level,result,Net,Gross,k=>new(slots[k].Site,level,slots[k].Office),choices,hiring!,token);
         hiring?.FinishTier(n,token);
         Offers(level,result,true);
         Checkpoint("reservation pay");
+        stage.Next("payroll");
         if (choices!=null)
         {
             Array.Clear(choices.Tier);
@@ -334,7 +385,8 @@ internal sealed partial class Market
         return new(double.IsFinite(nearest) ? nearest : null, capacity, disconnected, unknown);
     }
 
-    private (double[] Customers,RetailPlan? Plan) Shop(double[] staff, CancellationToken token, bool neutral = false)
+    private (double[] Customers,RetailPlan? Plan) Shop(double[] staff, CancellationToken token, bool neutral = false,
+        TurnAccessibility? access=null)
     {
         int n = staff.Length;
         var capacity = new double[n];
@@ -347,15 +399,17 @@ internal sealed partial class Market
         }
         var eligible=_visits.Select((v,i)=>v*(_sites[i].Parking?.CustomerShare ?? 1)).ToArray();
         var result=TrafficDemand.AllocateVisits(eligible,capacity,_shopOut,_shopBack,benefit,
-            _tauShop,neutral,token);
+            _tauShop,neutral,token,access);
         for (int h=0;h<n;h++)
         {
             result.Unmatched[h]+=_visits[h]-eligible[h];
             Check(_visits[h],result.Served[h]+result.Unmatched[h]+result.Residual[h]);
         }
         for (int j=0;j<n;j++) Check(capacity[j],result.Customers[j]+result.Vacant[j]);
-        return (result.Customers,result.Rows==null ? null : new RetailPlan(result.Rows,_visits,capacity,
-            result.Customers,result.Unmatched,result.Residual));
+        var plan=result.Rows==null ? null : new RetailPlan(result.Rows,_visits,capacity,
+            result.Customers,result.Unmatched,result.Residual);
+        if (plan!=null) StudyShopping(plan,eligible,benefit,access,token);
+        return (result.Customers,plan);
     }
 
     private static void Check(double stock, double observed)
@@ -364,7 +418,8 @@ internal sealed partial class Market
             throw new InvalidOperationException("Market stocks do not balance.");
     }
 
-    internal (BlockEconomy[] Blocks, RetailPlan Plan) Trade(Employment matches, Payroll pay, CancellationToken token)
+    internal (BlockEconomy[] Blocks, RetailPlan Plan) Trade(Employment matches, Payroll pay, CancellationToken token,
+        TurnAccessibility? access=null)
     {
         int n = _jobs.Length;
         var staff = new double[n];
@@ -381,10 +436,13 @@ internal sealed partial class Market
         }
         Check(pay.Paid,pay.Wages.Sum());
         Checkpoint("merge and finish work");
-        var shops = Shop(staff, token).Plan!;
+        using var stage=SimulationProfile.Stage("retail visit allocation");
+        var shops = Shop(staff, token,access:access).Plan!;
         Checkpoint("shop allocation");
+        stage.Next("shopping road checks");
         if (Roads!=null) shops=Roads.Admit(shops,matches,token);
         Checkpoint("shopping road admission");
+        stage.Next("retail accounts");
         var outward=_shopOut.RowReader();
         var homeward=_shopBack.RowReader();
         for (int i=0; i<n; i++)

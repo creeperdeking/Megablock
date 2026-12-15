@@ -123,4 +123,65 @@ public sealed class AdaptiveGridTests
         Assert.Equal(2020,session.City.Year);
         Assert.True(snapshot.Current(session.City,session.Library));
     }
+
+    [Fact]
+    public void LiveTurnPublishesMixedAreasOnlyToTheirOriginalPlacements()
+    {
+        var session=Start(8,4);
+        Place(session,0,0,600,0,20,280);
+        Place(session,1,0,800,500,40,400);
+        Place(session,2,0,200,40,0,100);
+        Place(session,4,0,8101,3000,151,3721);
+        var city=session.City;
+        var opening=city.Placements.Select(p=>p.Stock!).ToArray();
+        for (int step=0;step<2;step++)
+        {
+            var snapshot=new TurnSnapshot(city,session.Library);
+            var turn=snapshot.CalculateTurn();
+            Assert.True(turn.Parameters!.Quadtree && turn.Plan.ShoppingFeedback);
+            Assert.Equal(TurnSnapshot.DefaultHiring,(turn.NetworkMode,turn.Fractional));
+            if (step==0) Assert.Equal(5,turn.Areas!.Length);
+            Assert.False(new TurnSnapshot(city,session.Library).Commit(session,turn));
+            Assert.True(snapshot.Commit(session,turn));
+            Assert.False(snapshot.Commit(session,turn));
+            var stocks=city.Placements.Select(p=>p.Stock!).ToArray();
+            Assert.Equal(opening.Select(s=>s.Id),stocks.Select(s=>s.Id));
+            Assert.Equal(turn.Growth!.Changes.Sum(g=>g.EndResidents),stocks.Sum(s=>s.Residents),6);
+            Assert.Equal(turn.Growth.Changes.Sum(g=>g.EndJobs),stocks.Sum(s=>s.ActiveJobs.Total),6);
+            Assert.Equal(turn.Plan.Limited.Assigned.Sum(),stocks.Sum(s=>s.Last!.Employed),6);
+            Assert.Equal(turn.Plan.Economy!.Sum(e=>e.Customers),stocks.Sum(s=>s.Last!.Economy!.Customers),6);
+            foreach (var s in stocks)
+            {
+                Assert.Equal(s.BuiltJobs.Total,s.BuiltJobs.Within(s.ZonedJobs).Total,6);
+                Assert.Equal(s.ActiveJobs.Total,s.ActiveJobs.Within(s.BuiltJobs).Total,6);
+                Assert.InRange(s.BuiltResidents,0,s.ZonedResidents+1e-7);
+            }
+        }
+        Assert.Equal(2024,city.Year);
+    }
+
+    [Fact]
+    public void LocalRemovalHistoryAndStalePreviewsAreProtected()
+    {
+        var session=Start(4,4);
+        Place(session,0,0,500,40,20,280);
+        Place(session,1,0,800,500,40,400);
+        var city=session.City;
+        var snapshot=new TurnSnapshot(city,session.Library);
+        var result=snapshot.CalculateTurn();
+        Assert.Single(result.Areas!);
+        var p=city.Placements[0];
+        city.Placements[0]=p with { Stock=p.Stock! with { PendingRemovalCapacity=2 } };
+        Assert.False(snapshot.Commit(session,result));
+        Assert.Equal(2,new TurnSnapshot(city,session.Library).CalculateTurn().Areas!.Length);
+    }
+
+    [Fact]
+    public void NonstandardPlacementsKeepTheirOwnGates()
+    {
+        var rect=Tile(4,0,500) with { Width=2*Side };
+        var grid=Grid(rect,Tile(0,0,300),Tile(1,0,400));
+        Assert.Equal(2,grid.Areas.Length);
+        Assert.Equal(new[]{0},grid.Areas.Single(a=>a.X==rect.X).Members);
+    }
 }

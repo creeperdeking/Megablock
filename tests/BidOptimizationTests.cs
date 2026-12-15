@@ -23,12 +23,11 @@ public sealed class BidOptimizationTests
             var am=new WorkDirection(routes,homes,jobs,false,default,sites,cache,false);
             var pm=new WorkDirection(routes,homes,jobs,true,default,sites,cache,false);
             var rows=Enumerable.Range(0,n).Select(_=>Array.Empty<(int,double)>()).ToArray();
-            var matches=new Employment([],[],[],[],rows,[],[],[],0);
             rows[1]=[(72,6),(6,2)];
             rows[3]=[(70,3)];
             void Check(double expected)
             {
-                var offers=pm.Offers(matches,default);
+                var offers=pm.Offers(rows,default);
                 am.Push(1,null,default,offers);
                 pm.Push(1,null,default,offers);
                 Assert.Equal(expected,am.Load[1]);
@@ -37,7 +36,7 @@ public sealed class BidOptimizationTests
             Check(11);
             rows[1]=[];
             Check(3);
-            Assert.Throws<OperationCanceledException>(()=>pm.Offers(matches,new CancellationToken(true)));
+            Assert.Throws<OperationCanceledException>(()=>pm.Offers(rows,new CancellationToken(true)));
         }
         finally { TravelTable.ForceMapped=false; }
     }

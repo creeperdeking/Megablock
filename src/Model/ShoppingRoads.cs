@@ -8,6 +8,7 @@ internal sealed class ShoppingRoads
     private readonly WorkAccess _free;
     private readonly AccessRoutes _routes;
     private readonly WorkNetwork? _network;
+    internal RouteChanges? Changes => _network?.Changes;
     private readonly List<(EdgeVolume Profile,int Bins)> _periods=new();
     private readonly double _share;
 
@@ -51,7 +52,7 @@ internal sealed class ShoppingRoads
             requested[g]+=duration*shop[g];
             if (requested[g]>0)
                 grants[g]=Math.Min(grants[g],Math.Max(0,remaining[g])/requested[g]);
-            if (g<_routes.Links && shop[g]>0 && _network?.Guarded(g)==true)
+            if (g<_routes.Links && shop[g]>0 && _network?.Reservations?.Guarded(g)==true)
                 grants[g]=Math.Min(grants[g],Math.Max(0,room)/shop[g]);
         }
         foreach (var (f,length) in _periods)
@@ -87,11 +88,15 @@ internal sealed class ShoppingRoads
         var denied=new double[rows.Length];
         plan=plan with { RoadDenied=denied };
         if (_share==0 || !rows.Any(r=>r.Length>0)) return plan;
+        using var stage=SimulationProfile.Stage("shopping road loads");
         var offered=_routes.Aggregate(_free,_free.Settings,token,matches,plan,_network);
+        stage.Next("shopping service limits");
         var grants=Grants(offered.Desired,token);
         if (!grants.Any(g=>g<1)) return plan;
+        stage.Next("shopping path grants");
         var ratios=rows.Select(r=>new double[r.Length]).ToArray();
-        _routes.ShoppingGrants(grants,rows,ratios,token);
+        _routes.ShoppingGrants(grants,rows,ratios,token,Changes?.Grants);
+        stage.Next("shopping road bookings");
         var road=new (int Destination,double Visits)[rows.Length][];
         Array.Clear(plan.Customers);
         for (int h=0;h<rows.Length;h++)

@@ -104,35 +104,58 @@ internal sealed class RentMarket
         }
     }
 
-    internal RentReport? Estimate(HousingReport housing,RentReport? previous,List<MoveBid>? bids=null,
-        ResidentialValue? value=null,HomeMix? firstAsks=null,HousingPolicy policy=HousingPolicy.Legacy,
-        BudgetTerms? costs=null)
+    // The monitor and final census quote the same bids against the same
+    // committed asks. Only the census needs the subsequent affordability fit.
+    private double Quote(ReadOnlySpan<double> supply,double pressure,RentReport? previous,
+        ResidentialValue? value,HomeMix? firstAsks,HousingPolicy policy,
+        Span<double> target,Span<double?> prior,Span<double> ask)
     {
-        if (housing.BuiltBySize is not { Total: >0 } built || housing.Fit==null) return null;
         _bids.Sort(static (a,b) =>
         {
             int order = a.Limit.CompareTo(b.Limit);
             return order!=0 ? order : a.Minimum.CompareTo(b.Minimum);
         });
-        ReadOnlySpan<double> supply = [built.Compact,built.Standard,built.Family];
-        Span<double> target = stackalloc double[3];
         Targets(supply,target);
-        ReadOnlySpan<double?> prior = [
-            previous?.Compact?.Ask ?? (firstAsks?.Compact>0 ? firstAsks?.Compact : null),
-            previous?.Standard?.Ask ?? (firstAsks?.Standard>0 ? firstAsks?.Standard : null),
-            previous?.Family?.Ask ?? (firstAsks?.Family>0 ? firstAsks?.Family : null)];
-        Span<double> ask = stackalloc double[3];
+        prior[0]=previous?.Compact?.Ask ?? (firstAsks?.Compact>0 ? firstAsks?.Compact : null);
+        prior[1]=previous?.Standard?.Ask ?? (firstAsks?.Standard>0 ? firstAsks?.Standard : null);
+        prior[2]=previous?.Family?.Ask ?? (firstAsks?.Family>0 ? firstAsks?.Family : null);
         double nextTarget = double.PositiveInfinity, nextAsk = double.PositiveInfinity;
         for (int j=2;j>=0;j--)
         {
             if (supply[j]<=0) continue;
-            if (value!=null) target[j]=value.Target(j,target[j],housing.Demand.Total/built.Total,policy);
+            if (value!=null) target[j]=value.Target(j,target[j],pressure,policy);
             // A larger substitute caps both the target and the adjusted ask.
             target[j] = nextTarget = Math.Min(target[j],nextTarget);
             double speed=value==null || policy==HousingPolicy.Legacy ? .5 : Adjustment;
             double price = prior[j] is double old ? old+speed*(target[j]-old) : target[j];
             ask[j] = nextAsk = Math.Min(price,nextAsk);
         }
+
+        return nextAsk;
+    }
+
+    internal HomeMix ObserveAsks(HousingReport housing,CensusReport? previous,
+        ResidentialValue value,HousingPolicy policy)
+    {
+        if (housing.BuiltBySize is not { Total: >0 } built || housing.Fit==null) return value.Asks(null);
+        ReadOnlySpan<double> supply=[built.Compact,built.Standard,built.Family];
+        Span<double> ask=stackalloc double[3];
+        Quote(supply,housing.Demand.Total/built.Total,previous?.Rents,value,previous?.Land?.FirstAsks,policy,
+            stackalloc double[3],stackalloc double?[3],ask);
+        // Preserve the same missing-size defaults as the full rent report.
+        return value.Asks(supply[0]>0 ? ask[0] : null,supply[1]>0 ? ask[1] : null,
+            supply[2]>0 ? ask[2] : null);
+    }
+
+    internal RentReport? Estimate(HousingReport housing,RentReport? previous,List<MoveBid>? bids=null,
+        ResidentialValue? value=null,HomeMix? firstAsks=null,HousingPolicy policy=HousingPolicy.Legacy,
+        BudgetTerms? costs=null)
+    {
+        if (housing.BuiltBySize is not { Total: >0 } built || housing.Fit==null) return null;
+        ReadOnlySpan<double> supply=[built.Compact,built.Standard,built.Family];
+        Span<double> target=stackalloc double[3],ask=stackalloc double[3];
+        Span<double?> prior=stackalloc double?[3];
+        double nextAsk=Quote(supply,housing.Demand.Total/built.Total,previous,value,firstAsks,policy,target,prior,ask);
 
         // Separate best fit at these quotes. A bid can use a contiguous
         // range from its minimum size through the largest affordable size.

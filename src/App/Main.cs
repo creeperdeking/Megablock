@@ -520,7 +520,6 @@ public partial class Main : Control
             PlaceMapHover();
         };
         _trafficPanel.Access.FeedbackRequested += () => RunTurn(false);
-        _trafficPanel.Access.AdaptiveRequested += () => RunTurn(false,adaptive:true);
         _trafficPanel.Access.ReportRequested += (turn,preview) =>
         {
             _report = new BehaviourPanel();
@@ -935,7 +934,7 @@ public partial class Main : Control
         }
     }
 
-    private async void RunTurn(bool advance,bool adaptive=false)
+    private async void RunTurn(bool advance)
     {
         if (_turnRequest != null)
         {
@@ -953,18 +952,26 @@ public partial class Main : Control
         string? failure = null;
         try
         {
-            panel.BeginFeedback(advance,adaptive);
-            if ((_turnCache?.Areas!=null)!=adaptive) _turnCache=null;
+            panel.BeginFeedback(advance);
             var input = advance && _previewSnapshot?.Current(city, _session.Library) == true
                 ? _previewSnapshot : new TurnSnapshot(city, _session.Library);
             _accessStamp = TrafficStamp.Capture(city, _session.Library, city.Traffic);
             var cache = _turnCache;
-            var feedback = adaptive
-                ? await Task.Run(() => input.CalculateAdaptive(cache,request.Token),request.Token)
-                : input == _previewSnapshot && cache != null &&
-                cache.NetworkMode == networkMode && cache.Fractional == fractional ? cache :
-                await Task.Run(() => input.Calculate(cache, request.Token, fractional: fractional,
-                    networkMode: networkMode, evolve: true), request.Token);
+            bool reuse=input==_previewSnapshot && cache!=null &&
+                cache.NetworkMode==networkMode && cache.Fractional==fractional;
+            EmploymentFeedback Calculate() => input.CalculateTurn(cache,request.Token,(networkMode,fractional));
+
+            var profile=!reuse && OS.GetCmdlineUserArgs().Contains("--profile-turn") ? new SimulationProfile() : null;
+            EmploymentFeedback feedback;
+            try
+            {
+                feedback=reuse ? cache! : await Task.Run(
+                    () => profile==null ? Calculate() : profile.Measure(Calculate),request.Token);
+            }
+            finally
+            {
+                if (profile!=null) GD.Print(profile.ToString());
+            }
             request.Token.ThrowIfCancellationRequested();
             if (!IsInsideTree()) return;
             if (!input.Current(_session.City, _session.Library))
@@ -988,7 +995,7 @@ public partial class Main : Control
                 RefreshPopulation();
             }
             _turnCache = feedback;
-            _previewSnapshot = advance || adaptive ? null : input;
+            _previewSnapshot = advance ? null : input;
             panel.ShowFeedback(feedback, advance ? city.Year : null);
             if (_tab == EditorTab.CitySimulation) _canvas.FitAccess();
         }

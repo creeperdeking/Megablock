@@ -121,6 +121,8 @@ public readonly record struct TrafficStamp(int Geometry, int Demand)
 public static partial class TrafficDemand
 {
     static partial void Proposals(int iteration,int count);
+    static partial void AuditWeights(int origin,double[] jobs,Func<int,int,bool> allowed,
+        Func<int,int,double> cost,double tau,List<(int Destination,double Weight)> weights);
     private const double Tolerance = P.Solver.Tolerance;
     private const int IterationLimit = P.Solver.IterationLimit;
 
@@ -162,11 +164,12 @@ public static partial class TrafficDemand
         TravelTable outward,
         TrafficSettings settings,
         Func<int, int, bool> eligible,
-        CancellationToken cancellation = default, bool repair = false, NeutralOffers? offers=null,bool deferSort=false)
+        CancellationToken cancellation = default, bool repair = false, NeutralOffers? offers=null,bool deferSort=false,
+        TurnWorkspace.ProposalScratch? scratch=null)
     {
         var tau = WorkTau(settings);
         return AllocateCapacity(workforce, jobs, eligible,
-            (h,j) => outward[h][j], tau, cancellation, repair,offers:offers,deferSort:deferSort);
+            (h,j) => outward[h][j], tau, cancellation, repair,offers:offers,deferSort:deferSort,scratch:scratch);
     }
 
     // Same frozen proposal / acceptance rule for rectangular markets. The unit
@@ -174,7 +177,9 @@ public static partial class TrafficDemand
     internal static Allocation AllocateCapacity(double[] workforce, double[] jobs,
         Func<int,int,bool> allowed, Func<int,int,double> cost, double tau,
         CancellationToken cancellation, bool repair, List<PriorityBid>? priority=null, PayBids? bids=null,
-        NeutralOffers? offers=null,bool deferSort=false)
+        NeutralOffers? offers=null,bool deferSort=false,
+        TurnWorkspace.ProposalScratch? scratch=null,EmploymentCandidates? candidates=null,
+        EmploymentCandidates.Restrictions? restrictions=null,bool completion=false,int priorPasses=0)
     {
         var count = workforce.Length;
         var remainingWorkers = (double[])workforce.Clone();
@@ -201,26 +206,33 @@ public static partial class TrafficDemand
         // A qualification pass can visit the same search margins many times.
         // Reuse scratch, preserving proposal order and the frozen job snapshot.
         using var proposals = new ProposalBuffer();
-        var weights = new List<(int Destination, double Weight)>(jobs.Length);
-        var demand = new double[jobs.Length];
-        var factors = new double[jobs.Length];
-        var open=new int[jobs.Length];
-        var decay=bids==null ? null : new double[jobs.Length];
-        var proposed=bids==null ? null : new bool[count];
+        scratch??=new TurnWorkspace.ProposalScratch();
+        scratch.Prepare(count,jobs.Length,bids!=null);
+        var weights=scratch.Weights;
+        var demand=scratch.Demand;
+        var factors=scratch.Factors;
+        var open=scratch.Open;
+        var decay=bids==null ? null : scratch.Decay;
+        var proposed=bids==null ? null : scratch.Proposed;
         int OpenJobs()
         {
+            if (candidates!=null) return candidates.Open(remainingJobs,Tolerance);
             int n=0;
             for (int j=0;j<remainingJobs.Length;j++)
                 if (remainingJobs[j]>Tolerance) open[n++]=j;
             return n;
         }
-        for (var iteration = 0; iteration < IterationLimit; iteration++)
+        for (var iteration = 0; iteration < IterationLimit-priorPasses; iteration++)
         {
+            using var pass=SimulationProfile.Stage("work proposals");
             proposals.Start();
             bool direct=iteration==0 && (offers!=null || bids!=null);
+            bool repeat=bids!=null && iteration>0;
+            if (repeat) bids!.BeginRepeat(remainingJobs);
             int initialCount=0;
             int vacancies=OpenJobs();
-            Array.Clear(demand);
+            long potential=0,visited=0,reused=0;
+            Array.Clear(demand,0,jobs.Length);
             for (var origin = 0; origin < count; origin++)
             {
                 cancellation.ThrowIfCancellationRequested();
@@ -229,18 +241,13 @@ public static partial class TrafficDemand
                 if (bids!=null && iteration>0)
                 {
                     if (!proposed![origin] || vacancies==0) continue;
-                    int start=proposals.Pending.Count;
-                    bids.Repeat(origin,remainingJobs,remainingWorkers[origin],proposals.Pending);
-                    for (int k=start;k<proposals.Pending.Count;k++)
-                    {
-                        var p=proposals.Pending[k];
-                        demand[p.Destination]+=p.Amount;
-                    }
-                    proposals.FlushIfFull();
+                    initialCount=checked(initialCount+bids.Repeat(origin,remainingWorkers[origin],demand));
                     continue;
                 }
                 weights.Clear();
                 var sum = 0d;
+                bool sample=!completion && candidates is { Target:>0 } && bids!=null && offers==null;
+                int weighted=0;
                 if (offers!=null && vacancies>0)
                 {
                     foreach (var offer in offers.For(origin))
@@ -254,18 +261,30 @@ public static partial class TrafficDemand
                         sum+=weight;
                     }
                 }
-                else for (int slot=0;slot<vacancies;slot++)
+                else if (candidates is { Priced:true } && restrictions is {} rules && bids!=null)
                 {
-                    int destination=open[slot];
-                    if (!allowed(origin,destination)) continue;
-                    double factor=Gravity(1,cost(origin,destination),tau);
-                    var weight=remainingJobs[destination]*factor;
-                    if (decay!=null) decay[destination]=factor;
-                    if (weight <= 0d) continue;
-                    weights.Add((destination, weight));
-                    sum += weight;
+                    potential+=vacancies;
+                    sum=candidates.Weigh(origin,remainingJobs,tau,rules,open,decay!,ref visited,ref reused,out weighted);
+                }
+                else
+                {
+                    var scan=new EmploymentCandidates.Scan(candidates,origin,open,vacancies);
+                    potential+=vacancies;
+                    while (scan.Next(out int destination))
+                    {
+                        visited++;
+                        if (!allowed(origin,destination)) continue;
+                        double factor=Gravity(1,cost(origin,destination),tau);
+                        var weight=remainingJobs[destination]*factor;
+                        if (decay!=null) decay[destination]=factor;
+                        if (weight <= 0d) continue;
+                        if (sample) open[weighted++]=destination;
+                        else weights.Add((destination, weight));
+                        sum += weight;
+                    }
                 }
 
+                if (iteration==0 && offers!=null) AuditWeights(origin,remainingJobs,allowed,cost,tau,weights);
                 if (sum <= 0d)
                     continue;
                 if (direct)
@@ -277,6 +296,9 @@ public static partial class TrafficDemand
                     }
                     else
                     {
+                        if (weighted>0)
+                            SampleWork(origin,weights,sum,remainingJobs,decay!,open.AsSpan(0,weighted),
+                                sample ? candidates!.Target : 0);
                         bids.Propose(origin,weights,remainingWorkers[origin],proposals.Pending,decay);
                         proposed![origin]=true;
                         trips.ProposeBids(origin,proposals.Pending,demand);
@@ -297,13 +319,23 @@ public static partial class TrafficDemand
                 proposals.FlushIfFull();
             }
 
-            int proposalCount=direct ? initialCount : proposals.Count;
+            int proposalCount=direct || repeat ? initialCount : proposals.Count;
+            if (repeat) SimulationProfile.Count("grouped repeat bids",proposalCount);
+            if (candidates!=null && iteration==0)
+            {
+                SimulationProfile.Count("open worker slot pairs",potential);
+                SimulationProfile.Count("indexed proposal candidates",visited);
+                SimulationProfile.Count("reused work gravity factors",reused);
+            }
+            SimulationProfile.Count("work offers",proposalCount);
             Proposals(iteration,proposalCount);
             if (proposalCount==0) break;
+            pass.Next("work acceptance");
             for (int j=0;j<jobs.Length;j++)
                 factors[j]=demand[j]>0 ? Math.Min(1d,remainingJobs[j]/demand[j]) : 0;
             var accepted = 0d;
             if (direct) accepted=trips.AcceptFirst(factors,remainingWorkers,remainingJobs,cancellation,bids);
+            else if (repeat) accepted=bids!.AcceptRepeat(factors,remainingWorkers,remainingJobs,trips,cancellation);
             else proposals.Accept((h,j,amount) =>
             {
                 var take = amount * factors[j];
@@ -319,9 +351,13 @@ public static partial class TrafficDemand
                 break;
         }
 
+        if (!completion && bids!=null && candidates is { Complete:true })
+            CompleteSample(remainingWorkers,remainingJobs,allowed,cost,tau,cancellation,bids,candidates,trips,scratch,restrictions);
+        using var finish=SimulationProfile.Stage("job exchanges");
         var recovered = repair
-            ? WorkAccess.Exchange(trips, remainingWorkers, remainingJobs, allowed, cost, cancellation,bids,offers)
+            ? WorkAccess.Exchange(trips, remainingWorkers, remainingJobs, allowed, cost, cancellation,bids,offers,candidates)
             : 0;
+        finish.Next("work rows");
         if (granted!=null)
             foreach (var (h,k,w) in granted)
                 trips.Add(h,k,w);
@@ -340,9 +376,9 @@ public static partial class TrafficDemand
                 continue;
             }
             var reachable = false;
-            for (int slot=0;slot<stillOpen;slot++)
+            var scan=new EmploymentCandidates.Scan(candidates,origin,open,stillOpen);
+            while (scan.Next(out int destination))
             {
-                int destination=open[slot];
                 if (allowed(origin, destination) &&
                     (bids==null || bids.Room(origin,destination)>Tolerance))
                 {

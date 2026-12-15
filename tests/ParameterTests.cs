@@ -16,6 +16,17 @@ public class ParameterTests
         // Project the changed sharing and population entries back for
         // historical fingerprint checks. No previous solver is executed.
         var legacy=JsonSerializer.Deserialize<System.Text.Json.Nodes.JsonObject>(SimulationCatalog.Values)!;
+        var labour=legacy["Labour"]!.AsObject();
+        Assert.Equal(1500,labour["DistrictTarget"]!.GetValue<int>());
+        Assert.Equal(300,labour["BidSpreadSeconds"]!.GetValue<int>());
+        Assert.True(labour.Remove("DistrictTarget"));
+        Assert.True(labour.Remove("BidSpreadSeconds"));
+        // Preserve the published 1.8.0 hash with only the new fields removed.
+        Assert.Equal("04EA78586839C22E434697D291A8EF2BC462F9F418491DA78C36505D90551515",Convert.ToHexString(
+            System.Security.Cryptography.SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(legacy))));
+        Assert.True(labour.Remove("ContractTarget"));
+        Assert.Equal("0B1E7F484161E359328B31CBB694FF97074BAD267E0A2F11AC16417747B39C5B",Convert.ToHexString(
+            System.Security.Cryptography.SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(legacy))));
         Assert.True(legacy["Housing"]!.AsObject().Remove("SharingSensitivity"));
         Assert.Equal("D72B71BE490B4268E249A6655062F7F5DCF38B3BC626AA784366C269AD9DBDD0",Convert.ToHexString(
             System.Security.Cryptography.SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(legacy))));
@@ -40,8 +51,8 @@ public class ParameterTests
         var original=prior.Where(g=>g.Key!="Labour").ToDictionary(g=>g.Key,g=>g.Value);
         Assert.Equal(fixture.GetProperty("modelHash").GetString(),Convert.ToHexString(
             System.Security.Cryptography.SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(original))));
-        Assert.Equal("1.7.0",SimulationParameters.Version);
-        Assert.Equal("0B1E7F484161E359328B31CBB694FF97074BAD267E0A2F11AC16417747B39C5B",SimulationCatalog.Digest);
+        Assert.Equal("1.9.0",SimulationParameters.Version);
+        Assert.Equal("7FC5BC94DC8DC3A5AFCF673EECF02EF9401112DF41619B17F1ED2D695C01C5EA",SimulationCatalog.Digest);
         var defaults=JsonSerializer.SerializeToElement(new TrafficSettings());
         var table=new StringBuilder();
         table.AppendLine($"# Turn parameters · {SimulationParameters.Version}");

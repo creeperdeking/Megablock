@@ -1,8 +1,6 @@
 # Adaptive simulation areas on Los Angeles 2019
 
-In City simulation, choose **Fractional + spillback + adaptive routes** and **Adaptive preview · Experimental**. Selecting a coloured area identifies its original blocks or the quarter of its parent. Click **Cancel** to stop. Use the ordinary preview for block edits. Next turn recalculates at the original placement resolution.
-
-The experiment runs the developing turn through employment, adaptive routing, shared road capacity, shopping feedback, economic monitoring, independent review, housing and the development proposal. It produces area estimates. The game refuses to commit them. Distributing post-turn housing, wages, rents and business changes back to individual properties would require local capacity and history checks. No aggregate stock, new street or area report is saved.
+For the current game and benchmark see [quadtree turns](quadtree-turns.md). The following results describe the original read-only experiment. Reproduce its regular-grid comparisons with the explicit `--regular` option.
 
 ## Geographic model
 

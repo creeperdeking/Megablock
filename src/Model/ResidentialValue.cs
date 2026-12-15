@@ -53,10 +53,13 @@ public sealed record ResidentialValue(HomeMix AreaM2, double ShopValue, double R
         return Math.Max(RentMarket.Reserve[size],marginal+weight*(comparable-marginal));
     }
 
-    internal HomeMix Asks(RentReport? rents,HousingPolicy policy=HousingPolicy.Subdivide) => new(
-        rents?.Compact?.Ask ?? Target(0,RentMarket.Reserve[0],0,policy),
-        rents?.Standard?.Ask ?? Target(1,RentMarket.Reserve[1],0,policy),
-        rents?.Family?.Ask ?? Target(2,RentMarket.Reserve[2],0,policy));
+    internal HomeMix Asks(RentReport? rents,HousingPolicy policy=HousingPolicy.Subdivide) =>
+        Asks(rents?.Compact?.Ask,rents?.Standard?.Ask,rents?.Family?.Ask,policy);
+
+    internal HomeMix Asks(double? compact,double? standard,double? family,HousingPolicy policy=HousingPolicy.Subdivide) => new(
+        compact ?? Target(0,RentMarket.Reserve[0],0,policy),
+        standard ?? Target(1,RentMarket.Reserve[1],0,policy),
+        family ?? Target(2,RentMarket.Reserve[2],0,policy));
 
     private static HomeMix Areas(HomeMix? floor, HomeMix units)
     {
@@ -67,7 +70,7 @@ public sealed record ResidentialValue(HomeMix AreaM2, double ShopValue, double R
             Mean(floor?.Family,units.Family,P.Housing.FamilyArea));
     }
 
-    internal static void Price(WorkAccess plan, Placement[] placements, CensusReport?[] reports,
+    internal static void Price(WorkAccess plan, BlockStock[] stocks, HouseholdEstimate?[] reports,
         HomeMix?[]? floor, CancellationToken token)
     {
         int n=reports.Length;
@@ -84,7 +87,7 @@ public sealed record ResidentialValue(HomeMix AreaM2, double ShopValue, double R
                 limits+=b.HousingLimit;
                 households+=b.Count;
             }
-            var jobs=placements[j].Stock!.ActiveJobs;
+            var jobs=stocks[j].ActiveJobs;
             opportunities[j]=(jobs.Total+jobs.Office*(economy[j].OfficePay-1))*(plan.Parcels[j].Parking?.JobShare ?? 1);
         }
 
@@ -97,7 +100,7 @@ public sealed record ResidentialValue(HomeMix AreaM2, double ShopValue, double R
         for (int h=0;h<n;h++)
         {
             token.ThrowIfCancellationRequested();
-            if (reports[h]==null || placements[h].Stock!.ZonedBySize is not { Total: >0 }) continue;
+            if (reports[h]==null || stocks[h].ZonedBySize is not { Total: >0 }) continue;
             double work=0, shops=0;
             var parking=plan.Parcels[h].Parking;
             for (int j=0;j<n;j++)
@@ -122,7 +125,7 @@ public sealed record ResidentialValue(HomeMix AreaM2, double ShopValue, double R
         double anchor=households>0 ? P.Housing.AnchorShare*limits/households : RentMarket.Reserve[1];
         for (int h=0;h<n;h++)
         {
-            var stock=placements[h].Stock!;
+            var stock=stocks[h];
             if (reports[h] is not { } report || stock.EffectiveDesign is not { Total: >0 } units) continue;
             var (jobs,shops)=access[h];
             double reference=Math.Max(0,anchor+jobs+shops-sum/count);

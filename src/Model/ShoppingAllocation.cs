@@ -14,12 +14,10 @@ public static partial class TrafficDemand
     internal sealed record VisitAllocation(double[] Customers,double[] Vacant,double[] Unmatched,
         double[] Residual,double[] Served,(int Destination,double Visits)[][]? Rows);
 
-    // Time only in the opt-in benchmark.
-    static partial void VisitStage(string stage);
 
     internal static VisitAllocation AllocateVisits(double[] eligible,double[] capacity,
         TravelTable outward,TravelTable homeward,double[] benefit,double tau,bool totalsOnly,
-        CancellationToken token)
+        CancellationToken token,TurnAccessibility? access=null)
     {
         int n=eligible.Length;
         var there=outward.RowReader();
@@ -32,12 +30,12 @@ public static partial class TrafficDemand
         int[] Open() => Enumerable.Range(0,n).Where(j=>slots[j]>Tolerance).ToArray();
         int[] open=Open();
 
-        double Weight(double a,double b,int j,double available) =>
-            ShopReachable(a,b) ? Gravity(available,.5*(a+b)-benefit[j],tau) : 0;
+        double Weight(int home,double a,double b,int j,double available) =>
+            (access==null || access.ShoppingCandidate(home,j)) && ShopReachable(a,b) ? Gravity(available,.5*(a+b)-benefit[j],tau) : 0;
 
         for (int iteration=0;iteration<IterationLimit;iteration++)
         {
-            VisitStage("start");
+            using var timing=SimulationProfile.Stage("shopping proposals");
             var sum=new double[n];
             var factor=new double[n];
             int count=0;
@@ -51,7 +49,7 @@ public static partial class TrafficDemand
                 double total=0;
                 foreach (int j in open)
                 {
-                    double w=weights[j]=Weight(a[j],b[j],j,slots[j]);
+                    double w=weights[j]=Weight(h,a[j],b[j],j,slots[j]);
                     if (w<=0) continue;
                     total+=w;
                     count++;
@@ -61,7 +59,8 @@ public static partial class TrafficDemand
                 foreach (int j in open)
                     if (weights[j]>0) demand[j]+=visits[h]*weights[j]/total;
             }
-            VisitStage("generate");
+            SimulationProfile.Count("shopping offers",count);
+            timing.Next("shopping acceptance");
             Proposals(iteration,count);
             if (count==0) break;
 
@@ -82,7 +81,7 @@ public static partial class TrafficDemand
                 var b=back(h);
                 foreach (int j in open)
                 {
-                    double w=Weight(a[j],b[j],j,pass.Slots[j]);
+                    double w=Weight(h,a[j],b[j],j,pass.Slots[j]);
                     double take=pass.Visits[h]*w/sum[h]*factor[j];
                     if (take<=0) continue;
                     accepted+=take;
@@ -90,12 +89,11 @@ public static partial class TrafficDemand
                     slots[j]=Math.Max(0,slots[j]-take);
                 }
             }
-            VisitStage("accept");
             open=Open();
             if (accepted<=Tolerance) break;
         }
 
-        VisitStage("start");
+        using var finish=SimulationProfile.Stage("shopping rows");
         var unmatched=new double[n];
         var residual=new double[n];
         var customers=new double[n];
@@ -122,7 +120,7 @@ public static partial class TrafficDemand
             {
                 bool reachable=false;
                 foreach (int j in open)
-                    if (ShopReachable(a[j],b[j])) { reachable=true; break; }
+                    if ((access==null || access.ShoppingCandidate(h,j)) && ShopReachable(a[j],b[j])) { reachable=true; break; }
                 if (!reachable)
                 {
                     residual[h]=0;
@@ -139,7 +137,7 @@ public static partial class TrafficDemand
                 if (pass.Sum[h]<=0) continue;
                 foreach (int j in pass.Open)
                 {
-                    double w=Weight(a[j],b[j],j,pass.Slots[j]);
+                    double w=Weight(h,a[j],b[j],j,pass.Slots[j]);
                     double take=pass.Visits[h]*w/pass.Sum[h]*pass.Factor[j];
                     if (take<=0) continue;
                     if (amounts[j]==0) sites[used++]=j;
@@ -163,7 +161,6 @@ public static partial class TrafficDemand
                 rows![h]=row;
             }
         }
-        VisitStage("finish");
         return new(customers,slots,unmatched,residual,served,rows);
     }
 }

@@ -104,10 +104,13 @@ internal sealed partial class AccessRoutes
         }
     }
 
+    static partial void Progress(int destinations,long packed);
+
     public AccessRoutes(BoulevardGraph graph, CancellationToken token, TravelTable? outward = null, TravelTable? homeward = null,
         TrafficParcel[]? workSites=null)
     {
         Graph = graph;
+        using var stage=SimulationProfile.Stage("junctions");
         Junctions = IntersectionModel.Build(graph);
         _nodes = graph.Nodes.Length;
         Gates = 3 * Links;
@@ -133,6 +136,7 @@ internal sealed partial class AccessRoutes
                 gates[t] = kind is TurnKind.Left or TurnKind.UTurn ? Left(link) : Through(link);
             }
         }
+        stage.Next("route policies");
         _policies = new Policy[graph.Gates.Length];
         if (TravelTable.Large(_policies.Length)) _packed=new PackedPolicies(graph);
         // On large developing turns avoid a second traversal and decode
@@ -147,7 +151,9 @@ internal sealed partial class AccessRoutes
             {
                 token.ThrowIfCancellationRequested();
                 workspace.Direct=direct!=null && (workSites![d].Population>0 || workSites[d].Jobs>0) ? direct : null;
+                if (d%512==0) Progress(d,PackedBytes);
                 Compile(d,outward,homeward,workspace);
+                if (d+1==_policies.Length) Progress(d+1,PackedBytes);
             }
         }
         catch
@@ -171,13 +177,16 @@ internal sealed partial class AccessRoutes
     private void Compile(int destination, TravelTable? outward, TravelTable? homeward,CompileWorkspace workspace)
     {
         var g = Graph;
+        using var timing=SimulationProfile.Stage("route search");
         var distance=workspace.Search.To(g.Gates[destination]);
+        timing.Next("route sort");
         var direct=workspace.Direct;
         var options=workspace.Options;
         var order=workspace.Order;
         for (int i=0;i<_nodes;i++) order[i]=i;
         distance.CopyTo(workspace.Keys,0);
         Array.Sort(workspace.Keys,order);
+        timing.Next("route choices");
         int reachable = order.Length;
         while (reachable > 0 && !double.IsFinite(distance[order[reachable-1]])) reachable--;
         var ways=workspace.Ways;
@@ -236,6 +245,7 @@ internal sealed partial class AccessRoutes
             if (!double.IsFinite(ways[i]) || ways[i] <= 0)
                 throw new InvalidOperationException("Unsupported shortest path count or zero-time road.");
         }
+        timing.Next("access and travel times");
         var best=workspace.Best;
         for (int h = 0; h < best.Length; h++)
         {
@@ -269,10 +279,13 @@ internal sealed partial class AccessRoutes
         }
         if (_packed!=null)
         {
+            timing.Next("pack routes");
             _packed.Save(destination,order,reachable);
+            timing.Next("direct trees");
             if (direct!=null) _direct![destination]=direct.Finish(order.AsSpan(0,reachable));
             return;
         }
+        timing.Next("store route shares");
         order=order.AsSpan(0,reachable).ToArray();
         for (int i = 1; i < offset!.Length; i++) offset[i] += offset[i-1];
         var edge = new int[offset[^1]];
@@ -400,11 +413,28 @@ internal sealed partial class AccessRoutes
         a.ShopBack += b.ShopBack * fraction;
     }
 
+    // Both price and grant sweeps depend on every tied successor and its
+    // actual signal phase. Nodes are visited downstream first, so Changed
+    // always refers to this destination's current sweep.
+    private bool Affected(int i,int[] offset,int[] edges,bool[] gates,bool[] changed)
+    {
+        for (int p=offset[i];p<offset[i+1];p++)
+        {
+            int l=edges[p], next=Graph.Links[l].To;
+            if (gates[l] || changed[next]) return true;
+            if (_turnGate[l] is { } phases)
+                for (int q=offset[next];q<offset[next+1];q++)
+                    if (gates[phases[_turnSlot[edges[q]]]]) return true;
+        }
+        return false;
+    }
+
     // A shop visit uses both directions. The estimator splits demand over
     // equal shortest paths, so the common OD grant must fit every used suffix.
     internal void ShoppingGrants(double[] grants,(int Destination,double Visits)[][] trips,
-        double[][] ratios,CancellationToken token)
+        double[][] ratios,CancellationToken token,RouteChanges.Track<double,int>? changes=null)
     {
+        changes?.Begin(this,grants);
         var incoming=new List<(int Home,int Slot)>?[_policies.Length];
         for (int h=0;h<trips.Length;h++)
         for (int k=0;k<trips[h].Length;k++)
@@ -420,8 +450,18 @@ internal sealed partial class AccessRoutes
             token.ThrowIfCancellationRequested();
             if (incoming[d]==null && trips[d].Length==0) continue;
             var (order,offset,edges,_) = read(d);
+            bool valid=false;
+            var previous=changes?.Read(d,_nodes,out valid,order.Length);
+            int reused=0;
             foreach (int i in order)
             {
+                if (valid && (!changes!.Any || !Affected(i,offset,edges,changes.Gate,changes.Changed)))
+                {
+                    room[i]=previous![i];
+                    changes.Changed[i]=false;
+                    reused++;
+                    continue;
+                }
                 double share=1;
                 for (int p=offset[i];p<offset[i+1];p++)
                 {
@@ -432,7 +472,13 @@ internal sealed partial class AccessRoutes
                             share=Math.Min(share,grants[gates[_turnSlot[edges[q]]]]);
                 }
                 room[i]=share;
+                if (previous!=null)
+                {
+                    changes!.Changed[i]=previous[i]!=share;
+                    previous[i]=share;
+                }
             }
+            if (previous!=null) changes!.Store(d,reused);
             double Grant(int origin)
             {
                 int row=_nodes+origin;
@@ -446,6 +492,7 @@ internal sealed partial class AccessRoutes
             for (int k=0;k<trips[d].Length;k++)
                 ratios[d][k]=Math.Min(ratios[d][k],Grant(trips[d][k].Destination));
         }
+        changes?.Report();
     }
 
     // Preserve the free-flow lower bounds for departure screening and route reuse.
@@ -479,8 +526,10 @@ internal sealed partial class AccessRoutes
     // Opposite sweep to the flow assignment. Average over all legal shortest
     // paths including empty OD pairs. Retain the incoming link for turn costs.
     public (TravelTable Out, TravelTable Back) Costs(WorkAccess free, GateDelay[] delays, CancellationToken token,
-        CongestionPrices? prices = null,bool shopping=false)
+        CongestionPrices? prices = null,bool shopping=false,RouteChanges.Track<GateDelay,int>? changes=null)
     {
+        if (changes!=null && prices!=null) throw new InvalidOperationException("Price penalties require a full sweep.");
+        changes?.Begin(this,delays);
         int n = _policies.Length;
         var (outTime,backTime)=InitialCosts(free,shopping,token);
         var sums = new GateDelay[_nodes];
@@ -492,8 +541,18 @@ internal sealed partial class AccessRoutes
         {
             token.ThrowIfCancellationRequested();
             var (order, offset, edge, share) = read(d);
+            bool valid=false;
+            var previous=changes?.Read(d,_nodes,out valid,order.Length);
+            int reused=0;
             foreach (int i in order)
             {
+                if (valid && (!changes!.Any || !Affected(i,offset,edge,changes.Gate,changes.Changed)))
+                {
+                    sums[i]=previous![i];
+                    changes.Changed[i]=false;
+                    reused++;
+                    continue;
+                }
                 GateDelay delay = default;
                 GateDelay charge = default;
                 for (int p = offset[i]; p < offset[i+1]; p++)
@@ -513,7 +572,13 @@ internal sealed partial class AccessRoutes
                 }
                 sums[i] = delay;
                 if (charges != null) charges[i] = charge;
+                if (previous!=null)
+                {
+                    changes!.Changed[i]=previous[i]!=delay;
+                    previous[i]=delay;
+                }
             }
+            if (previous!=null) changes!.Store(d,reused);
             for (int h = 0; h < n; h++)
             {
                 GateDelay delay = default;
@@ -532,6 +597,7 @@ internal sealed partial class AccessRoutes
                 }
             }
         }
+        changes?.Report();
         return (outTime, backTime);
     }
 }

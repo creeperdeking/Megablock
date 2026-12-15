@@ -20,13 +20,14 @@ internal sealed partial class TravelTable : IEnumerable<double[]>
     private readonly MemoryMappedViewAccessor? _view;
     private readonly bool _transpose;
     private readonly int _width;
+    private readonly long[]? _starts;
     private readonly Row[] _index;
     public int Length => _index.Length;
     internal Row this[int h] => _index[h];
 
     internal sealed class Row(TravelTable owner,int h)
     {
-        internal int Length => owner._rows != null && !owner._transpose ? owner._rows[h].Length : owner._width;
+        internal int Length => owner._rows != null && !owner._transpose ? owner._rows[h].Length : owner.Width(h);
         internal double this[int j]
         {
             get => owner._transpose ? owner.Read(j,h) : owner.Read(h,j);
@@ -42,6 +43,13 @@ internal sealed partial class TravelTable : IEnumerable<double[]>
             for (int j=0;j<result.Length;j++) result[j]=this[j];
             return result;
         }
+        internal void Store(double[] buffer)
+        {
+            if (owner._transpose) throw new InvalidOperationException("Expected a stored row.");
+            if (Length==0) return;
+            if (owner._rows!=null) Array.Copy(buffer,owner._rows[h],Length);
+            else owner._view!.WriteArray(owner.Position(h,0),buffer,0,Length);
+        }
     }
 
     private double Read(int h,int j) => _rows!=null ? _rows[h][j] : _view!.ReadDouble(Position(h,j));
@@ -52,12 +60,14 @@ internal sealed partial class TravelTable : IEnumerable<double[]>
     }
     private long Position(int h,int j)
     {
-        if ((uint)h>=Length || (uint)j>=_width) throw new IndexOutOfRangeException();
-        return ((long)h*_width+j)*sizeof(double);
+        if ((uint)h>=Length || (uint)j>=Width(h)) throw new IndexOutOfRangeException();
+        return ((_starts==null ? (long)h*_width : _starts[h])+j)*sizeof(double);
     }
+    private int Width(int h) => _starts==null ? _width : (int)(_starts[h+1]-_starts[h]);
 
-    private TravelTable(int n,double[][]? rows,MemoryMappedViewAccessor? view,bool transpose,int width)
+    private TravelTable(int n,double[][]? rows,MemoryMappedViewAccessor? view,bool transpose,int width,long[]? starts=null)
     {
+        _starts=starts;
         _width=width;
         _rows=rows;
         _view=view;
@@ -67,6 +77,21 @@ internal sealed partial class TravelTable : IEnumerable<double[]>
     }
 
     internal static TravelTable Create(int n,bool mapped=false) => Rectangular(n,n,mapped || Large(n));
+
+    // Only expose individual rows. Matrix operations (transpose, stripes,
+    // square copies) do not apply to a packed work buffer.
+    internal static Row[] WorkRows(int height,int width,int stride,bool mapped,WorkPairs.Columns[]? index)
+    {
+        if (index==null) return Rectangular(height,checked(width*stride),mapped)._index;
+        var starts=new long[height+1];
+        for (int i=0;i<height;i++) starts[i+1]=starts[i]+checked(index[i].Count*stride);
+        if (!mapped || starts[^1]==0)
+        {
+            TravelTable managed=index.Select(row=>new double[checked(row.Count*stride)]).ToArray();
+            return managed._index;
+        }
+        return new TravelTable(height,null,Map(checked(8L*starts[^1])),false,0,starts)._index;
+    }
 
     internal static TravelTable Rectangular(int n,int width,bool mapped)
     {
@@ -154,8 +179,7 @@ internal sealed partial class TravelTable : IEnumerable<double[]>
             for (int j=0;j<_width;j++) this[h][j]=row[j];
             return;
         }
-        if (_rows!=null) Array.Copy(row,_rows[h],_width);
-        else _view!.WriteArray(Position(h,0),row,0,_width);
+        this[h].Store(row);
     }
 
     internal TravelTable Transpose()

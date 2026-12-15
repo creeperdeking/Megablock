@@ -32,7 +32,7 @@ public class HomeChoiceTests
         var result=new EmploymentFeedback(plan,new("",[]),[],false,false,0) { Departures=new WorkerDeparture[n] };
         var floor=Enumerable.Repeat<HomeMix?>(new HomeMix(3200,0,0),n).ToArray();
         floor[^1]=new HomeMix(100*area,0,0);
-        return CensusReport.Project(result,stocks.Select((s,i)=>new Placement("p",i,0){Stock=s}).ToArray(),
+        return CensusReport.Project(result,stocks,
             2022,default,evolve:true,usableFloor:floor,responsive:responsive,
             policy:responsive ? HousingPolicy.Subdivide : HousingPolicy.Legacy);
     }

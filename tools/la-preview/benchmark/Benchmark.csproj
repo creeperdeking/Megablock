@@ -8,9 +8,11 @@
     <NuGetAudit>false</NuGetAudit>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="Program.cs;ShoppingBenchmark.cs" />
-    <Compile Include="../../../src/Model/**/*.cs" Exclude="../../../src/Model/CorridorBudget.cs;../../../src/Model/EmploymentFeedback.cs;../../../src/Model/AccessRoutes.cs;../../../src/Model/TrafficGraph.cs;../../../src/Model/FractionalHiring.cs;../../../src/Model/TrafficDemand.cs" />
+    <Compile Include="Program.cs;ShoppingBenchmark.cs;CandidateBenchmark.cs;ContractStudy.cs;LabourGridStudy.cs;EmploymentDistricts.cs;DetourStudy.cs;TransferStudy.cs" />
+    <Compile Include="../../../src/Model/**/*.cs" />
+    <Compile Include="ShoppingReach.cs" />
+    <Compile Include="CombinedStudy.cs;QuadtreeStudy.cs" />
+    <Compile Include="AreaWork*.cs" />
     <Compile Include="../../../src/Io/**/*.cs" />
-    <Compile Include="../out/benchmark/CorridorBudget.cs;../out/benchmark/EmploymentFeedback.cs;../out/benchmark/AccessRoutes.cs;../out/benchmark/TrafficGraph.cs;../out/benchmark/FractionalHiring.cs;../out/benchmark/TrafficDemand.cs" />
   </ItemGroup>
 </Project>

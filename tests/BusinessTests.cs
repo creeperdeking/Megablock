@@ -36,7 +36,7 @@ public class BusinessTests
         var market=new Market(start,stocks,shops,shops,default,businessDynamics:true);
         var plan=new WorkAccess(parcels,settings,go,ret,feedback:true,market:market);
         var result=new EmploymentFeedback(plan,new("",[]),[],false,false,0) { Departures=new WorkerDeparture[n] };
-        return CensusReport.Project(result,stocks.Select((s,i)=>new Placement("p",i,0){Stock=s}).ToArray(),
+        return CensusReport.Project(result,stocks,
             2022,default,evolve:true,businessDecisions:decisions);
     }
 

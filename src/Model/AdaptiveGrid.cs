@@ -3,8 +3,10 @@ namespace Megablock;
 /// <summary>Indices refer to the unchanged placement list. A quarter has one parent.</summary>
 public sealed record SimulationArea(int X,int Y,int Side,int[] Members,int Quarter,ParcelGate Gate);
 
-internal sealed class AdaptiveGrid
+internal sealed partial class AdaptiveGrid : IMemberAccess
 {
+    static partial void StudyWidth(ref int blocks);
+    partial void StudyGate(int size,int[] members,double[] distance,PriorityQueue<int,double> queue,ref ParcelGate? gate);
     internal const int Side=SimConstants.BlockCells, Half=Side/2, Threshold=10200, LocalLimit=3200;
     internal const double LocalSeconds=600;
     internal readonly SimulationArea[] Areas;
@@ -20,14 +22,20 @@ internal sealed class AdaptiveGrid
         _first=new int[sites.Length];
         var detail=new List<TrafficParcel>();
         var streets=new List<PerimeterRoad>(roads);
+        var separate=new List<int>();
         var tiles=new Dictionary<(int,int),int>();
         double Activity(int i) => sites[i].Population+sites[i].Jobs;
         for (int i=0;i<sites.Length;i++)
         {
             var p=sites[i] with {Parking=null};
-            if (p.Width!=Side || p.Height!=Side || p.X%Side!=0 || p.Y%Side!=0 ||
-                !tiles.TryAdd((p.X,p.Y),i))
-                throw new InvalidOperationException("Adaptive preview requires aligned 1×1 blocks.");
+            if (p.Width!=Side || p.Height!=Side || p.X%Side!=0 || p.Y%Side!=0)
+            {
+                _first[i]=detail.Count;
+                separate.Add(i);
+                detail.Add(p);
+                continue;
+            }
+            if (!tiles.TryAdd((p.X,p.Y),i)) throw new InvalidOperationException("Duplicate block.");
             _first[i]=detail.Count;
             if (Activity(i)<=Threshold) { detail.Add(p); continue; }
             streets.Add(new(true,p.X+Half,p.Y,p.Y+Side,1));
@@ -43,16 +51,28 @@ internal sealed class AdaptiveGrid
         var queue=new PriorityQueue<int,double>();
         var areas=new List<SimulationArea>();
         const double access=ParkingPlan.CirculationSeconds;
-        ParcelGate? Merge(int[] members)
+        int blocks=0;
+        StudyWidth(ref blocks);
+        ParcelGate? Merge(int size,int[] members)
         {
             int n=members.Length;
-            if (n<2 || members.Any(i=>Math.Max(sites[i].Population,sites[i].Jobs)>LocalLimit)
-                || members.Sum(Activity)>=Threshold) return null;
+            if (n<2 || blocks==0 && (members.Any(i=>Math.Max(sites[i].Population,sites[i].Jobs)>LocalLimit)
+                || members.Sum(Activity)>=Threshold)) return null;
             // One stock has one housing completion ratio. Avoid changing
             // the built inventory by size when adjacent ratios disagree.
-            if (stocks!=null && members.Any(i=>stocks[i].Division!=default)) return null;
+            // Keep a second vacancy observation tied to its actual building.
+            // A pooled inventory also cannot mix measured and unknown dwelling counts.
+            if (stocks!=null && members.Any(i=>stocks[i].Division!=default || stocks[i].PendingRemovalCapacity>0)) return null;
+            if (stocks!=null && members.Where(i=>stocks[i].ZonedResidents>0)
+                .Select(i=>stocks[i].ZonedHomes.HasValue).Distinct().Skip(1).Any()) return null;
             if (stocks!=null && members.Select(i=>stocks[i]).Where(s=>s.ZonedResidents>0)
                 .Select(s=>s.BuiltResidents/s.ZonedResidents).Distinct().Skip(1).Any()) return null;
+            if (blocks>0)
+            {
+                ParcelGate? pooled=null;
+                StudyGate(size,members,distance,queue,ref pooled);
+                return pooled;
+            }
             double total=members.Sum(Activity);
             double Weight(int i) => total>0 ? Activity(members[i])/total : 1d/n;
             double inside=0;
@@ -89,7 +109,7 @@ internal sealed class AdaptiveGrid
             int[] members=cells.ToArray();
             if (size>Side)
             {
-                if (Merge(members) is { } gate) areas.Add(new(x,y,size,members,-1,gate));
+                if (Merge(size,members) is { } gate) areas.Add(new(x,y,size,members,-1,gate));
                 else for (int q=0;q<4;q++) Visit(x+q%2*(size/2),y+q/2*(size/2),size/2);
                 return;
             }
@@ -100,9 +120,16 @@ internal sealed class AdaptiveGrid
                 areas.Add(new(x+q%2*Half,y+q/2*Half,Half,members,q,
                     new(_detail.Gates[k+q].AccessNodes,access/2,access/2)));
         }
-        static int Root(int x) => (int)Math.Floor(x/(4d*Side))*4*Side;
+        int span=(blocks>0 ? blocks : 4)*Side;
+        int Root(int x) => (int)Math.Floor((double)x/span)*span;
         foreach (var root in tiles.Keys.Select(k=>(X:Root(k.Item1),Y:Root(k.Item2))).Distinct()
-                     .OrderBy(k=>k.Y).ThenBy(k=>k.X)) Visit(root.X,root.Y,4*Side);
+                     .OrderBy(k=>k.Y).ThenBy(k=>k.X)) Visit(root.X,root.Y,span);
+        // Rectangular and off-grid placements remain independent on the same road graph.
+        foreach (int i in separate)
+        {
+            var p=sites[i];
+            areas.Add(new(p.X,p.Y,p.Width,[i],-1,_detail.Gates[_first[i]]));
+        }
         Areas=areas.ToArray();
         Graph=_detail.WithGates(Areas.Select(a=>a.Gate).ToArray());
         // Retain original gates for checking any proposed forced departures.
@@ -115,7 +142,7 @@ internal sealed class AdaptiveGrid
 
     // Only called for a potential exclusion. If even one member can
     // reach a compatible job, retain that tier throughout the area.
-    internal (int Possible,int Path) CheckExit(int h,int lowest,CancellationToken token)
+    public (int Possible,int Path) CheckExit(int h,int lowest,CancellationToken token)
     {
         int possible=Levels.Count,path=Levels.Count;
         var area=Areas[h];

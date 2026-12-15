@@ -269,6 +269,10 @@ public sealed record TurnSummary(int Year, bool Settled, bool Warm, FeedbackRoun
     public BehaviourReport? Behaviour { get; init; }
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public SimulationRecord? Parameters { get; init; }
+    // Complete market reports for non-identity areas. Original placements keep
+    // their own physical stocks and a bounded share of the employment totals.
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<Guid,BlockEmployment>? AreaHistory { get; init; }
 }
 
 /// <summary>Identifies one immutable transition in this map's history.</summary>
@@ -299,6 +303,7 @@ public sealed partial class TurnSnapshot
     private readonly CityDocument _owner;
     private readonly int _year;
     private readonly Placement[] _placements;
+    private readonly BlockStock[] _stocks;
     private readonly TrafficParcel[] _parcels;
     private readonly TrafficParcel[] _planning;
     private readonly ParkingSupply[]? _parking;
@@ -312,6 +317,7 @@ public sealed partial class TurnSnapshot
     private readonly TrafficSettings _settings;
     private readonly TravelExpectations? _previous;
     private readonly BehaviourReport? _priorReport;
+    private readonly Dictionary<Guid,BlockEmployment>? _areaHistory;
     private readonly TrafficStamp _stamp;
     private readonly HighwayPlan? _highways;
     private readonly PerimeterRoad[] _perimeterRoads;
@@ -323,10 +329,12 @@ public sealed partial class TurnSnapshot
         HousingPolicy housing=HousingPolicy.Equity,bool businessDecisions=true,bool shoppingFeedback=true,
         bool pauseDemography=PauseDemography)
     {
+        using var stage=SimulationProfile.Stage("snapshot");
         city.Reconcile(library);
         _owner = city;
         _year = city.Year;
         _placements = city.Placements.ToArray();
+        _stocks = _placements.Select(p=>p.Stock!).ToArray();
         _parcels = TrafficDemand.CaptureParcels(city, library);
         if (_parcels.Length != _placements.Length) throw new InvalidOperationException("Missing block design.");
         _planning = PlanningSites(city,_parcels);
@@ -350,6 +358,7 @@ public sealed partial class TurnSnapshot
         _evolving = new(()=>ProjectAges(freezeNaturalChange));
         _previous = city.Expectations;
         _priorReport = city.LastTurn?.Behaviour;
+        _areaHistory = city.LastTurn?.AreaHistory;
         _stamp = TrafficStamp.Capture(city, library, _settings);
     }
 
@@ -374,6 +383,7 @@ public sealed partial class TurnSnapshot
     // Project the calendar before matching. Keep the GP-071 control separate.
     private (TrafficParcel[],PopulationProfile?[],VitalChange[]) ProjectAges(bool freezeNaturalChange)
     {
+        using var stage=SimulationProfile.Stage("opening population and parking");
         var sites=(TrafficParcel[])_planning.Clone();
         var ages=new PopulationProfile?[sites.Length];
         var events=new VitalChange[sites.Length];
@@ -422,21 +432,11 @@ public sealed partial class TurnSnapshot
         bool fractional, bool shadowPricing, NetworkMode networkMode, bool evolve)
     {
         token.ThrowIfCancellationRequested();
-        var monitor=evolve && fractional && networkMode==NetworkMode.Spillback
-            ? new EconomicMonitor(_placements,checked(_year+2),_usableFloor,_evolving.Value.Events,_rentResponsive,_housing) : null;
-        var result = EmploymentFeedback.RunCore(monitor,evolve ? _evolving.Value.Sites : _planning, _settings, _previous, cache, token, cityTurn:true,
-            stocks:_placements.Select(p => p.Stock!).ToArray(),fractional:fractional,shadowPricing:shadowPricing,
-            networkMode:networkMode, ages:evolve ? _evolving.Value.Ages : null, highways:_highways,
-            shoppingFeedback:evolve && _shoppingFeedback, perimeterRoads:_perimeterRoads);
-        if (evolve) result=result with { VitalChanges=_evolving.Value.Events,DemographyPaused=_pauseDemography };
-        result=CensusReport.Project(result,_placements,checked(_year+2),token,evolve,_usableFloor,_parking,
-            sharedLiving:_sharedLiving,responsive:_rentResponsive,policy:_housing,businessDecisions:_businessDecisions);
-        return result with
-        {
-            Behaviour=result.Behaviour?.After(_priorReport),
-            Parameters=SimulationRecord.Capture(_settings,_housing,_sharedLiving,_rentResponsive,
-                _businessDecisions,evolve,result)
-        };
+        var clock=EmploymentFeedback.BeginGrid();
+        var input=SimulationGrid.Regular(_stocks,evolve ? _evolving.Value.Sites : _planning,
+            evolve ? _evolving.Value.Ages : null,evolve ? _evolving.Value.Events : null,_usableFloor,_parking,
+            _settings,_highways,_perimeterRoads);
+        return Execute(input,cache,token,fractional,shadowPricing,networkMode,clock);
     }
 
     // GP-039 supplies shopping floor without a retail labour market.
@@ -454,19 +454,41 @@ public sealed partial class TurnSnapshot
     // Validate the entire transition before writing a checkpoint or mutating the editor.
     internal TurnOutcome? Prepare(EditorSession session, EmploymentFeedback result)
     {
-        if (result.Areas!=null || !Current(session.City, session.Library) ||
-            (result.OriginalSites != _parcels && result.OriginalSites != _planning &&
+        if (result.ArchivedBlocks!=null || !Current(session.City,session.Library)) return null;
+        var grid=result.Projection;
+        if (result.Areas!=null)
+        {
+            if (grid==null || grid.Owner!=this || grid.Areas!=result.Areas ||
+                grid.Sites!=result.OriginalSites || result.Growth==null) return null;
+        }
+        else if (grid!=null || (result.OriginalSites != _parcels && result.OriginalSites != _planning &&
                 (!_evolving.IsValueCreated || result.OriginalSites!=_evolving.Value.Sites))) return null;
-        int year = checked(_year + 2);
+        int year=checked(_year+2);
+        var a=result.Plan;
+        var closed=CloseStocks(result,grid?.Stocks ?? _stocks,year);
+        Dictionary<Guid,BlockEmployment>? history=null;
+        if (grid!=null) closed=RestorePlacements(grid,closed,out history);
+        var next=_placements.Select((p,i)=>p with { Stock=closed[i] }).ToArray();
+        var c = a.Congestion!;
+        var summary = new TurnSummary(year, result.Settled, result.Warm, result.Rounds, c.Outstanding,
+            c.ResidualOffers, c.Deferred, result.Review?.UnmetShopping ?? c.UnmetShopping, c.SpillbackRisks,
+            new WorkerDeparture(result.Departures.Sum(d => d.TooFar),result.Departures.Sum(d => d.NoReturnPath))
+                { Children=result.Departures.Sum(d=>d.Children) },result.Review,
+            result.Fractional,result.ShadowPricing,result.NetworkMode,result.Growth?.Total)
+            { Behaviour=result.Behaviour, Parameters=result.Parameters, AreaHistory=history };
+        return new TurnOutcome(next, result.Expectations, summary);
+    }
+
+    private BlockStock[] CloseStocks(EmploymentFeedback result,BlockStock[] opening,int year)
+    {
         var a = result.Plan;
         var m = a.Limited;
-        var next = new Placement[_placements.Length];
+        var next = new BlockStock[opening.Length];
         for (int i = 0; i < next.Length; i++)
         {
             var exit = result.Departures[i];
             var site = a.Parcels[i];
-            var p = _placements[i];
-            var stock = p.Stock!;
+            var stock = opening[i];
             double natural=result.Growth?.Changes[i].Vital.Net ?? 0;
             if (Math.Abs(site.Population+exit.People-stock.Residents-natural)>1e-7)
                 throw new InvalidOperationException("Population does not balance.");
@@ -485,15 +507,8 @@ public sealed partial class TurnSnapshot
             stock = stock with { Population=result.Population?[i], PendingRemovalCapacity=0, RetirementWait=default, BusinessWait=default };
             if (result.Growth is { } development) stock = development.Apply(i,stock);
             else stock=stock with { Division=stock.Division.AtShare(1) };
-            next[i] = p with { Stock = stock with { Last = last } };
+            next[i] = stock with { Last = last };
         }
-        var c = a.Congestion!;
-        var summary = new TurnSummary(year, result.Settled, result.Warm, result.Rounds, c.Outstanding,
-            c.ResidualOffers, c.Deferred, result.Review?.UnmetShopping ?? c.UnmetShopping, c.SpillbackRisks,
-            new WorkerDeparture(result.Departures.Sum(d => d.TooFar),result.Departures.Sum(d => d.NoReturnPath))
-                { Children=result.Departures.Sum(d=>d.Children) },result.Review,
-            result.Fractional,result.ShadowPricing,result.NetworkMode,result.Growth?.Total)
-            { Behaviour=result.Behaviour, Parameters=result.Parameters };
-        return new TurnOutcome(next, result.Expectations, summary);
+        return next;
     }
 }

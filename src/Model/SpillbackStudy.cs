@@ -9,11 +9,28 @@ namespace Megablock;
 /// </summary>
 internal sealed partial class SpillbackStudy
 {
-    // Test-only observers. Calls are omitted from game builds.
+    // Test and benchmark hooks. Calls are omitted from game builds.
+    static partial void SupplySwitch(ref int sweeps);
+    static partial void SupplyScratch(ref List<int>? touched);
+    partial void CompileSections(AccessRoutes routes, CancellationToken token);
+    partial void ProjectSections();
+    partial void ExpandSections();
+    partial void TraceSupplySearch();
+    partial void TraceReconciliation(bool start);
     static partial void Checkpoint(string stage);
     static partial void Frontier(bool storage,int count,int sweep);
     partial void CheckSkipped(int road,int mask);
     partial void SampleCuts(bool storage,int sweep,bool finished);
+    partial void TraceStart(AccessRoutes routes, AccessRoutes.Demand demand);
+    partial void TraceEnd(Pressure[] resources);
+    partial void TraceBin(int bin);
+    partial void TraceLimit(int road,double total);
+    partial void TraceShortage(int road,int kind,double amount);
+    partial void TraceForward(ref Flow flow,double cut);
+    partial void TraceReschedule(int road);
+    partial void TraceBlock(int slot,double cut);
+    partial void TracePath(int road,bool storage);
+    partial void TraceCommit(int bin);
 
     private const int Classes = 4;
     private const int PerHour = TrafficSettings.StepsPerHour;
@@ -179,6 +196,8 @@ internal sealed partial class SpillbackStudy
     {
         Checkpoint("aggregate and signals");
         var result = new SpillbackStudy(routes, demand, finite, timing);
+        result.CompileSections(routes,token);
+        result.TraceStart(routes,demand);
         Checkpoint("spillback setup");
         double[] previous = new double[Classes], weights = new double[Classes];
         for (int bin = 0; bin < TrafficSettings.Steps; bin++)
@@ -234,6 +253,7 @@ internal sealed partial class SpillbackStudy
             });
             for (int g = routes.Links; g < routes.Gates; g++) result.Delays[g] = resources[g].Delay;
         }
+        result.TraceEnd(resources);
         return result;
     }
 
@@ -295,6 +315,7 @@ internal sealed partial class SpillbackStudy
             if (s.Out<=s.Queue+s.In+SupplyEpsilon) continue;
             var outgoing=_flows.AsSpan(_firstByClass[index],_firstByClass[index+1]-_firstByClass[index]);
             double shortage=s.Out-s.Queue-s.In;
+            TraceShortage(l,k,shortage);
             // Spend downstream slack first, then the local exit (always
             // appended last). Preserve the original ratio and rounding.
             foreach (ref var m in outgoing)
@@ -322,6 +343,7 @@ internal sealed partial class SpillbackStudy
                 {
                     if (m.Grant==0) continue;
                     CutSupply(ref m,ref s,k,fraction);
+                    TraceReschedule(m.To);
                     Schedule(m.To);
                 }
             }
@@ -334,6 +356,7 @@ internal sealed partial class SpillbackStudy
     {
         double cut=m.Grant*fraction;
         if (cut<=0) return;
+        TraceForward(ref m,cut);
         m.Grant-=cut;
         source.Out-=cut;
         if (m.To<0) return;
@@ -371,6 +394,7 @@ internal sealed partial class SpillbackStudy
             ref var m = ref _moves[i];
             double denied = share * extra[m.Kind];
             if (_flows[m.Slot].Grant == 0 || denied == 0) continue;
+            TraceBlock(m.Slot,_flows[m.Slot].Grant*denied);
             if (m.From >= 0) road.BlockedAttempts += _flows[m.Slot].Grant * denied;
             Reduce(ref m, denied);
             Schedule(m.From);
@@ -384,6 +408,9 @@ internal sealed partial class SpillbackStudy
     private void FinishSupply(CancellationToken token)
     {
         var parent = new int[Roads.Length];
+        List<int>? touched = null;
+        SupplyScratch(ref touched);
+        if (touched!=null) Array.Fill(parent,-1);
         var search = new Queue<int>();
         foreach (int start in _active)
         for (int k = 0; k < Classes; k++)
@@ -393,7 +420,16 @@ internal sealed partial class SpillbackStudy
             {
                 token.ThrowIfCancellationRequested();
                 if (pass == MaxSweeps) throw new InvalidOperationException("Supply path limit reached.");
-                Array.Fill(parent, -1);
+                TraceSupplySearch();
+                if (touched==null) Array.Fill(parent, -1);
+                else
+                {
+                    // Reset every discovery, even the spare endpoint and
+                    // nodes still in the queue when the search stopped.
+                    foreach (int road in touched) parent[road]=-1;
+                    touched.Clear();
+                    touched.Add(start);
+                }
                 parent[start] = -2;
                 search.Clear();
                 search.Enqueue(start);
@@ -401,6 +437,7 @@ internal sealed partial class SpillbackStudy
                 double amount = source.Out - source.Queue - source.In;
                 while (tail < 0 && search.TryDequeue(out int l))
                 {
+                    TracePath(l,false);
                     foreach (int i in Roads[l].Outgoing)
                     {
                         ref var m = ref _moves[i];
@@ -408,6 +445,7 @@ internal sealed partial class SpillbackStudy
                         if (m.To < 0) { tail = i; break; }
                         if (parent[m.To] != -1) continue;
                         parent[m.To] = i;
+                        touched?.Add(m.To);
                         ref var target = ref _state[m.To * Classes + k];
                         double spare = target.Queue + target.In - target.Out;
                         if (spare > 0)
@@ -474,6 +512,7 @@ internal sealed partial class SpillbackStudy
                 double amount=Excess(start);
                 while (first<0 && search.TryDequeue(out int l))
                 {
+                    TracePath(l,true);
                     foreach (int i in Roads[l].Incoming)
                     {
                         if (Available(i)<=SupplyEpsilon) continue;
@@ -509,21 +548,44 @@ internal sealed partial class SpillbackStudy
         _count=0;
     }
 
+    // A later path can cross a previously balanced road. Subtracting its
+    // grant from both ends can round differently if the two totals differ.
+    // Revisit the actual grants before commit, keeping both original limits.
+    private void RecheckPaths(bool storage,CancellationToken token)
+    {
+        for (int pass=0;_state.Any(s=>s.Out>s.Queue+s.In+SupplyEpsilon);pass++)
+        {
+            token.ThrowIfCancellationRequested();
+            if (pass==MaxSweeps)
+                throw new InvalidOperationException($"Supply reconciliation incomplete. Gap {_state.Max(s=>s.Out-(s.Queue+s.In))}.");
+            SimulationProfile.Count("supply path rechecks");
+            FinishSupply(token);
+            if (storage && _active.Any(l=>Excess(l)>Epsilon)) FinishStorage(token);
+        }
+    }
+
     private int Solve(bool storage, CancellationToken token)
     {
+        int limit = MaxSweeps;
+        // Only the forward proportional sweeps can hand off earlier.
+        // Storage, path search and rounding rechecks keep their full limits.
+        if (!storage) SupplySwitch(ref limit);
+        if (!storage) ProjectSections();
         int sweep = 0;
         for (; _count > 0; sweep++)
         {
             SampleCuts(storage,sweep,false);
             token.ThrowIfCancellationRequested();
-            if (sweep == MaxSweeps)
+            if (sweep == limit)
             {
+                if (!storage) ExpandSections();
                 Checkpoint(storage ? "storage" : "supply");
+                if (!storage) TraceReconciliation(true);
                 if (storage) FinishStorage(token);
                 else FinishSupply(token);
                 Checkpoint(storage ? "storage paths" : "supply paths");
-                if (_state.Any(s => s.Out > s.Queue + s.In + SupplyEpsilon))
-                    throw new InvalidOperationException($"Supply reconciliation incomplete. Gap {_state.Max(s=>s.Out-s.In-s.Queue)}.");
+                RecheckPaths(storage,token);
+                if (!storage) TraceReconciliation(false);
                 break;
             }
             (_front, _next) = (_next, _front);
@@ -537,6 +599,7 @@ internal sealed partial class SpillbackStudy
                 else LimitSupply(_front[i]);
             }
         }
+        if (!storage) ExpandSections();
         SampleCuts(storage,sweep,true);
         return sweep;
     }
@@ -555,6 +618,8 @@ internal sealed partial class SpillbackStudy
     private void Step(AccessRoutes routes, double[] weights, int bin, bool replan, CancellationToken token,
         Pressure[] resources)
     {
+        using var stage=SimulationProfile.Stage("prepare spillback bin");
+        TraceBin(bin);
         Checkpoint("commit bin");
         Array.Clear(_requests);
         foreach (ref var m in _moves.AsSpan())
@@ -581,14 +646,17 @@ internal sealed partial class SpillbackStudy
         {
             double total = 0;
             for (int k = 0; k < Classes; k++) total += _state[l * Classes + k].Out;
+            TraceLimit(l,total);
             if (total > Roads[l].Capacity)
                 foreach (int i in Roads[l].Outgoing) Reduce(ref _moves[i], 1 - Roads[l].Capacity / total);
             _changed[l]=(1<<Classes)-1;
             Schedule(l);
         }
         Checkpoint("prepare bin");
+        stage.Next("spillback supply");
         SupplySweeps = Math.Max(SupplySweeps, Solve(false, token));
         Checkpoint("supply");
+        stage.Next("spillback storage");
         if (_finite)
         {
             // Complete the forward pass before restricting entry. Otherwise
@@ -600,6 +668,8 @@ internal sealed partial class SpillbackStudy
         }
 
         Checkpoint("storage");
+        stage.Next("commit spillback bin");
+        TraceCommit(bin);
         // Commit once, after all bounds hold. Only held entries and road
         // queues contribute exposure. Unpaid downstream requests do not.
         Array.Clear(_served);

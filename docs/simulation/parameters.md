@@ -1,4 +1,4 @@
-# Turn parameters · 1.7.0
+# Turn parameters · 1.9.0
 
 See the [assumptions guide](assumptions.md) for units, confidence and evidence. Skill vectors run from unskilled to very high. Traffic defaults can be overridden by the city.
 
@@ -105,6 +105,9 @@ See the [assumptions guide](assumptions.md) for units, confidence and evidence. 
 
 | Parameter | Value | Unit | Class | Role |
 | --- | ---: | --- | --- | --- |
+| BidSpreadSeconds | 300 | s | Numerical | Maximum daily commute spread within a pooled bid |
+| ContractTarget | 64 | offers | Numerical | Gravity sample target per home and skill before reopening remaining vacancies |
+| DistrictTarget | 1500 | districts | Numerical | Target workplace districts for pooled completion bids |
 | FullResponseSeconds | 60 | s | Numerical | Full route and hiring response up to this directional delay error |
 | MinimumResponse | 0.005 | fraction | Numerical | Minimum response to a shared delay shock |
 | ReservationFloor | 0.85 | share | Rule | Lower end of uniform reservation pay up to the local skill wage |

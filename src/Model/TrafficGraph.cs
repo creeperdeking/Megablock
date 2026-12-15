@@ -32,6 +32,7 @@ public readonly record struct TrafficParcel(
     }
 
     // Sparse merged areas have holes. Only member squares count as land.
+    [System.Text.Json.Serialization.JsonInclude, System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     internal (int X,int Y)[]? Footprint { get; init; }
     internal IEnumerable<TrafficParcel> Pieces()
     {
@@ -232,6 +233,7 @@ public sealed class BoulevardGraph
     internal static BoulevardGraph FromParcels(IReadOnlyList<TrafficParcel> parcels, TrafficSettings settings,
         HighwayPlan? highways, IReadOnlyList<PerimeterRoad>? perimeterRoads = null)
     {
+        using var stage=SimulationProfile.Stage("perimeter segments");
         var speed = settings.BoulevardSpeedKmh > 0 ? settings.BoulevardSpeedKmh / 3.6 : P.Traffic.BoulevardSpeedKmh / 3.6;
         var connector = Math.Max(0d, settings.AccessSeconds);
         var intrablock = settings.IntrablockSeconds > 0 ? settings.IntrablockSeconds : 120d;
@@ -239,6 +241,7 @@ public sealed class BoulevardGraph
         var segments = PerimeterRoad.Edges(parcels, perimeterRoads, checkInteriors: true)
             .ConvertAll(r => r.Vertical ? new Segment(r.At, r.Start, r.At, r.End, r.Lanes)
                 : new Segment(r.Start, r.At, r.End, r.At, r.Lanes));
+        stage.Next("split access and exit points");
         var accesses = new List<(int Parcel, double X, double Y)>();
         for (var index = 0; index < parcels.Count; index++)
         {
@@ -258,8 +261,10 @@ public sealed class BoulevardGraph
             foreach (var exit in highways.Exits)
                 Split(segments,exit.X,exit.Y);
 
+        stage.Next("connect surface roads");
         if (highways is { SurfaceRoads.Length: >0 })
             ConnectSurfaceRoads(segments,highways);
+        stage.Next("build nodes and links");
 
         var nodes = new List<TrafficNode>();
         var indexOf = new Dictionary<(long X, long Y), int>();
@@ -295,6 +300,7 @@ public sealed class BoulevardGraph
         }
 
         highways?.Append(nodes,links,At);
+        stage.Next("build parcel gates");
 
         // Accesses were appended in parcel order, including gaps for
         // invalid parcels. Consume each once.
@@ -316,6 +322,7 @@ public sealed class BoulevardGraph
                 : new ParcelGate(nodesHere.ToArray(), connector, intrablock);
         }
 
+        stage.Next("road adjacency");
         return Finish(nodes, links, gates);
     }
 

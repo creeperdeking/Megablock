@@ -35,7 +35,7 @@ public sealed class TurnHistory
         SavedAssignment Free, SavedAssignment Priced,
         SavedCongestion Congestion, RetailPlan? Shops, RetailReach?[] Reach, double[]? ReservedShare,
         double[]? ReservedWait, GateDelay[]? HiringPrices, bool ReusedRoutes, double PreparationSeconds,
-        double GrowthSeconds, PopulationProfile?[]? ProjectedPopulation);
+        double GrowthSeconds, PopulationProfile?[]? ProjectedPopulation, SimulationArea[]? Areas=null);
 
     private string FileName(TurnLink link)
     {
@@ -122,7 +122,7 @@ public sealed class TurnHistory
         Write(zip, "planning.json", new Report(result.OriginalSites, a.Parcels, c.Graph,
             SavedAssignment.From(c.Free), SavedAssignment.From(a),
             c.Save(), a.Shops, reach, result.ReservedShare, result.ReservedWait, result.HiringPrices,
-            result.ReusedRoutes, result.PreparationSeconds, result.GrowthSeconds, result.Population));
+            result.ReusedRoutes, result.PreparationSeconds, result.GrowthSeconds, result.Population, result.Areas));
         // Preserve binary64 costs including infinity and NaN. Free returns
         // are exactly the transpose of the directed free-flow matrix.
         using var stream = Entry(zip, "seconds.bin");
@@ -191,6 +191,27 @@ public sealed class TurnHistory
             throw new InvalidDataException("Incomplete turn outcome.");
         token.ThrowIfCancellationRequested();
         var r = Read<Report>(zip, "planning.json");
+        var stocks=outcome.Placements.Select(p=>p.Stock ??
+            throw new InvalidDataException("Missing block stock.")).ToArray();
+        if (r.Areas is { } areas)
+        {
+            // Validate the partition separately from the travel matrices.
+            var mask=new int[n];
+            foreach (var a in areas)
+            {
+                if (a.Quarter is < -1 or > 3 || a.Members.Length is <1 or >16 ||
+                    (a.Quarter>=0 && a.Members.Length!=1))
+                    throw new InvalidDataException("Invalid area geometry.");
+                int bits=a.Quarter<0 ? 15 : 1<<a.Quarter;
+                foreach (int i in a.Members)
+                {
+                    if ((uint)i>=n || (mask[i]&bits)!=0) throw new InvalidDataException("Invalid area membership.");
+                    mask[i]|=bits;
+                }
+            }
+            if (mask.Any(x=>x!=15)) throw new InvalidDataException("Incomplete area coverage.");
+            n=areas.Length;
+        }
         if (r.Parcels.Length != n || r.Reach.Length != n || r.Graph.Gates.Length != n)
             throw new InvalidDataException("Incomplete planning report.");
         var settings = opening.Traffic;
@@ -215,8 +236,15 @@ public sealed class TurnHistory
         var back=outward.Transpose();
         var free = new WorkAccess(r.Free, r.Parcels, settings, graph, outward, back);
         var congestion = new CongestionEstimate(free, r.Congestion);
-        var blocks = outcome.Placements.Select(p => p.Stock?.Last ??
-            throw new InvalidDataException("Missing block results.")).ToArray();
+        var blocks=new BlockEmployment[n];
+        for (int i=0;i<n;i++)
+        {
+            var a=r.Areas?[i];
+            var last=a==null ? stocks[i].Last :
+                a.Quarter<0 && a.Members.Length==1 ? stocks[a.Members[0]].Last :
+                turn.AreaHistory?.GetValueOrDefault(SimulationGrid.AreaId(a,stocks));
+            blocks[i]=last ?? throw new InvalidDataException("Missing area results.");
+        }
         var economy = blocks.All(b => b.Economy != null) ? blocks.Select(b => b.Economy!).ToArray() : null;
         var plan = new WorkAccess(r.Priced, r.Parcels, settings, graph, Matrix(), Matrix(), congestion,
             economy, r.Shops, r.Reach, Matrix());
@@ -224,7 +252,7 @@ public sealed class TurnHistory
         return new EmploymentFeedback(plan, outcome.Expectations, turn.Rounds, turn.Warm, r.ReusedRoutes,
             r.PreparationSeconds)
         {
-            Parameters = turn.Parameters,
+            Areas = r.Areas, Parameters = turn.Parameters,
             ArchivedBlocks = outcome.Placements.Select(p => p.Stock!.Id).ToArray(),
             Census = blocks.Select(b => b.Census).ToArray(),
             Population = r.ProjectedPopulation,
