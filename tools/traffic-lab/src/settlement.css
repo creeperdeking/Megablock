@@ -1,0 +1,123 @@
+/* Keep the map between the inputs and the measured outcomes on a wide screen. */
+body:has(.settlement) {
+  --lab-side: clamp(246px, 21vw, 302px);
+  --width: min(calc(100% - 44px), calc(clamp(435px, 100svh - 347px, 836px) + 60px + 2 * (var(--lab-side) + var(--gutter))));
+}
+.settlement { grid-template-columns: var(--lab-side) minmax(0,1fr) var(--lab-side) }
+.settlement aside .panel { padding: clamp(15px,2.1vh,23px) clamp(14px,1.3vw,20px) }
+.settlement .toolbar { padding-inline: 12px }
+.settlement .tool { padding-inline: 9px; gap: 6px }
+.settlement .history button { padding: 0 6px }
+.settlement .map-frame { margin: 28px 20px 0 33px }
+.settlement .modes button { padding-inline: 6px; font-size: 12px; gap: 5px }
+.settlement .modes button:disabled { color: #8493a0 }
+.settlement .map-options { display: flex; gap: 10px; align-items: center; padding: 12px 18px 0 }
+.settlement .map-options .modes { flex: 1; margin: 0 }
+.show-jobs { display: inline-flex; gap: 5px; align-items: center; font-size: 12px; color: #526576; cursor: pointer }
+.show-jobs input { accent-color: var(--accent) }
+.settlement .pin.employment { width: clamp(3px,.94%,12px); border-width: 1px; box-shadow: none }
+.settlement .pin.employment.selected { width: clamp(6px,1.4%,14px) }
+.settlement .pin.employment.selected::after { width: 14px; height: 14px }
+.settlement[aria-busy=true] .viewport, .settlement[aria-busy=true] .outcomes dl,
+.settlement[aria-busy=true] .outcomes .means { opacity: .7 }
+.settlement[aria-busy=true] .results .tag { color: #885219; background: #fff3da }
+.settlement .origin { height: 16px; width: 16px; border-width: 2px }
+.settlement .origin::after { inset: 4px }
+.patterns { display: grid; grid-template-columns: repeat(2,1fr); gap: 7px; margin-top: 14px }
+.patterns button { border: 1px solid var(--line); font-size: 12px; height: 40px; padding: 0 6px; justify-content: flex-start }
+.patterns button[aria-pressed=true] { border-color: #9682e0; color: #4a3399; background: #f3f0ff }
+.pattern { display: grid; grid-template-columns: repeat(3,3px); width: 21px; justify-content: center }
+.pattern i { height: 3px; border-radius: 50%; background: #7058bf }
+.adjust { margin-top: 16px }
+.adjust label, .adjust output { font-size: 13px }
+.adjust output { white-space: nowrap }
+.adjust input[type=range] { display: block; margin-top: 3px }
+.penalty fieldset { margin: 0; padding: 0; border: 0; min-width: 0 }
+.penalty fieldset:disabled { opacity: .46 }
+.penalty h2 label { font: inherit; cursor: pointer }
+.penalty input[type=checkbox] {
+  position: relative; appearance: none; width: 35px; height: 21px;
+  background: #8193a1; border-radius: 12px; cursor: pointer;
+}
+.penalty input:checked { background: var(--accent) }
+.penalty input[type=checkbox]::after {
+  content: ''; position: absolute; inset: 3px auto auto 3px; width: 15px; height: 15px;
+  border-radius: 50%; background: white;
+}
+.penalty input:checked::after { left: 17px }
+.outcomes .means { margin-block: 15px; gap: 7px }
+.outcomes .means div { font-size: 12px; padding: 9px; white-space: nowrap }
+.outcomes .means strong { font-size: clamp(21px,1.7vw,25px); margin-top: 4px }
+.outcomes .means small { font-size: 12px }
+.outcomes .results dl div:last-child { padding-top: 0; border: 0 }
+.outcomes .results dl div:last-child dd { font-size: 13px; font-weight: 575; color: var(--ink) }
+.outcomes .coords { padding-inline: 7px }
+.block .progress { margin-top: 8px }
+.workplace { border-top: 1px solid var(--line); padding-top: 15px; margin-top: 15px;
+  color: #6047b1; display: flex; align-items: center; gap: 7px }
+.workplace + dl { margin-top: 8px }
+.workplace + dl div:last-child { border: 0; padding: 0 }
+.workplace + dl div:last-child dd { font-size: 13px; color: var(--ink) }
+@media (max-width: 1290px), (max-height: 820px) {
+  .settlement .tool { padding-inline: 6px; gap: 4px }
+  .settlement .toolbar { padding-inline: 7px }
+  .settlement .map-options { padding: 8px 11px 0 }
+  .settlement .history button { padding: 0 4px }
+  .settlement .map-frame { margin: 24px 18px 0 30px }
+  .settlement .tool-hint { padding: 6px 12px }
+  .settlement .map-foot { padding-inline: 14px }
+}
+@media (min-width: 1020px) and (max-height: 820px) {
+  body:has(.settlement) { --width: min(calc(100% - 36px), calc(max(410px,100svh - 305px) + 52px + 2 * (var(--lab-side) + var(--gutter)))) }
+  .settlement aside .panel { padding: 12px 14px }
+  .settlement .adjust, .patterns, .outcomes .means { margin-top: 10px }
+  .outcomes .means { margin-bottom: 10px }
+  .outcomes .means div { padding: 6px 8px }
+  .patterns button { height: 35px }
+  .settlement p { margin-top: 6px }
+  .workplace { margin-top: 11px; padding-top: 10px }
+  .settlement .adjust input[type=range] { margin-top: 0; height: 22px }
+}
+@media (max-width: 1019px) {
+  body:has(.settlement) { --width: min(96%, 980px) }
+  .settlement { grid-template-columns: minmax(0,1fr) 286px }
+  .settlement .map { grid-area: 1 / 1 }
+  .parameters { grid-area: 1 / 2; grid-template-columns: minmax(0,1fr) }
+  .outcomes { grid-column: 1/-1; grid-template-columns: repeat(2,minmax(0,1fr)) }
+}
+@media (min-width: 1020px) and (max-width: 1240px) {
+  .settlement .outcomes .means div { font-size: 11px; padding: 6px }
+  .settlement .patterns button { gap: 5px }
+}
+@media (min-width: 641px) and (max-width: 1190px), (min-width: 641px) and (max-height: 850px) {
+  .city-size { display: none }
+  .reset { margin-left: 0 }
+}
+@media (max-width: 860px) {
+  body:has(.settlement) { --width: min(95%,710px) }
+  .settlement { grid-template-columns: minmax(0,1fr) }
+  .parameters { grid-area: auto; grid-template-columns: repeat(2,minmax(0,1fr)); align-items: start }
+  .parameters .penalty { grid-column: 1 / -1 }
+  .settlement .map { grid-row: 1 }
+  .settlement .outcomes { grid-row: 2 }
+  .maps a { padding-inline: 8px }
+}
+@media (min-width: 641px) and (max-width: 960px) {
+  .top { flex-wrap: wrap; height: auto; padding: 10px 0; gap: 8px }
+  .top .maps { order: 1; width: 100% }
+  .top .maps a { flex: 1; text-align: center }
+  .top .reset { margin-left: auto }
+}
+@media (max-width: 640px) {
+  .top .maps a { font-size: 12px; padding-inline: 3px }
+  .settlement .map-options { flex-wrap: wrap; gap: 6px }
+  .settlement .map-options .modes { flex-basis: 100% }
+  .settlement .modes button { padding-inline: 4px; font-size: 11px }
+  .settlement .map-frame { margin-inline: 24px 13px }
+  .settlement .tool-hint { padding-right: 84px }
+  .settlement .show-jobs { margin-left: auto }
+  .settlement .pin.employment { border: .5px solid #ffffffbe }
+  .parameters, .outcomes { grid-template-columns: minmax(0,1fr) }
+  .settlement aside .panel { padding: 14px }
+  .outcomes .means { margin-block: 8px }
+}

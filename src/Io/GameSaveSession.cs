@@ -2,8 +2,7 @@ using System.Security.Cryptography;
 
 namespace Megablock;
 
-/// <summary>Unsaved designs live only in this session's scratch directory.
-/// The active city, named slot and shared templates are published together on Save.</summary>
+/// <summary>Stages the active city, named slot and view together on explicit Save.</summary>
 internal sealed class GameSaveSession : IDisposable
 {
     private readonly string _root, _slot, _scratch;
@@ -22,12 +21,6 @@ internal sealed class GameSaveSession : IDisposable
 
     internal void MarkChanged() => Dirty = true;
 
-    internal IEnumerable<SavedRoad> Roads() => RoadStore.ReadAll(Path.Combine(_root, "roads"))
-        .Concat(RoadStore.ReadAll(Path.Combine(_scratch, "roads")));
-
-    internal SavedZone[] Zones() => ZoneStore.ReadAll(Path.Combine(_root, "zones"))
-        .Concat(ZoneStore.ReadAll(Path.Combine(_scratch, "zones"))).ToArray();
-
     private static string Digest(string file)
     {
         using var stream = File.OpenRead(file);
@@ -43,10 +36,6 @@ internal sealed class GameSaveSession : IDisposable
             string path = Path.Combine(_root, relative);
             if (File.Exists(path)) result.Add(relative, Digest(path));
         }
-        var folder = Path.Combine(_root, "templates");
-        if (Directory.Exists(folder))
-            foreach (var file in Directory.EnumerateFiles(folder, "*.json"))
-                result.Add(Path.GetRelativePath(_root, file), Digest(file));
         return result;
     }
 
@@ -54,7 +43,7 @@ internal sealed class GameSaveSession : IDisposable
     {
         var now = Snapshot();
         if (now.Count != _opened.Count || now.Any(p => _opened.GetValueOrDefault(p.Key) != p.Value))
-            throw new IOException("The map or block library changed on disk. No changes were written. " +
+            throw new IOException("The map changed on disk. No changes were written. " +
                 "Close without saving and reopen the game to load the newer files.");
     }
 
@@ -71,19 +60,10 @@ internal sealed class GameSaveSession : IDisposable
 
         var files = Directory.EnumerateFiles(output, "*.json", SearchOption.AllDirectories)
             .ToDictionary(f => Path.GetRelativePath(output, f), f => f, StringComparer.OrdinalIgnoreCase);
-        foreach (var folder in new[] { "roads", "zones" })
-        {
-            string source = Path.Combine(_scratch, folder);
-            if (!Directory.Exists(source)) continue;
-            foreach (var path in Directory.EnumerateFiles(source))
-                if (path.EndsWith(".zip") || path.EndsWith(".json"))
-                    files.Add(Path.GetRelativePath(_scratch, path), path);
-        }
         CheckUnchanged();
         Publish(files);
         _opened = Snapshot();
         Dirty = false;
-        // Keeping the overlay would shadow later road edits.
         ClearScratch();
     }
 
@@ -95,20 +75,13 @@ internal sealed class GameSaveSession : IDisposable
         var suffix = "." + Guid.NewGuid().ToString("N");
         try
         {
-            // Install designs before the city that references them.
-            var removed = _opened.Keys.Where(p => Path.GetDirectoryName(p) == "templates" && !files.ContainsKey(p));
             var ordered = files.Keys.OrderBy(p => p == "city.json" || p == Path.Combine(_slot, "city.json"));
-            foreach (var relative in ordered.Concat(removed))
+            foreach (var relative in ordered)
             {
                 string target = Path.Combine(_root, relative);
                 Directory.CreateDirectory(Path.GetDirectoryName(target)!);
                 string backup = target + suffix + ".bak";
-                if (!files.TryGetValue(relative, out var source))
-                {
-                    File.Move(target, backup);
-                    replaced.Push((target, backup));
-                    continue;
-                }
+                string source = files[relative];
                 bool exists = File.Exists(target);
                 if (exists && _opened.GetValueOrDefault(relative) == Digest(source)) continue;
                 string temp = target + suffix + ".tmp";
@@ -144,7 +117,7 @@ internal sealed class GameSaveSession : IDisposable
     private void ClearScratch()
     {
         try { Directory.Delete(_scratch, recursive: true); }
-        catch (IOException) { /* A cancelled worker may still be closing its temporary archive. */ }
+        catch (IOException) { }
         catch (UnauthorizedAccessException) { }
     }
 }

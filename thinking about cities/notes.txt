@@ -1,0 +1,47 @@
+Notes for the future:
+
+Barnes–Hut algorithm
+maybe have different qualification / wealth profiles?
+
+Things to check later with neon:
+- Can we reconstruct a good porosity model based on the real road network capacity, how should we handle differences in internal block layout?
+
+
+I am wondering if we should perhaps have a second metropolitan area described as thoroughly as los angeles to validate our model against a different metropolitan pattern
+
+Implement noise / pollution / crime to reduce the desirability of an area
+
+Another comparaison point: do people on average drive as much in the simulation as in real LA?
+
+The city simulation seems to do fine right now without simulating airports / freight traffic / cargo port infrastructure.
+
+Investigate why NYC commute time is not higher
+
+Note: show more parameters:9.8% of workers find employment within their residential zone, against 24.2% observed.
+
+Commuting represents 80–83% of simulated kilometres, compared with 28–35% of actual daily household driving
+
+Gameplay note for later: we could make exit placement automatic, BUT not make them update automatically, instead suggesting infrastructure updates to the user.
+
+
+===> Questions about zoning, in the historical simulation, does development happen automatically whenever profitable on the map, and is zoning determined by that? how is industrial placement determined? how is zoning simulated, how are we going to simulate it in a meaningful way for the user? What is he going to control? 
+
+Note: check the availability of bikes in the city (there are no bikes in 1860, it would be interesting if we could demonstrate that our simulation get similar bike usage as reality in this time period), also check rail / omnibus usage
+
+how is the bus network simulated right now?
+
+The city score!!! I need to figure out the city score!!!
+
+what is the right way to model crime?
+
+how does increasing resolution influence the simulation?
+
+is there a simulated capacity limit or comfort setup?
+
+Note: walking / biking should be much more expensive than driving
+
+Add high speed rail
+
+future eras with autonomous cars / boring company tunnels
+
+Are we missing regional traffic of trucks and people by not considering connections to the outside explicitly?

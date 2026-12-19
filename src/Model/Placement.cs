@@ -1,9 +1,8 @@
 namespace Megablock;
 
-/// <summary>
-/// A reference to a template, placed by its top-left cell. The child is not copied.
-/// </summary>
-public sealed record Placement(string TemplateId, int X, int Y, int Symmetry = 0)
+/// <summary>A city block located by its top-left cell.</summary>
+public sealed record Placement(int X, int Y)
 {
+    public BlockZoning? Zoning { get; init; }
     public SourceCounts? Source { get; init; }
 }

@@ -1,0 +1,304 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>LA surface flows</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { color-scheme: light dark; --background:Canvas; --foreground:CanvasText; --card:Canvas;
+    --viz-series-1:light-dark(#1167a7,#62bdff); --viz-series-2:light-dark(#b14415,#ff995c);
+    --viz-series-3:light-dark(#008371,#41d4bb); --viz-series-4:light-dark(#8a469b,#df9bfe);
+    --border:color-mix(in srgb, CanvasText 18%,Canvas); --muted:color-mix(in srgb, CanvasText 5%,Canvas); }
+  body { max-width:1100px; margin:1.5rem auto; padding:0 12px; font:14px/1.45 system-ui,sans-serif }
+  h2 { font-size:1.22rem; margin:0 }
+  .viz-row,.viz-controls,.form-check { display:flex; align-items:center; flex-wrap:wrap; gap:.45rem }
+  .btn,.form-select { background:Canvas; color:CanvasText; border:1px solid var(--border);
+    border-radius:.5rem; padding:.4rem .7rem; font:inherit; cursor:pointer }
+  .btn:hover,.btn[aria-pressed=true] { background:var(--muted); border-color:CanvasText }
+  .text-small { font-size:12px }
+  .tabular-nums { font-variant-numeric:tabular-nums }
+  .form-check-input { margin:0 }
+  .form-label { display:flex; align-items:center; gap:.5rem }
+  @media(pointer:coarse) { .btn,.form-select,.form-check { min-height:44px } }
+</style>
+<!-- Begin inspector -->
+<div id="la-surface">
+  <style>
+    #la-surface { display:grid; gap:.6rem; min-width:0; grid-template-columns:minmax(0,1fr) }
+    #la-surface .map-area { background:var(--muted); border-radius:.65rem; overflow:hidden; position:relative }
+    #la-surface canvas { display:block; width:100%; height:clamp(320px,74vw,680px); touch-action:none; cursor:grab }
+    #la-surface canvas:active { cursor:grabbing }
+    #la-surface .zoom { position:absolute; top:.5rem; left:.5rem; display:grid; gap:.3rem; background:var(--background); border-radius:.5rem }
+    #la-surface .legend-item { display:inline-flex; gap:.25rem; align-items:center }
+    #la-surface .swatch { width:.85em; height:.85em; display:inline-block; border-radius:.12em }
+    #la-surface .details { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.3fr); gap:.5rem 1rem; align-items:center }
+    #la-surface .face-values { display:grid; grid-template-columns:auto repeat(4,1fr); gap:.2rem .32rem; text-align:right }
+    #la-surface .face-values span:nth-child(5n+1) { text-align:left }
+    #la-surface .face-values .edited { color:var(--viz-series-2); font-weight:600 }
+    @media(max-width:680px) { #la-surface .details { grid-template-columns:minmax(0,1fr) } }
+  </style>
+  <div>
+    <h2>Los Angeles · surface traffic experiment</h2>
+    <div id="la-summary" class="text-small tabular-nums"></div>
+  </div>
+  <div class="viz-controls">
+    <label class="form-label">Layer
+      <select class="form-select" id="la-view">
+        <option value="before">Flow before</option>
+        <option value="after">Flow after</option>
+        <option value="change">Flow change</option>
+        <option value="shift">Shifted target</option>
+        <option value="steps">Distance to target</option>
+        <option value="reach">Surface connections</option>
+      </select>
+    </label>
+    <button class="btn" type="button" id="la-edit">Zoom to edit</button>
+    <label class="form-check"><input class="form-check-input" id="la-freeways" type="checkbox">
+      <span class="form-check-label">Highways · context only</span></label>
+  </div>
+  <div class="map-area">
+    <canvas id="la-canvas" role="img" aria-label="LA circulation cells in game coordinates. Select a cell to compare its flow and connections."></canvas>
+    <div class="zoom">
+      <button class="btn" type="button" id="la-in" aria-label="Zoom in">+</button>
+      <button class="btn" type="button" id="la-out" aria-label="Zoom out">−</button>
+      <button class="btn" type="button" id="la-all">Fit</button>
+    </div>
+  </div>
+  <div id="la-legend" class="viz-row text-small"></div>
+  <div class="details tabular-nums text-small" aria-live="polite">
+    <div id="la-detail"></div>
+    <div id="la-faces" class="face-values"></div>
+  </div>
+  <script type="application/json" id="la-flow-data">%%DATA%%</script>
+  <script>
+  (() => {
+    const root = document.getElementById("la-surface");
+    const get = name => root.querySelector("#la-" + name);
+    const data = JSON.parse(get("flow-data").textContent);
+    const {cells, stride, sinks, shiftedSinks, start, end, arrived, connected, supplied} = data;
+    const byId = new Map(cells.map(row => [row[0], row]));
+    const step = [-stride, 1, stride, -1], dx = [0,1,0,-1], dy = [-1,0,1,0];
+    const x = id => id % stride, y = id => Math.floor(id / stride);
+    const n = value => value.toLocaleString("en-US", {maximumFractionDigits:1});
+    const volume = (r,k) => r[k]+r[k+1]+r[k+2]+r[k+3];
+    const flow = (r,s,k) => {
+      if (x(r[0])+dx[s] < 0 || x(r[0])+dx[s] >= stride) return 0;
+      return byId.get(r[0]+step[s])?.[k+(s^2)] || 0;
+    };
+    const view = get("view"), lines = get("freeways"), canvas = get("canvas"), ctx = canvas.getContext("2d");
+    // Place labels from la-preview/basemap.py projected onto the game's rotated grid with tiles.csv.
+    const labels = [[44,28,"Oxnard"],[116,67,"Santa Clarita"],[180,75,"Lancaster"],[228,167,"Victorville"],
+      [75,158,"Long Beach"],[162,213,"Riverside"],[93,200,"Irvine"],[67,62,"Thousand Oaks"],
+      [110,109,"Burbank"],[78,108,"Santa Monica"],[119,128,"Pasadena"],[103,178,"Anaheim"],
+      [149,180,"Ontario"],[183,208,"San Bernardino"],[44,11,"Ventura"],[83,243,"San Clemente"]];
+    let selected=start, cx=134, cy=128, zoom=1, scale=1, w=0, h=0, drag;
+    const X = u => (u-cx)*scale+w/2, Y = v => (v-cy)*scale+h/2;
+    const rgb = color => {
+      // Resolve inherited CSS colours for canvas as well as native controls.
+      const el = document.createElement("span");
+      el.style.color = color; root.append(el);
+      const value = getComputedStyle(el).color; el.remove(); return value;
+    };
+    const palette = () => {
+      const tint = (color,pct) => rgb("color-mix(in srgb, var(--"+color+") "+pct+"%, var(--muted))");
+      return {
+        ink:rgb("var(--foreground)"), paper:rgb("var(--background)"), empty:tint("foreground",19),
+        blue:[20,40,65,100].map(p=>tint("viz-series-1",p)),
+        orange:[40,100].map(p=>tint("viz-series-2",p)), still:tint("foreground",9),
+        teal:tint("viz-series-3",100), purple:tint("viz-series-4",100)
+      };
+    };
+    let c=palette();
+    function legend() {
+      const v=view.value, reach=v==="reach", change=v==="change", dist=v==="steps";
+      const items=reach ? [[c.blue[2],"Footprint"],[c.teal,"Added by roads"],[c.orange[1],"Still separate"],[c.purple,"Saved streets"]]
+        : change ? [[c.blue[3],"≤ −10"],[c.blue[1],"−10 to −0.1"],[c.still,"Within ±0.1"],[c.orange[0],"+0.1 to +10"],[c.orange[1],"≥ +10"]]
+        : (dist ? ["0–24","25–49","50–99","100+"] : ["<5","5–24","25–99","100–499","500+"])
+          .map((text,i)=>[[...c.blue,c.orange[1]][i],text]);
+      if(!reach) items.push([c.empty,"Unreachable"]);
+      get("legend").replaceChildren(reach ? "Connection to target" : dist ? "Minimum crossings" :
+        change ? "Change in incoming units" : "Incoming units per cell");
+      for (const [color,text] of items) {
+        const label=document.createElement("span"), key=document.createElement("i");
+        label.className="legend-item"; key.className="swatch"; key.style.background=color;
+        label.append(key,text); get("legend").append(label);
+      }
+      const target=v==="shift" ? "target 4 blocks right of Downtown" : "Downtown";
+      get("summary").textContent=reach
+        ? n(data.roads.length)+" saved streets · "+n(connected-arrived)+" more blocks connected · "+n(supplied-connected)+" still separate"
+        : n(supplied)+" synthetic units to "+target+" · "+n(arrived)+" arrived · "+n(supplied-arrived)+" unreachable";
+    }
+    function color(r) {
+      const v=view.value, d=r[2];
+      if(v==="reach") return d>=0 ? c.blue[2] : r[3]>0 ? c.teal : c.orange[1];
+      if(d<0) return c.empty;
+      if(v==="steps") return c.blue[d<25 ? 0 : d<50 ? 1 : d<100 ? 2 : 3];
+      if(v==="change") {
+        const delta=volume(r,8)-volume(r,4);
+        return delta<=-10 ? c.blue[3] : delta<-.1 ? c.blue[1] : delta>=10 ? c.orange[1] : delta>.1 ? c.orange[0] : c.still;
+      }
+      const total=v==="shift" ? r[12] : volume(r,v==="after" ? 8 : 4);
+      return total>=500 ? c.orange[1] : c.blue[total<5 ? 0 : total<25 ? 1 : total<100 ? 2 : 3];
+    }
+    function detail() {
+      const r=byId.get(selected), at="Cell ("+x(selected)+", "+y(selected)+")";
+      const local=[1,2,4,8].filter(b=>r[1]&b).length*.25;
+      const el=get("detail"), faces=get("faces");
+      el.replaceChildren(); faces.replaceChildren();
+      const title=document.createElement("strong"); title.textContent=at;
+      const add=text=>el.append(document.createElement("br"),text);
+      const distance=view.value==="shift" ? r[13] : r[2];
+      el.append(title," · "+(distance===0 ? "Target" : distance<0 ? "Unreachable" : distance+" crossings"));
+      if(view.value==="shift") {
+        add("Incoming "+n(volume(r,4))+" → "+n(r[12])+" · same roads");
+        add("○ Shifted target (105, 126) · original (101, 126)"); return;
+      }
+      if(view.value==="reach") {
+        add(n(Math.abs(r[3]))+" blocks in this surface group");
+        add(r[2]>=0 ? "Already connected" : r[3]>0 ? "Connected only with saved streets" : "No surface connection to Downtown");
+        return;
+      }
+      add("Incoming "+n(volume(r,4))+" → "+n(volume(r,8))+" · "+local+" local");
+      if(selected===start || selected===end) add("◆ Boulevard removed · permeability 3 → 2");
+      else add("◆ Test edit · ○ Downtown target");
+      const values = (label, f) => {
+        for(let i=-1;i<4;i++) {
+          const a=document.createElement("span"); a.textContent=i<0 ? label : f(i);
+          if(i>=0 && ((selected===start && selected+step[i]===end)||(selected===end && selected+step[i]===start))) a.className="edited";
+          faces.append(a);
+        }
+      };
+      values("Map face",s=>["↑","→","↓","←"][s]);
+      const open=s=>r[1]&[3,10,12,5][s];
+      values("Steps left",s=>open(s) && distance>=0 ? byId.get(selected+step[s])[2] : "–");
+      values("Out before",s=>open(s) ? n(flow(r,s,4)) : "–");
+      values("Out after",s=>open(s) ? n(flow(r,s,8)) : "–");
+    }
+    function paint() {
+      w=canvas.clientWidth; h=canvas.clientHeight;
+      const ratio=window.devicePixelRatio || 1;
+      if(canvas.width!==Math.round(w*ratio)||canvas.height!==Math.round(h*ratio)) {
+        canvas.width=Math.round(w*ratio); canvas.height=Math.round(h*ratio);
+      }
+      scale=zoom*Math.min(w/267,h/271);
+      ctx.setTransform(ratio,0,0,ratio,0,0); ctx.clearRect(0,0,w,h);
+      const snap=t=>Math.round(t*ratio)/ratio;
+      const reach=view.value==="reach", shift=view.value==="shift", gap=scale>=13 ? 1 : 0;
+      const visible=[];
+      for (const r of cells) {
+        const u=X(x(r[0])),v=Y(y(r[0])),a=scale/2;
+        if(u < -a || v < -a || u > w+a || v > h+a) continue;
+        const left=snap(u-a),top=snap(v-a);
+        ctx.fillStyle=color(r);
+        ctx.fillRect(left,top,snap(u+a)-left-gap,snap(v+a)-top-gap);
+        if(scale>=16) visible.push([r,u,v]);
+      }
+      function roads(sections,ink,dashed) {
+        ctx.beginPath(); ctx.strokeStyle=ink; ctx.lineWidth=Math.min(3,Math.max(1.2,scale*.16));
+        if(dashed) { ctx.setLineDash([5,4]); ctx.globalAlpha=.55 }
+        for (const [a,b,d,e] of sections) {
+          ctx.moveTo(X(a/2),Y(b/2)); ctx.lineTo(X(d/2),Y(e/2));
+        }
+        ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha=1;
+      }
+      if(lines.checked) roads(data.highways,c.ink,true);
+      if(reach) roads(data.roads,c.purple,false);
+      // Outbound arrows cross the shared face. In change mode colour and
+      // magnitude encode the signed difference in that direction.
+      if(!reach && !shift && view.value!=="steps") for(const [r,u,v] of visible) for(let s=0;s<4;s++) {
+        const delta=view.value==="change", value=delta ? flow(r,s,8)-flow(r,s,4) : flow(r,s,view.value==="after"?8:4);
+        if(Math.abs(value)<(delta ? .1 : .001)) continue;
+        const length=Math.min(scale*.25,13), weight=Math.min(3,1+Math.log10(1+Math.abs(value)));
+        ctx.save(); ctx.translate(u+dx[s]*scale/2,v+dy[s]*scale/2); ctx.rotate((s-1)*Math.PI/2);
+        ctx.beginPath(); ctx.moveTo(-length,0); ctx.lineTo(length,0);
+        ctx.moveTo(length*.35,-length*.5); ctx.lineTo(length,0); ctx.lineTo(length*.35,length*.5);
+        ctx.strokeStyle=c.paper; ctx.lineWidth=weight+2; ctx.stroke();
+        ctx.strokeStyle=delta ? (value<0 ? c.blue[3] : c.orange[1]) : c.ink;
+        ctx.lineWidth=weight; ctx.stroke(); ctx.restore();
+      }
+      const sx=X(x(selected)),sy=Y(y(selected)),size=Math.max(scale,9);
+      ctx.strokeStyle=c.paper; ctx.lineWidth=4; ctx.strokeRect(sx-size/2,sy-size/2,size,size);
+      ctx.strokeStyle=c.ink; ctx.lineWidth=1.8; ctx.strokeRect(sx-size/2,sy-size/2,size,size);
+      const target=shift ? shiftedSinks[0] : sinks[0];
+      const tx=X(x(target)+.5),ty=Y(y(target)+.5);
+      const ex=X((x(start)+x(end))/2),ey=Y((y(start)+y(end))/2);
+      ctx.beginPath(); ctx.arc(tx,ty,Math.max(5,scale),0,Math.PI*2);
+      ctx.strokeStyle=c.paper; ctx.lineWidth=4; ctx.stroke(); ctx.strokeStyle=c.ink; ctx.lineWidth=2; ctx.stroke();
+      if(!reach && !shift) {
+        ctx.save(); ctx.translate(ex,ey); ctx.rotate(Math.PI/4); ctx.fillStyle=c.purple;
+        ctx.fillRect(-4,-4,8,8); ctx.strokeStyle=c.paper; ctx.strokeRect(-4,-4,8,8); ctx.restore();
+      }
+      ctx.font="12px system-ui"; ctx.textBaseline="middle";
+      const used=[[0,0,56,136],[sx-size/2-2,sy-size/2-2,sx+size/2+2,sy+size/2+2]];
+      function label(u,v,text) {
+        const a=ctx.measureText(text).width+8;
+        if(u<0 || u+a>w || v<10 || v>h-10 || used.some(([l,t,r,b])=>u<r && u+a>l && v+10>t && v-10<b)) return;
+        used.push([u,v-10,u+a,v+10]);
+        ctx.globalAlpha=.88; ctx.fillStyle=c.paper; ctx.fillRect(u,v-9,a,18);
+        ctx.globalAlpha=1; ctx.fillStyle=c.ink; ctx.fillText(text,u+4,v);
+      }
+      if(scale<16) {
+        label(tx+8,ty-6,shift ? "Shifted" : "Downtown");
+        if(!reach && !shift) label(ex+8,ey-6,"Edit");
+        for(const [a,b,name] of labels.slice(0,zoom>1.3 ? labels.length : w<470 ? 5 : 7))
+          label(X(a)+3,Y(b)-7,name);
+      }
+      const km=[50,20,10,5,2,1,.5].find(k=>k*scale/.768<=Math.min(w*.23,110)) || .5;
+      const bar=km*scale/.768;
+      ctx.fillStyle=c.paper; ctx.fillRect(6,h-35,Math.max(bar+12,55),29);
+      ctx.fillStyle=c.ink; ctx.fillRect(12,h-13,bar,2); ctx.fillText(km+" km",12,h-24);
+    }
+    function restore(state) {
+      const m=state?.modelContent, p=state?.privateContent;
+      if(m && [...view.options].some(o=>o.value===m.layer)) view.value=m.layer;
+      if(byId.has(m?.cell)) selected=m.cell;
+      if(p && [p.x,p.y,p.zoom].every(Number.isFinite)) {
+        cx=p.x; cy=p.y; zoom=Math.min(40,Math.max(1,p.zoom)); lines.checked=!!p.highways;
+      }
+      legend(); detail(); paint();
+    }
+    function save() {
+      window.openai?.setWidgetState?.({modelContent:{layer:view.value,cell:selected,x:x(selected),y:y(selected)},
+        privateContent:{x:cx,y:cy,zoom,highways:lines.checked}})?.catch(()=>{});
+    }
+    function update() { legend(); detail(); paint(); save() }
+    function fit() { zoom=1; cx=134; cy=128 }
+    function move(a,b) { cx=Math.max(0,Math.min(256,a)); cy=Math.max(0,Math.min(256,b)) }
+    function magnify(f,u=w/2,v=h/2) {
+      const old=zoom; zoom=Math.min(40,Math.max(1,zoom*f));
+      if(zoom===1) fit(); else move(cx+(u-w/2)*(1-old/zoom)/scale,cy+(v-h/2)*(1-old/zoom)/scale);
+      paint(); save();
+    }
+    get("in").onclick=()=>magnify(2); get("out").onclick=()=>magnify(.5);
+    get("all").onclick=()=>{fit();update()};
+    get("edit").onclick=()=>{ selected=start; cx=x(start); cy=y(start); zoom=15; view.value="change"; update() };
+    view.onchange=lines.onchange=update;
+    canvas.onwheel=e=>{
+      if(!e.ctrlKey && window!==window.top) return;
+      e.preventDefault(); magnify(Math.exp(-e.deltaY*.002),e.offsetX,e.offsetY);
+    };
+    canvas.onpointerdown=e=>{
+      if(!e.isPrimary) return;
+      canvas.setPointerCapture(e.pointerId); drag=[e.offsetX,e.offsetY,cx,cy];
+    };
+    canvas.onpointermove=e=>{
+      if(!drag || !e.isPrimary) return;
+      const [u,v,a,b]=drag;
+      if(Math.hypot(u-e.offsetX,v-e.offsetY)>3) { move(a+(u-e.offsetX)/scale,b+(v-e.offsetY)/scale); paint() }
+    };
+    canvas.onpointercancel=()=>{drag=null};
+    canvas.onpointerup=e=>{
+      if(!drag || !e.isPrimary) return;
+      if(Math.hypot(drag[0]-e.offsetX,drag[1]-e.offsetY)<=3) {
+        const a=Math.round(cx+(e.offsetX-w/2)/scale), b=Math.round(cy+(e.offsetY-h/2)/scale);
+        if(a>=0 && a<stride && byId.has(b*stride+a)) selected=b*stride+a;
+      }
+      drag=null; update();
+    };
+    window.addEventListener("openai:set_globals",e=>{ if(e.detail?.globals?.widgetState) restore(e.detail.globals.widgetState) });
+    restore(window.openai?.widgetState);
+    new ResizeObserver(paint).observe(canvas);
+    new MutationObserver(()=>{ c=palette(); legend(); paint() }).observe(document.documentElement,{attributes:true});
+    matchMedia("(prefers-color-scheme: dark)").addEventListener("change",()=>{ c=palette(); legend(); paint() });
+  })();
+  </script>
+</div>
+<!-- End inspector -->

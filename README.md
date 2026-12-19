@@ -2,7 +2,13 @@
 
 The game opens on the metropolitan map. Choose an existing block from the sidebar and paint it onto the map. New placements appear faded and start without residents, homes or jobs. Press Esc to return to Select. New maps start in 1860. Save manually with Ctrl+S.
 
-Run with `bash ./play.sh`. The [simpler zoning proposal](thinking%20about%20cities/block-composition.md) describes a possible replacement for detailed block creation.
+Run with `bash ./play.sh`. The [design note on zoning, street patterns and developer decisions](thinking%20about%20cities/block-composition.md) describes the intended replacement for detailed block creation.
+
+The [surface traffic experiment](thinking%20about%20cities/surface-flow.md) tests the offset circulation grid separately from the editor. It uses synthetic trips and can read the LA map footprint without modifying the save.
+
+Use the [LA inspection map and conversion plan](thinking%20about%20cities/la-surface-playground.md) to compare a boulevard edit, a shifted destination and surface connectivity with highways excluded.
+
+The [React traffic lab](tools/traffic-lab/README.md) lets you place centres and inspect one-way travel times on a uniform 70 × 70 grid. It runs separately from the editor.
 
 ## Editor data
 

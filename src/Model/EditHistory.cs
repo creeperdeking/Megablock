@@ -10,71 +10,43 @@ public sealed class EditHistory
     private readonly List<Memento> _undo = new();
     private readonly List<Memento> _redo = new();
     private Memento? _pending;
-    internal bool RejectExitConflict(CityDocument city, TemplateLibrary library)
-    {
-        if (_pending is not { } before || city.HighwayExits.Count == 0) return false;
-        var plan = HighwayPlan.Capture(city,MapParcels.CaptureParcels(city,library));
-        if (plan.Exits.Count() == city.HighwayExits.Count) return false;
-        city.Infrastructure.Restore(before.InfrastructureNodes,before.InfrastructureEdges);
-        city.HighwayJunctions.Clear();
-        city.HighwayJunctions.AddRange(before.Junctions);
-        _pending = null;
-        return true;
-    }
 
     public readonly record struct Memento(
-        TemplateShot[] Templates,
         Placement[] City,
-        string? EditingId,
-        CityZone[] Zones,
         InfrastructureNode[] InfrastructureNodes,
         InfrastructureEdge[] InfrastructureEdges,
         HighwayJunction[] Junctions,
-        HighwayExit[] Exits,
         PerimeterRoad[] PerimeterRoads,
         HydroPlant[] HydroPlants,
-        HydroVertex[] HydroConduits);
+        HydroVertex[] HydroConduits,
+        CityGateway[] Gateways,
+        CityPolicy Policy, int Year, KeyValuePair<(int, int), BlockZoning>[] LandZoning);
 
-    public readonly record struct TemplateShot(
-        string Id,
-        string Name,
-        int Width,
-        int Height,
-        Cell[] Cells,
-        Placement[] Children,
-        RoadLine[] Roads,
-        ZoneMark[] Zones,
-        SurveyLine[] Surveys,
-        MirrorMode Mirror,
-        int RulerSpacing,
-        int RulerSpacingY,
-        int RulerOriginX,
-        int RulerOriginY);
-
-    public void NoteBefore(TemplateLibrary library, CityDocument city, string? editingId)
+    public void NoteBefore(CityDocument city)
     {
-        _pending ??= Capture(library, city, editingId);
+        _pending ??= Capture(city);
     }
 
-    public void Commit(TemplateLibrary library, CityDocument city, string? editingId)
+    public bool Commit(CityDocument city)
     {
         if (_pending is not { } before)
-            return;
+            return false;
 
         _pending = null;
-        var now = Capture(library, city, editingId);
+        var now = Capture(city);
         if (Same(before, now))
-            return;
+            return false;
 
         Push(_undo, before);
         _redo.Clear();
+        return true;
     }
 
-    public bool TryUndo(TemplateLibrary library, CityDocument city, string? editingId, out Memento target)
+    public bool TryUndo(CityDocument city, out Memento target)
     {
         if (_pending is { } pending)
         {
-            var current = Capture(library, city, editingId);
+            var current = Capture(city);
             _pending = null;
             if (!Same(pending, current))
             {
@@ -92,15 +64,15 @@ public sealed class EditHistory
 
         target = _undo[^1];
         _undo.RemoveAt(_undo.Count - 1);
-        Push(_redo, Capture(library, city, editingId));
+        Push(_redo, Capture(city));
         return true;
     }
 
-    public bool TryRedo(TemplateLibrary library, CityDocument city, string? editingId, out Memento target)
+    public bool TryRedo(CityDocument city, out Memento target)
     {
         if (_pending is { } open)
         {
-            var current = Capture(library, city, editingId);
+            var current = Capture(city);
             if (!Same(open, current))
             {
                 target = default;
@@ -118,7 +90,7 @@ public sealed class EditHistory
 
         target = _redo[^1];
         _redo.RemoveAt(_redo.Count - 1);
-        Push(_undo, Capture(library, city, editingId));
+        Push(_undo, Capture(city));
         return true;
     }
 
@@ -129,91 +101,30 @@ public sealed class EditHistory
         _pending = null;
     }
 
-    private static Memento Capture(TemplateLibrary library, CityDocument city, string? editingId)
+    private static Memento Capture(CityDocument city)
     {
-        var templates = library.All.Select(template => new TemplateShot(
-            template.Id,
-            template.Name,
-            template.Width,
-            template.Height,
-            (Cell[])template.Cells.Clone(),
-            template.Children.ToArray(),
-            template.Roads.ToArray(),
-            template.Zones.ToArray(),
-            template.Surveys.ToArray(),
-            template.Mirror,
-            template.RulerSpacing,
-            template.RulerSpacingY,
-            template.RulerOriginX,
-            template.RulerOriginY)).ToArray();
         return new Memento(
-            templates,
             city.Placements.ToArray(),
-            editingId,
-            city.Zones.ToArray(),
             city.Infrastructure.Nodes.ToArray(),
             city.Infrastructure.Edges.ToArray(),
             city.HighwayJunctions.ToArray(),
-            city.HighwayExits.ToArray(),
             city.PerimeterRoads.ToArray(),
             city.HydroPlants.ToArray(),
-            city.HydroConduits.ToArray());
+            city.HydroConduits.ToArray(),
+            city.Gateways.ToArray(), city.Policy, city.Year, city.LandZoning.ToArray());
     }
 
-    private static bool Same(Memento left, Memento right)
-    {
-        if (left.EditingId != right.EditingId
-            || left.City.Length != right.City.Length
-            || left.Zones.Length != right.Zones.Length
-            || left.InfrastructureNodes.Length != right.InfrastructureNodes.Length
-            || left.InfrastructureEdges.Length != right.InfrastructureEdges.Length
-            || left.Junctions.Length != right.Junctions.Length
-            || left.HydroPlants.Length != right.HydroPlants.Length
-            || left.HydroConduits.Length != right.HydroConduits.Length
-            || left.Templates.Length != right.Templates.Length)
-            return false;
-        for (var i = 0; i < left.City.Length; i++)
-        {
-            if (left.City[i] != right.City[i])
-                return false;
-        }
-
-        if (!left.Zones.AsSpan().SequenceEqual(right.Zones)
-            || !left.InfrastructureNodes.AsSpan().SequenceEqual(right.InfrastructureNodes)
-            || !left.InfrastructureEdges.AsSpan().SequenceEqual(right.InfrastructureEdges)
-            || !left.Junctions.AsSpan().SequenceEqual(right.Junctions)
-            || !left.PerimeterRoads.AsSpan().SequenceEqual(right.PerimeterRoads)
-            || !left.Exits.AsSpan().SequenceEqual(right.Exits)
-            || !left.HydroPlants.AsSpan().SequenceEqual(right.HydroPlants)
-            || !left.HydroConduits.AsSpan().SequenceEqual(right.HydroConduits))
-            return false;
-
-        var byId = new Dictionary<string, TemplateShot>(right.Templates.Length);
-        foreach (var template in right.Templates)
-            byId[template.Id] = template;
-        foreach (var template in left.Templates)
-        {
-            if (!byId.TryGetValue(template.Id, out var other) || !Same(template, other))
-                return false;
-        }
-
-        return true;
-    }
-
-    private static bool Same(TemplateShot left, TemplateShot right) =>
-        left.Name == right.Name
-        && left.Width == right.Width
-        && left.Height == right.Height
-        && left.Cells.AsSpan().SequenceEqual(right.Cells)
-        && left.Children.AsSpan().SequenceEqual(right.Children)
-        && left.Roads.AsSpan().SequenceEqual(right.Roads)
-        && left.Zones.AsSpan().SequenceEqual(right.Zones)
-        && left.Surveys.AsSpan().SequenceEqual(right.Surveys)
-        && left.Mirror == right.Mirror
-        && left.RulerSpacing == right.RulerSpacing
-        && left.RulerSpacingY == right.RulerSpacingY
-        && left.RulerOriginX == right.RulerOriginX
-        && left.RulerOriginY == right.RulerOriginY;
+    private static bool Same(Memento left, Memento right) =>
+        left.City.AsSpan().SequenceEqual(right.City)
+        && left.InfrastructureNodes.AsSpan().SequenceEqual(right.InfrastructureNodes)
+        && left.InfrastructureEdges.AsSpan().SequenceEqual(right.InfrastructureEdges)
+        && left.Junctions.AsSpan().SequenceEqual(right.Junctions)
+        && left.PerimeterRoads.AsSpan().SequenceEqual(right.PerimeterRoads)
+        && left.HydroPlants.AsSpan().SequenceEqual(right.HydroPlants)
+        && left.Year == right.Year && left.LandZoning.AsSpan().SequenceEqual(right.LandZoning)
+        && left.Policy == right.Policy
+        && left.Gateways.AsSpan().SequenceEqual(right.Gateways)
+        && left.HydroConduits.AsSpan().SequenceEqual(right.HydroConduits);
 
     private static void Push(List<Memento> stack, Memento memento)
     {

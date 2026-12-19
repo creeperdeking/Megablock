@@ -1,0 +1,24 @@
+{
+  "name": "megablock-traffic-lab",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 5175",
+    "build": "tsc --noEmit && vite build && node standalone.mjs",
+    "test": "node --test test/*.test.mjs",
+    "test:forms": "python -B -m unittest discover -s studies -p test_city_forms.py && python -B studies/city_forms.py --check"
+  },
+  "dependencies": {
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "typescript": "7.0.2",
+    "vite": "8.4.1"
+  }
+}

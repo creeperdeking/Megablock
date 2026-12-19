@@ -6,7 +6,8 @@ public partial class Main : Control
 {
     private EditorSession _session = null!;
     private WorldCanvas _canvas = null!;
-    private SubViewportContainer _mapHost = null!;
+    private TextureRect _mapHost = null!;
+    private SubViewport _mapViewport = null!;
     private PanelContainer _mapHover = null!;
     private Label _mapHoverText = null!;
     private Control _mapView = null!;
@@ -17,9 +18,22 @@ public partial class Main : Control
     private MapSaveMenu _mapsMenu = null!;
     private MapCatalog _maps = null!;
     private MapLayersPanel _layers = null!;
+    private SimulationPanel _simulation = null!;
+    private SimOverlayKind? _captureLayer;
+    private string? _captureTab, _captureMap;
+    private bool _waitingForSolve;
     private bool _capturing;
     private int _captureFrame;
     private string? _capturePath;
+    private string? _benchPath;
+    private int _benchStage;
+    private int _benchFrame;
+    private readonly List<double> _benchMs = new();
+    private readonly List<string> _benchReport = new();
+    private long _benchLastTick;
+    private static readonly float[] UiScales = [0f, 1f, 1.25f, 1.5f, 1.75f, 2f];
+    private readonly OptionButton _scaleMenu = new();
+    private float? _commandScale;
     private EditorView _view = EditorView.Default;
     private string _dataDirectory = "";
     private GameSaveSession _saves = null!;
@@ -32,29 +46,57 @@ public partial class Main : Control
     public override void _EnterTree()
     {
         var args = OS.GetCmdlineUserArgs();
-        for (var index = 0; index < args.Length - 1; index++)
+        int scale = Array.IndexOf(args, "--ui-scale");
+        if (scale >= 0 && scale + 1 < args.Length &&
+            float.TryParse(args[scale + 1], System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out float value) && value is >= 1 and <= 2.25f)
+            _commandScale = value;
+        string? Argument(string flag)
         {
-            if (args[index] != "--capture")
-                continue;
+            int i = Array.IndexOf(args, flag);
+            return i >= 0 && i + 1 < args.Length ? args[i + 1] : null;
+        }
+        // Accept both --capture-sim file --capture-sim-layer name and --capture file --capture-sim name.
+        string? capture = Argument("--capture"), simulation = Argument("--capture-sim");
+        _benchPath = Argument("--bench-camera");
+        _capturePath = capture ?? simulation;
+        if (_capturePath != null || _benchPath != null)
+        {
             _capturing = true;
-            _capturePath = args[index + 1];
+            _captureMap = Argument("--capture-map");
+            _captureTab = Argument("--capture-tab");
+            if (simulation != null && _benchPath == null)
+            {
+                string? layer = Argument("--capture-sim-layer") ?? (capture != null ? simulation : null);
+                _captureLayer = Enum.TryParse<SimOverlayKind>(layer, true, out var kind) && Enum.IsDefined(kind)
+                    ? kind : SimOverlayKind.CarOwnership;
+                _waitingForSolve = true;
+            }
+            if (_benchPath != null) Engine.MaxFps = 0;
             var window = GetWindow();
             window.Unfocusable = true;
             window.Mode = Window.ModeEnum.Windowed;
             window.Position = new Vector2I(-3200, -3200);
-            window.Size = new Vector2I(1440, 900);
-            return;
+            // A scaled capture keeps the physical --resolution supplied to Godot.
+            if (!_commandScale.HasValue) window.Size = new Vector2I(1440, 900);
         }
     }
 
     public override void _Process(double delta)
     {
-        if (!_capturing || _capturePath == null)
+        if (!_capturing)
             return;
         var window = GetWindow();
         window.Unfocusable = true;
         window.Mode = Window.ModeEnum.Windowed;
         window.Position = new Vector2I(-3200, -3200);
+        if (_benchPath != null)
+        {
+            StepCameraBench();
+            return;
+        }
+        if (_capturePath == null || _waitingForSolve)
+            return;
         _captureFrame++;
         if (_captureFrame < 12)
             return;
@@ -64,6 +106,124 @@ public partial class Main : Control
         image.SavePng(path);
         GetTree().Quit();
     }
+
+    private void StepCameraBench()
+    {
+        var noTransport = MapLayers.FromMask(31);
+        var stages = new (string Name, MapLayers Layers, int Mode)[]
+        {
+            ("idle_all", MapLayers.All, 0),
+            ("pan_all", MapLayers.All, 1),
+            ("zoom_all", MapLayers.All, 2),
+            ("pan_farmland", MapLayers.All with { Farmland = true }, 1),
+            ("zoom_farmland", MapLayers.All with { Farmland = true }, 2),
+            ("pan_no_elevations", MapLayers.All with { Elevations = false }, 1),
+            ("pan_no_contours", MapLayers.All with { Contours = false, Elevations = false }, 1),
+            ("pan_no_infra", noTransport, 1),
+            ("pan_no_blocks", MapLayers.All with { Blocks = false }, 1),
+            ("pan_no_altitude", MapLayers.All with { Altitude = false }, 1),
+            ("zoom_no_elevations", MapLayers.All with { Elevations = false }, 2),
+            ("zoom_no_infra", noTransport, 2),
+        };
+        if (_benchStage >= stages.Length)
+        {
+            var path = _benchPath!;
+            _benchPath = null;
+            File.WriteAllLines(path, _benchReport);
+            GetTree().Quit();
+            return;
+        }
+
+        var now = System.Diagnostics.Stopwatch.GetTimestamp();
+        if (_benchFrame == 0)
+        {
+            _canvas.ApplyLayers(stages[_benchStage].Layers);
+            _benchMs.Clear();
+            _benchLastTick = now;
+        }
+        else if (_benchFrame > 4)
+        {
+            // Godot refreshes the process monitor less often than these short stages.
+            _benchMs.Add(System.Diagnostics.Stopwatch.GetElapsedTime(_benchLastTick, now).TotalMilliseconds);
+        }
+        _benchLastTick = now;
+
+        var mode = stages[_benchStage].Mode;
+        long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+        if (mode == 1)
+        {
+            // Simulate realistic high-rate mouse-motion panning (multiple motion events per frame)
+            for (int m = 0; m < 6; m++)
+                _canvas.PanBy(new Vector2((_benchFrame < 15 ? 4f : -4f), (_benchFrame < 15 ? 2f : -2f)));
+        }
+        else if (mode == 2)
+            _canvas.ZoomAt(_mapHost.GetGlobalRect().GetCenter(), _benchFrame % 12 < 6);
+        double callMs = System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
+
+        _benchFrame++;
+        if (_benchFrame >= 25)
+        {
+            _benchMs.Sort();
+            double avg = _benchMs.Average();
+            double p50 = _benchMs[_benchMs.Count / 2];
+            double max = _benchMs[^1];
+            double draws = Performance.GetMonitor(Performance.Monitor.RenderTotalDrawCallsInFrame);
+            double prims = Performance.GetMonitor(Performance.Monitor.RenderTotalPrimitivesInFrame);
+            double objs = Performance.GetMonitor(Performance.Monitor.RenderTotalObjectsInFrame);
+            double fps = Performance.GetMonitor(Performance.Monitor.TimeFps);
+            _benchReport.Add($"{stages[_benchStage].Name,-20} frame_avg={avg,5:F2}ms median={p50,5:F2}ms frame_max={max,5:F2}ms call={callMs,5:F2}ms draws={draws,5:F0} prims={prims,8:F0} objs={objs,4:F0} fps={fps,4:F0}");
+            _benchStage++;
+            _benchFrame = 0;
+        }
+    }
+
+    private void ApplyScale()
+    {
+        float requested = _commandScale ?? (_capturing ? 1f : _view.UiScale);
+        GetWindow().ContentScaleFactor = requested > 0 ? requested :
+            Math.Clamp(MathF.Max(DisplayServer.ScreenGetDpi() / 96f, DisplayServer.ScreenGetSize().X / 1600f), 1f, 2.25f);
+        SyncMapViewport();
+        if (_scaleMenu.ItemCount > 0)
+        {
+            int index = Array.IndexOf(UiScales, requested);
+            if (_scaleMenu.ItemCount > UiScales.Length) _scaleMenu.RemoveItem(UiScales.Length);
+            if (index < 0) _scaleMenu.AddItem($"UI: {requested * 100:0}%");
+            _scaleMenu.Select(index < 0 ? UiScales.Length : index);
+        }
+    }
+
+    private void SyncMapViewport()
+    {
+        if (_mapViewport == null || _mapHost == null)
+            return;
+        var logical = _mapHost.Size;
+        if (logical.X < 2f || logical.Y < 2f)
+            return;
+        float scale = MathF.Max(1f, GetWindow().ContentScaleFactor);
+        int logicalW = Math.Max(1, Mathf.RoundToInt(logical.X));
+        int logicalH = Math.Max(1, Mathf.RoundToInt(logical.Y));
+        int physW = Math.Max(1, Mathf.RoundToInt(logical.X * scale));
+        int physH = Math.Max(1, Mathf.RoundToInt(logical.Y * scale));
+        _mapViewport.Size = new Vector2I(physW, physH);
+        _mapViewport.Size2DOverride = new Vector2I(logicalW, logicalH);
+        _mapViewport.Size2DOverrideStretch = true;
+    }
+
+    private void LoadReference(MapSlot slot)
+    {
+        try { _session.SetReference(ProjectStore.ReadReference(_dataDirectory, slot)); }
+        catch (Exception ex)
+        {
+            if (_session.Reference == null)
+                _session.SetReference(new ReferenceCity(_maps.Current.Name + " (opened)", _session.City));
+            string message = $"Cannot load reference {slot.Name}. {ex.Message}";
+            if (_saveError != null && !_capturing) ShowFileError(message);
+            else GD.PushWarning(message);
+        }
+    }
+
+    private void DefaultReference() =>
+        LoadReference(_maps.Maps.FirstOrDefault(m => m.Name == "Los Angeles 2019") ?? _maps.Current);
 
     public override void _Ready()
     {
@@ -76,13 +236,14 @@ public partial class Main : Control
         OffsetBottom = 0;
 
         _dataDirectory = ResolveDataDirectory();
-        _maps = MapCatalog.Open(_dataDirectory);
+        _maps = _captureMap == null ? MapCatalog.Open(_dataDirectory) : MapCatalog.ForCapture(_dataDirectory, _captureMap);
         _saves = new GameSaveSession(_dataDirectory, _maps);
-        var loaded = ProjectStore.Load(_dataDirectory);
+        var loaded = ProjectStore.Load(_captureMap == null ? _dataDirectory : Path.Combine(_dataDirectory, "maps", _maps.CurrentId));
         _session = loaded.Session;
-        _session.SetMode(EditorMode.City);
         _session.UseSelect();
         _view = loaded.View;
+        ApplyScale();
+        DefaultReference();
 
         var background = new ColorRect
         {
@@ -178,6 +339,31 @@ public partial class Main : Control
         _year.AddThemeFontSizeOverride("font_size", 22);
         _year.AddThemeColorOverride("font_color", UiKit.Accent);
         mapHeader.AddChild(_year);
+        foreach (float factor in UiScales)
+            _scaleMenu.AddItem(factor == 0 ? "UI: Auto" : $"UI: {factor * 100:0}%");
+        _scaleMenu.SizeFlagsVertical = SizeFlags.ShrinkCenter;
+        _scaleMenu.AddThemeFontSizeOverride("font_size", 14);
+        _scaleMenu.ItemSelected += index =>
+        {
+            if (index >= UiScales.Length) return;
+            _commandScale = null;
+            _view = _view with { UiScale = UiScales[index] };
+            ApplyScale();
+            MarkChanged();
+        };
+        mapHeader.AddChild(_scaleMenu);
+        ApplyScale();
+        // Keep the scale selector reachable even in a small, manually enlarged window.
+        void FitHeader()
+        {
+            float width = Size.X;
+            foreach (var count in new[] { _population, _homes, _jobs })
+                count.GetParent<Control>().Visible = width >= 1150;
+            _mapsMenu.CustomMinimumSize = new Vector2(width < 900 ? 126 : 220, 36);
+            _year.Visible = width >= 790;
+        }
+        Resized += FitHeader;
+        FitHeader();
 
         _mapView = new Control
         {
@@ -188,9 +374,11 @@ public partial class Main : Control
         mapFrame.AddChild(_mapView);
         _mapsMenu.Attach(_mapView);
 
-        _mapHost = new SubViewportContainer
+        _mapHost = new TextureRect
         {
-            Stretch = true,
+            ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+            StretchMode = TextureRect.StretchModeEnum.Scale,
+            TextureFilter = TextureFilterEnum.Linear,
             MouseFilter = MouseFilterEnum.Stop,
             FocusMode = FocusModeEnum.None,
         };
@@ -204,8 +392,11 @@ public partial class Main : Control
         _mapHoverText.AddThemeColorOverride("font_color", new Color(0.97f, 0.95f, 0.88f));
         _mapHover.AddChild(_mapHoverText);
         _mapView.AddChild(_mapHover);
+        var legend = new SimLegendPanel { ZIndex = 5, Visible = false };
+        _mapView.AddChild(legend);
         var tools = new InfrastructurePanel();
-        tools.Bind(_session);
+        tools.Bind(_session, _maps);
+        tools.LoadReference += LoadReference;
         tools.ZIndex = 6;
         _mapView.AddChild(tools);
         void PlaceTools()
@@ -223,6 +414,11 @@ public partial class Main : Control
         {
             var y = _mapView.Size.Y - _mapHover.Size.Y - tools.Size.Y * tools.Scale.Y - 26f;
             _mapHover.Position = new Vector2(12, Mathf.Max(12, y));
+            if (!legend.Visible) return;
+            legend.Size = legend.GetCombinedMinimumSize();
+            float bottom = _mapView.Size.Y - tools.Size.Y * tools.Scale.Y - 26f;
+            if (_mapHover.Visible) bottom = Math.Min(bottom, y - 8);
+            legend.Position = new Vector2(12, Mathf.Max(12, bottom - legend.Size.Y));
         }
         _mapView.Resized += () =>
         {
@@ -230,6 +426,9 @@ public partial class Main : Control
             PlaceMapHover();
         };
         _mapHover.Resized += PlaceMapHover;
+        _mapHover.VisibilityChanged += PlaceMapHover;
+        legend.MinimumSizeChanged += PlaceMapHover;
+        legend.VisibilityChanged += PlaceMapHover;
         tools.MinimumSizeChanged += PlaceTools;
         tools.Resized += () =>
         {
@@ -237,28 +436,33 @@ public partial class Main : Control
             PlaceMapHover();
         };
         PlaceTools();
-        var mapViewport = new SubViewport
+        _mapViewport = new SubViewport
         {
             HandleInputLocally = false,
             RenderTargetUpdateMode = SubViewport.UpdateMode.WhenParentVisible,
         };
-        _mapHost.AddChild(mapViewport);
+        _mapHost.AddChild(_mapViewport);
+        _mapHost.Texture = _mapViewport.GetTexture();
+        _mapHost.Resized += SyncMapViewport;
+        SyncMapViewport();
 
-        var roadPictures = new RoadTextureCache(Path.Combine(_dataDirectory, "roads"));
-        var blockPictures = new TemplateTextureCache(roadPictures);
         var sidebar = new VBoxContainer { SizeFlagsVertical = SizeFlags.ExpandFill };
         sidebar.AddThemeConstantOverride("separation", 8);
         mapColumns.AddChild(sidebar);
         BuildSaveControls(sidebar);
-        var blocks = new BlockPalette(blockPictures);
+        var blocks = new BlockPalette();
         blocks.FitRequested += () => _canvas.FitBlocks();
         blocks.Bind(_session);
-        sidebar.AddChild(blocks);
+        var tabs = new TabContainer
+        {
+            CustomMinimumSize = new Vector2(310, 0), SizeFlagsVertical = SizeFlags.ExpandFill
+        };
+        sidebar.AddChild(tabs);
+        tabs.GetTabBar().AddThemeFontSizeOverride("font_size", 14);
 
         _canvas = new WorldCanvas
         {
             Session = _session,
-            Textures = blockPictures,
             Host = _mapHost,
         };
         var junctions = new HighwayJunctionMenu { Session = _session };
@@ -272,8 +476,24 @@ public partial class Main : Control
         hydro.PowerChanged += (x, y, megawatts) => _session.SetHydroPower(x, y, megawatts);
         _mapHost.AddChild(hydro);
         _canvas.HydroMenu = hydro;
-        mapViewport.AddChild(_canvas);
+        _mapViewport.AddChild(_canvas);
         _canvas.ApplyLayers(_view.ShownLayers);
+        _simulation = new SimulationPanel { Name = "Simulation", Session = _session, Canvas = _canvas };
+        _simulation.LegendChanged += legend.Display;
+        tabs.AddChild(_simulation);
+        tabs.AddChild(new PolicyPanel { Name = "Policy", Session = _session });
+        tabs.AddChild(new EraCurvesPanel { Name = "Eras", Session = _session });
+        blocks.Name = "Blocks";
+        tabs.AddChild(blocks);
+        if (_captureTab != null)
+            for (int i = 0; i < tabs.GetTabCount(); i++)
+                if (string.Equals(tabs.GetTabTitle(i), _captureTab, StringComparison.OrdinalIgnoreCase))
+                    tabs.CurrentTab = i;
+        _canvas.ZoneSelected += (id, x, y) =>
+        {
+            tabs.CurrentTab = 0;
+            _simulation.SelectZone(id, x, y);
+        };
         _layers = new MapLayersPanel();
         _layers.Bind(_canvas, _view.ShownLayers);
         _layers.Changed += MarkChanged;
@@ -287,8 +507,9 @@ public partial class Main : Control
         }
         _mapView.Resized += PlaceLayers;
         _layers.Resized += PlaceLayers;
+        _layers.MinimumSizeChanged += PlaceLayers;
         PlaceLayers();
-        var compass = new MapCompass { ZIndex = 6 };
+        var compass = new MapCompass { ZIndex = 6, Session = _session };
         _mapView.AddChild(compass);
         void PlaceCompass()
         {
@@ -342,9 +563,17 @@ public partial class Main : Control
 
         _session.Changed += OnSessionChanged;
         _canvas.ShowMapView(_view);
-        _canvas.Apply(new SessionNotice(false, true, false, true));
+        _canvas.Apply(new SessionNotice(true, false));
         if (loaded.CreatedDefault || loaded.Warnings.Count > 0) MarkChanged();
-        GD.Print($"Megablock ready. Templates {_session.Library.Count}, city {_session.City.Width}x{_session.City.Height}.");
+        if (_captureLayer is { } layer)
+        {
+            _simulation.RunCapture(layer, success =>
+            {
+                if (!success) GetTree().Quit(1);
+                else _waitingForSolve = false;
+            });
+        }
+        GD.Print($"Megablock ready. Blocks {_session.City.Placements.Count}, city {_session.City.Width}x{_session.City.Height}.");
     }
 
     public override void _Input(InputEvent @event)
@@ -454,15 +683,13 @@ public partial class Main : Control
         switch (key.Keycode)
         {
             case Key.Key1:
-                _session.SetTool(PaintTool.Empty);
+                _session.UseSelect();
                 break;
             case Key.Key3:
                 _session.UseMeasure();
                 break;
             case Key.Key5:
-                var stampId = _session.StampTemplateId ?? _session.Editing?.Id;
-                if (stampId != null)
-                    _session.UseStamp(stampId);
+                _session.UseStamp();
                 break;
             default:
                 return;
@@ -479,9 +706,17 @@ public partial class Main : Control
 
     private void OnSessionChanged(SessionNotice notice)
     {
-        RefreshCounts();
+        if (notice.RebuildCity)
+        {
+            _year.Text = _session.City.Year.ToString();
+            RefreshCounts();
+        }
         _canvas.Apply(notice);
-        if (notice.Persist) MarkChanged();
+        if (notice.Persist)
+        {
+            _simulation.CityEdited();
+            MarkChanged();
+        }
     }
 
     private void RefreshCounts()
@@ -550,9 +785,8 @@ public partial class Main : Control
         if (_capturing) return false;
         try
         {
-            _session.EndStroke();
             var layers = _canvas.Layers.ToMask();
-            var view = new EditorView(_canvas.CameraPosition.X, _canvas.CameraPosition.Y, _canvas.CameraZoom, layers);
+            var view = new EditorView(_canvas.CameraPosition.X, _canvas.CameraPosition.Y, _canvas.CameraZoom, layers, _view.UiScale);
             _saves.Save(_session, view);
             _saveState.Text = "Saved";
             _saveState.AddThemeColorOverride("font_color", UiKit.Muted);
@@ -568,8 +802,8 @@ public partial class Main : Control
 
     private void ConfirmLeave(Action action)
     {
+        _simulation.PauseGrowth();
         if (_leave.Visible) return;
-        _session.EndStroke();
         if (!_saves.Dirty)
         {
             action();
@@ -626,22 +860,14 @@ public partial class Main : Control
         _saves.Dispose();
         _saves = new GameSaveSession(_dataDirectory, _maps);
         _saveState.Text = "";
-        IReadOnlyList<string> warnings;
-        if (discard)
-        {
-            var loaded = ProjectStore.Load(_dataDirectory);
-            _session.AdoptProject(loaded.Session);
-            _view = loaded.View;
-            warnings = loaded.Warnings;
-        }
-        else
-        {
-            var loaded = ProjectStore.ReadOpenCity(_dataDirectory, _session.Library);
-            _session.AdoptCity(loaded.City);
-            _view = loaded.View;
-            warnings = loaded.Warnings;
-        }
-        BindCurrentCity(_session.City);
+        var (city, view, warnings) = ProjectStore.ReadOpenCity(_dataDirectory);
+        _session.AdoptCity(city);
+        _simulation.ResetMap();
+        if (discard) _session.UseSelect();
+        _year.Text = city.Year.ToString();
+        _view = view;
+        ApplyScale();
+        DefaultReference();
         _canvas.ApplyLayers(_view.ShownLayers);
         _layers.Show(_view.ShownLayers);
         _canvas.ShowMapView(_view);
@@ -650,13 +876,6 @@ public partial class Main : Control
             _session.SetStatus(string.Join(" ", warnings));
             MarkChanged();
         }
-    }
-
-    private void BindCurrentCity(CityDocument city)
-    {
-        _year.Text = city.Year.ToString();
-        RefreshCounts();
-        _canvas.Apply(new SessionNotice(false, true, false, true));
     }
 
     private static string ResolveDataDirectory()

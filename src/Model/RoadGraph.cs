@@ -1,4 +1,3 @@
-using P = Megablock.EditorDefaults;
 namespace Megablock;
 
 public readonly record struct RoadGraphNode(double XCells, double YCells);
@@ -16,13 +15,10 @@ public readonly record struct RoadLink(
 {
     public RoadKind Kind { get; init; }
 
-    public int RampSide { get; init; }
-
     public int BoulevardLanes { get; init; }
 
     internal int Lanes => Kind switch
     {
-        // The narrowest imported ramp tier represents a single lane.
         RoadKind.Highway or RoadKind.Ramp or RoadKind.Connector =>
             Math.Max(1, (int)Math.Ceiling(CapacityPerHour / EditorDefaults.Roads.NominalVehiclesPerLaneHour)),
         _ => BoulevardLanes == 0 ? EditorDefaults.Roads.ThroughLanes : BoulevardLanes
@@ -55,7 +51,6 @@ internal sealed class RoadGraph
     internal static RoadGraph FromParcels(IReadOnlyList<MapParcel> parcels,
         HighwayPlan? highways = null, IReadOnlyList<PerimeterRoad>? perimeterRoads = null)
     {
-        const double speed = P.Roads.BoulevardSpeedKmh / 3.6;
         var segments = PerimeterRoad.Edges(parcels, perimeterRoads, checkInteriors: true)
             .ConvertAll(r => r.Vertical ? new Segment(r.At, r.Start, r.At, r.End, r.Lanes)
                 : new Segment(r.Start, r.At, r.End, r.At, r.Lanes));
@@ -104,7 +99,7 @@ internal sealed class RoadGraph
                 continue;
             double dx=segment.X1-segment.X0, dy=segment.Y1-segment.Y0;
             var meters = Math.Sqrt(dx*dx+dy*dy) * EditorConstants.CellSizeMeters;
-            var time = meters / speed;
+            var time = meters * 3.6 / PerimeterRoad.SpeedKmh(segment.Lanes);
             var first = links.Count;
             var capacity = segment.Lanes * EditorDefaults.Roads.NominalVehiclesPerLaneHour;
             int width = segment.Lanes == PerimeterRoad.DefaultLanes ? 0 : segment.Lanes;
@@ -166,7 +161,7 @@ internal sealed class RoadGraph
 
     // The infrastructure network already splits streets at crossings with
     // other drawn streets. Here join their ends to frontages and cut them
-    // at block corners, shared edges and explicit ramps.
+    // at block corners, shared edges and automatic ramps.
     private static void ConnectSurfaceRoads(List<Segment> segments,HighwayPlan plan)
     {
         foreach (var r in plan.SurfaceRoads)

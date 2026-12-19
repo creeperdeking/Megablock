@@ -1,10 +1,18 @@
 # Megablock
 
-The active project is a city editor. See [game goals](game%20goals.md) for the design intent. The first simulation was retired on 15 December 2026. Its methods, numerical assumptions, acceptance criteria and save format are historical. The replacement design is open.
+The active project is a city editor. See [game goals](game%20goals.md) for the design intent.
+
+Follow the [simulation design principles](thinking%20about%20cities/simulation-principles.md) when designing, implementing or evaluating a model. Start with the simplest testable rule that preserves the consequences of player decisions. The four design questions in that document apply across the simulation.
+
+The first simulation was retired on 15 December 2026. Its methods, numerical assumptions, acceptance criteria and save format are historical.
 
 The local branch `codex/simulation-first-attempt` at `b4251c1` contains the original implementation. The ignored folder `Simulation 1st attempt archive/` contains the studies and local results. Keep historical results labelled with the method that produced them.
 
 Preserve manual save and discard behaviour. Editing, switching maps and quitting must not silently save changes.
+
+## Prototype priorities
+
+For now, prioritise a clear, convenient map for testing the simulation. Make it easy to see what is where, inspect the assumptions behind a result and compare the effects of a change. Prefer legible symbols, layers, legends and values with units. Defer decorative detail and visual polish until much later. See the [block and street design note](thinking%20about%20cities/block-composition.md#street-patterns-for-the-first-traffic-model) and the [infrastructure visual standard](thinking%20about%20cities/infrastructure-visual-standard.md) (shared by Godot and the Sim Explorer web app).
 
 # Screenshots without opening a window
 

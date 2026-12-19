@@ -9,20 +9,30 @@ public readonly record struct PerimeterRoad(bool Vertical, int At, int Start, in
 
     public static string Name(int lanes) => lanes switch
     {
-        1 => "Local arterial",
+        1 => "Local street",
         2 => "Boulevard",
-        3 => "Major boulevard",
+        3 => "Major arterial",
+        4 => "Trunk boulevard",
         _ => throw new ArgumentOutOfRangeException(nameof(lanes))
     };
 
-    internal bool Fits(CityDocument city) => Lanes is >= 1 and <= 3 &&
+    internal static double SpeedKmh(int lanes) => lanes switch
+    {
+        1 => EditorDefaults.Roads.BoulevardSpeedKmh,
+        2 => 48, 3 => 54, 4 => 58,
+        _ => throw new ArgumentOutOfRangeException(nameof(lanes))
+    };
+
+    internal bool Fits(CityDocument city) => Lanes is >= 1 and <= 4 &&
         At >= 0 && At <= (Vertical ? city.Width : city.Height) &&
         Start >= 0 && End > Start && End <= (Vertical ? city.Height : city.Width);
 
     // Cut once at each block corner and width change. Two frontages on the
-    // same interval describe the same road. Overrides cannot create roads.
+    // same interval describe the same road. A native arterial may continue
+    // through undeveloped cells. Keep it editable there, without creating
+    // extra frontage links in RoadGraph.
     internal static List<PerimeterRoad> Edges(IReadOnlyList<MapParcel> parcels,
-        IReadOnlyList<PerimeterRoad>? overrides, bool checkInteriors = false)
+        IReadOnlyList<PerimeterRoad>? overrides, bool checkInteriors = false, IReadOnlyList<Placement>? removed = null)
     {
         var sides = new List<PerimeterRoad>(4 * parcels.Count);
         foreach (bool vertical in new[] { true, false })
@@ -36,6 +46,19 @@ public readonly record struct PerimeterRoad(bool Vertical, int At, int Start, in
             sides.Add(new(vertical, at + (vertical ? p.Width : p.Height), start, end, DefaultLanes));
         }
 
+        // Include previous frontages in the sweep to prune only newly orphaned sections.
+        const int size = EditorConstants.BlockCells;
+        if (removed != null)
+            foreach (var p in removed)
+            {
+                sides.Add(new(true, p.X, p.Y, p.Y + size, 0));
+                sides.Add(new(true, p.X + size, p.Y, p.Y + size, 0));
+                sides.Add(new(false, p.Y, p.X, p.X + size, 0));
+                sides.Add(new(false, p.Y + size, p.X, p.X + size, 0));
+            }
+        if (!checkInteriors && overrides != null)
+            sides.AddRange(overrides);
+
         var changes = overrides?.ToLookup(r => (r.Vertical, r.At));
         var result = new List<PerimeterRoad>();
         foreach (var line in sides.GroupBy(r => (r.Vertical, r.At)))
@@ -48,16 +71,24 @@ public readonly record struct PerimeterRoad(bool Vertical, int At, int Start, in
                 ? at>p.X && at<p.X+p.Width : at>p.Y && at<p.Y+p.Height).ToArray() : [];
             // Sweep coverage counts so a long street with many small lots
             // does not rescan all its frontages for every section.
-            var cuts = new SortedDictionary<int, (int Frontages, int WidthChange)>();
-            void Cut(int point, int count, int change)
+            var cuts = new SortedDictionary<int, (int Frontages, int WidthChange, int Removed)>();
+            void Cut(int point, int count, int change, int deleted = 0)
             {
                 cuts.TryGetValue(point, out var old);
-                cuts[point] = (old.Frontages + count, old.WidthChange + change);
+                cuts[point] = (old.Frontages + count, old.WidthChange + change, old.Removed + deleted);
             }
             foreach (var side in line)
             {
-                Cut(side.Start, 1, 0);
-                Cut(side.End, -1, 0);
+                if (side.Lanes == 0)
+                {
+                    Cut(side.Start, 0, 0, 1);
+                    Cut(side.End, 0, 0, -1);
+                }
+                else if (side.Lanes == DefaultLanes)
+                {
+                    Cut(side.Start, 1, 0);
+                    Cut(side.End, -1, 0);
+                }
             }
             foreach (var road in changes?[line.Key] ?? [])
             {
@@ -65,13 +96,15 @@ public readonly record struct PerimeterRoad(bool Vertical, int At, int Start, in
                 Cut(road.End, 0, DefaultLanes - road.Lanes);
             }
 
-            int start = 0, count = 0, lanes = DefaultLanes;
+            int start = 0, count = 0, deleted = 0, lanes = DefaultLanes;
             foreach (var (end, delta) in cuts)
             {
-                if (count > 0 && (!checkInteriors || !InsideBlock(start, end)))
+                bool corridor = !checkInteriors && lanes > DefaultLanes && deleted == 0;
+                if ((count > 0 || corridor) && (!checkInteriors || !InsideBlock(start, end)))
                     result.Add(new(vertical, at, start, end, lanes));
                 start = end;
                 count += delta.Frontages;
+                deleted += delta.Removed;
                 lanes += delta.WidthChange;
             }
 

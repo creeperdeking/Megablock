@@ -11,13 +11,12 @@ internal static class EditorDefaults
         internal const int Lanes = 3;
         internal const double RampMeters = 250;
         internal const double RampSpeedKmh = 50;
-        internal const int ThroughLanes = 2;
-        // The LA infrastructure tools compare widths with the saved ramp ratings.
+        internal const int ThroughLanes = 1;
         internal const double NominalVehiclesPerLaneHour = 1800;
     }
+}
 
-    internal static class Parking
-    {
-        internal const float StallMeters = 5f;
-    }
+public static class FeatureFlags
+{
+    public const bool ShowWaterAndPowerTools = false;
 }

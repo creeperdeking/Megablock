@@ -1,0 +1,146 @@
+body:has(.forms) { --width: min(95%, 1220px) }
+.forms {
+  grid-template-columns: minmax(0, 1fr);
+  --closed: #08796e;
+  --repeat: #6b4bb6;
+  --name-width: 24%;
+  --fields: 74px minmax(0, 1fr) 78px 95px 71px 90px 96px;
+}
+.forms .panel { padding: 18px 24px }
+.forms h2 { font-size: 19px }
+.forms p { font-size: 13px; margin-top: 6px }
+.form-tau { display: flex; align-items: center; gap: 7px; color: var(--accent); font-size: 13px }
+.form-tau label { font-size: 13px; white-space: nowrap }
+.form-tau input[type=range] { width: clamp(80px, 16vw, 215px); margin: 0 }
+.forms input[type=number] {
+  width: 65px; padding: 3px 4px; background: white; border: 1px solid var(--line); border-radius: 5px;
+  color: var(--accent); text-align: center; font-weight: 650;
+}
+.forms input[type=number]:invalid { border-color: #ba5722 }
+.form-status { font-weight: 600; margin-left: auto; color: var(--accent) }
+.form-controls { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px 20px; margin: 15px 0 }
+.form-controls fieldset { margin: 0; padding: 0; border: 0; min-width: 0 }
+.form-controls legend { font-weight: 600; padding: 0; font-size: 13px }
+.form-controls fieldset:nth-child(-n+3) legend { line-height: 26px }
+.form-controls legend input[type=number] { line-height: normal }
+.form-controls .modes { margin-top: 6px }
+.form-controls .modes button { padding: 0 5px }
+.form-explanation { grid-column: span 2 }
+.form-settlement .modes button { height: auto; min-height: 32px; white-space: normal }
+.forms .form-explanation { align-self: center; margin: 0; font-size: 12px }
+.forms .mobile-label { display: none }
+.form-key { display: flex; flex-wrap: wrap; gap: 6px 20px; font-size: 13px; margin-bottom: 12px }
+.form-key b { font-weight: 650 }
+.form-key b, .form-line.closed { color: var(--closed) }
+.form-key span + span b, .form-line.repeated { color: var(--repeat) }
+.form-line { display: grid; align-items: center; grid-template-columns: var(--fields); gap: 12px;
+  line-height: 1.65; font-size: 13px; font-weight: 550; text-align: right }
+.form-line > :first-child { text-align: left }
+.form-head { color: var(--muted); font-size: 12px; font-weight: 550; line-height: 1.25;
+  grid-template-columns: calc(var(--name-width) - 12px) var(--fields); padding: 6px 0 9px }
+.form-head > :nth-child(2), .form-head > :nth-child(3) { text-align: left }
+.form-case { display: grid; grid-template-columns: var(--name-width) minmax(0,1fr);
+  align-content: center; padding: 9px 0; border-top: 1px solid var(--line) }
+.form-case:last-child { border-bottom: 1px solid var(--line); margin-bottom: 10px }
+.form-case .closed { align-self: end }
+.form-case .repeated { align-self: start }
+.form-name { grid-row: span 2; display: flex; align-items: center; gap: 14px; padding-right: 10px }
+.form-name svg { width: clamp(58px, 7.5vh, 78px); background: #ecf1f5; shape-rendering: crispEdges }
+.form-name .mixed { fill: #5183b6 }
+.form-name .housing { fill: #a7c7e4 }
+.form-name .job-site { fill: #7132ac; stroke: #7132ac; stroke-width: 1; shape-rendering: auto }
+.form-name span { display: block; color: var(--muted); font-size: 12px; margin-top: 3px }
+.form-time { display: grid; grid-template-columns: 1fr 74px; gap: 6px; align-items: center }
+.form-time strong { font-weight: 650 }
+.form-track { position: relative; background: #eef2f5; height: 7px; border-radius: 2px }
+.form-track i { display: block; height: 100%; background: currentColor; border-radius: 2px }
+.form-track b { position: absolute; top: -4px; bottom: -4px;
+  width: 1px; background: var(--ink) }
+.downtown .row { flex-wrap: wrap }
+.downtown button { border: 1px solid var(--line); color: var(--accent); height: 32px }
+.downtown strong { color: var(--ink) }
+.downtown-grid { display: grid; grid-template-columns: 220px minmax(0,1fr); align-items: center; gap: 28px; margin-top: 14px }
+.downtown-map { display: grid; justify-items: center; gap: 10px; font-size: 12px }
+.downtown-map svg { width: 184px }
+.downtown-map span { display: flex; align-items: center; gap: 7px; line-height: 1.65 }
+.downtown-map span::before { content: ''; width: 11px; height: 11px; background: #dfe7ef; border-radius: 2px }
+.downtown-map span:first-child::before { background: #7132ac }
+.downtown-map span:nth-child(2)::before { background: #68bea9 }
+.downtown-analysis { min-height: 278px }
+.downtown-analysis p { margin: 0 }
+.downtown-analysis .downtown-note { font-size: 12px }
+.downtown table { width: 100%; border-collapse: collapse; font-size: 13px; text-align: right; margin: 12px 0 }
+.downtown caption { text-align: left; font-weight: 600 }
+.downtown th, .downtown td { padding: 6px 0; border-bottom: 1px solid var(--line) }
+.downtown th { font-weight: 550; text-align: inherit }
+.downtown thead { color: var(--muted); font-size: 12px }
+.downtown tr > :first-child { text-align: left }
+.occupancy-bar { display: inline-block; vertical-align: middle; margin-right: 10px; width: clamp(50px, 9vw, 130px); height: 7px; background: #e8eff2 }
+.occupancy-bar i { display: block; height: 100%; background: var(--closed) }
+.occupancy-value { display: grid; grid-template-columns: auto 55px; justify-content: end; align-items: center }
+.continuous strong { color: var(--ink); font-weight: 650 }
+.continuous .caption { display: block; margin-top: 8px }
+@media (max-width: 1100px) {
+  .forms { --fields: 64px minmax(0,1fr) 61px 67px 60px 75px 74px }
+  .form-line { gap: 8px }
+  .form-head { grid-template-columns: calc(var(--name-width) - 8px) var(--fields) }
+  .forms .panel { padding: 16px }
+  .form-name { gap: 9px }
+  .form-controls { gap: 12px }
+  .form-controls .modes button { font-size: 12px }
+}
+@media (max-width: 860px) {
+  .downtown-grid { grid-template-columns: minmax(0,1fr); gap: 14px }
+  .downtown-map { display: flex; justify-content: center; gap: 20px }
+  .downtown-map svg { width: 138px }
+  .form-status { margin-left: 0 }
+  .form-case { grid-template-columns: minmax(0, 1fr) }
+  .form-head { grid-template-columns: var(--fields) }
+  .form-head > :first-child { display: none }
+  .form-name { grid-row: auto; margin-bottom: 5px }
+  .form-name svg { width: 46px }
+}
+@media (max-width: 760px) {
+  .form-controls { grid-template-columns: repeat(2, 1fr) }
+  .form-controls fieldset:nth-child(3), .form-settlement, .form-explanation { grid-column: 1 / -1 }
+  .form-controls legend { font-size: 12px }
+  .form-line { gap: 6px; font-size: 12px }
+  .forms .row { flex-wrap: wrap }
+}
+@media (max-width: 630px) {
+  .downtown table, .downtown thead { font-size: 11px }
+  .occupancy-bar { display: none }
+  .occupancy-value { display: inline }
+  .forms { --fields: 65px minmax(0,1fr) 60px 73px 73px }
+  .form-head .retained, .form-head .filled { display: none }
+  .form-case .form-line { grid-auto-flow: dense; row-gap: 0; padding-block: 4px }
+  .form-case .retained { grid-area: 2 / 1 / 3 / 4; text-align: left }
+  .form-case .filled { grid-area: 2 / 4 / 3 / -1 }
+  .form-case .mobile-label { display: inline; font-weight: 400 }
+}
+@media (max-width: 510px) {
+  .downtown .mobile-label { display: inline }
+  .downtown-map { gap: 10px; font-size: 11px }
+  .downtown-map svg { width: min(32vw, 110px) }
+  .downtown table { font-size: 10px; table-layout: fixed }
+  .downtown thead { font-size: 10px }
+  .downtown th, .downtown td { overflow-wrap: anywhere; padding-inline: 1px }
+  .form-tau { width: 100%; gap: 5px }
+  .form-tau input[type=range] { flex: 1; min-width: 55px }
+  .form-controls fieldset:not(:nth-child(2)) legend { line-height: normal }
+  .forms .panel { padding: 13px }
+  .form-controls { grid-template-columns: minmax(0,1fr); gap: 9px }
+  .form-settlement .modes button { min-height: 44px }
+  .forms { --fields: 1fr 64px 14% 16% 16% }
+  .form-line { gap: 4px; font-size: 11px }
+  .form-head > :nth-child(3) { text-align: right }
+  .form-time { display: block }
+  .form-track, .scale-hint, .full-label { display: none }
+  .form-key, .forms p { font-size: 12px }
+}
+@media (min-width: 961px) and (max-height: 800px) {
+  .forms .panel { padding-block: 13px }
+  .form-case { padding-block: 6px }
+  .form-controls { margin: 11px 0 }
+  .form-key { margin-bottom: 6px }
+}

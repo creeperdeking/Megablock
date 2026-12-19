@@ -3,7 +3,7 @@ using Godot;
 namespace Megablock;
 
 /// <summary>
-/// Vertex-colored terrain. One vertex per half-block sample, two triangles per sample cell.
+/// Each half-block altitude sample sits at the center of one texel.
 /// </summary>
 public static class TerrainMesh
 {
@@ -27,58 +27,32 @@ public static class TerrainMesh
         (1200f, new Color(6 / 255f, 28 / 255f, 52 / 255f)),
     ];
 
-    public static ArrayMesh? Build(HalfBlockAltitudes grid, float cellPixels)
+    public static (ArrayMesh? Mesh, ImageTexture? Texture) Build(HalfBlockAltitudes? grid, float cellPixels)
     {
-        if (grid.Columns < 2 || grid.Rows < 2)
-            return null;
+        if (grid == null || grid.Columns < 2 || grid.Rows < 2)
+            return (null, null);
 
-        var count = grid.Columns * grid.Rows;
-        var vertices = new Vector3[count];
-        var colors = new Color[count];
-        var uvs = new Vector2[count];
+        var rgba = new byte[grid.Meters.Length * 4];
+        for (int i = 0; i < grid.Meters.Length; i++)
+        {
+            var color = Shade(grid.Meters[i]);
+            rgba[4 * i] = (byte)color.R8;
+            rgba[4 * i + 1] = (byte)color.G8;
+            rgba[4 * i + 2] = (byte)color.B8;
+            rgba[4 * i + 3] = 255;
+        }
+        using var image = Image.CreateFromData(grid.Columns, grid.Rows, false, Image.Format.Rgba8, rgba);
         var step = grid.Step * cellPixels;
-        for (var row = 0; row < grid.Rows; row++)
-        {
-            for (var column = 0; column < grid.Columns; column++)
-            {
-                var index = row * grid.Columns + column;
-                vertices[index] = new Vector3(column * step, row * step, 0);
-                colors[index] = Shade(grid.Meters[index]);
-            }
-        }
-
-        var cellsX = grid.Columns - 1;
-        var cellsY = grid.Rows - 1;
-        var indices = new int[cellsX * cellsY * 6];
-        var cursor = 0;
-        for (var row = 0; row < cellsY; row++)
-        {
-            var rowStart = row * grid.Columns;
-            var next = rowStart + grid.Columns;
-            for (var column = 0; column < cellsX; column++)
-            {
-                var topLeft = rowStart + column;
-                var topRight = topLeft + 1;
-                var bottomLeft = next + column;
-                var bottomRight = bottomLeft + 1;
-                indices[cursor++] = topLeft;
-                indices[cursor++] = topRight;
-                indices[cursor++] = bottomRight;
-                indices[cursor++] = topLeft;
-                indices[cursor++] = bottomRight;
-                indices[cursor++] = bottomLeft;
-            }
-        }
-
+        float w = (grid.Columns - 1) * step, h = (grid.Rows - 1) * step;
+        float u = 0.5f / grid.Columns, v = 0.5f / grid.Rows;
         var arrays = new Godot.Collections.Array();
         arrays.Resize((int)Mesh.ArrayType.Max);
-        arrays[(int)Mesh.ArrayType.Vertex] = vertices;
-        arrays[(int)Mesh.ArrayType.Color] = colors;
-        arrays[(int)Mesh.ArrayType.TexUV] = uvs;
-        arrays[(int)Mesh.ArrayType.Index] = indices;
+        arrays[(int)Mesh.ArrayType.Vertex] = new Vector2[] { new(0, 0), new(w, 0), new(w, h), new(0, h) };
+        arrays[(int)Mesh.ArrayType.TexUV] = new Vector2[] { new(u, v), new(1 - u, v), new(1 - u, 1 - v), new(u, 1 - v) };
+        arrays[(int)Mesh.ArrayType.Index] = new[] { 0, 1, 2, 0, 2, 3 };
         var mesh = new ArrayMesh();
         mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
-        return mesh;
+        return (mesh, ImageTexture.CreateFromImage(image));
     }
 
     public static Color Shade(float meters)

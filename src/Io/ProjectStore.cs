@@ -4,29 +4,56 @@ using System.Text.Json.Serialization;
 
 namespace Megablock;
 
-/// <summary>Which map layers are drawn. A missing saved value means every layer is on.</summary>
-public readonly record struct MapLayers(bool Altitude, bool Rivers, bool Contours, bool Elevations, bool Blocks, bool Infrastructure)
+// Values are persisted bit positions.
+public enum MapLayer
 {
-    public static MapLayers All => FromMask(63);
+    Altitude, Rivers, Contours, Elevations, Blocks,
+    Highways, Exits, Arterials, Rail, Gateways, Zoning, Reference = 12, Farmland = 13 // Bit 11 marks the current encoding.
+}
+
+public readonly record struct MapLayers(bool Altitude, bool Rivers, bool Contours, bool Elevations, bool Blocks,
+    bool Highways, bool Exits, bool Arterials, bool Rail, bool Gateways, bool Zoning = false, bool Reference = false, bool Farmland = false)
+{
+    private const int Extended = 1 << 11;
+    public static MapLayers All => new(true, true, true, true, true, true, true, true, true, true);
+    public static MapLayers Minimal => new(true, false, false, false, true, true, false, false, true, false);
+
+    public bool this[MapLayer layer] => (ToMask() & (1 << (int)layer)) != 0;
+    public MapLayers With(MapLayer layer, bool visible)
+    {
+        int bit = 1 << (int)layer;
+        return FromMask(visible ? ToMask() | bit : ToMask() & ~bit);
+    }
 
     public int ToMask() =>
-        (Altitude ? 1 : 0)
+        Extended | (Altitude ? 1 : 0)
         | (Rivers ? 2 : 0)
         | (Contours ? 4 : 0)
         | (Elevations ? 8 : 0)
         | (Blocks ? 16 : 0)
-        | (Infrastructure ? 32 : 0);
+        | (Highways ? 32 : 0)
+        | (Exits ? 64 : 0)
+        | (Arterials ? 128 : 0)
+        | (Rail ? 256 : 0)
+        | (Gateways ? 512 : 0)
+        | (Zoning ? 1024 : 0)
+        | (Reference ? 4096 : 0)
+        | (Farmland ? 8192 : 0);
 
-    public static MapLayers FromMask(int mask) => new(
-        (mask & 1) != 0,
-        (mask & 2) != 0,
-        (mask & 4) != 0,
-        (mask & 8) != 0,
-        (mask & 16) != 0,
-        (mask & 32) != 0);
+    public static MapLayers FromMask(int mask)
+    {
+        if (mask < 0) return All;
+        if ((mask & Extended) == 0)
+            mask = (mask & 1024) != 0 ? mask & 1023 : (mask & 31) | ((mask & 32) != 0 ? 0b11111 << 5 : 0);
+        bool Has(MapLayer layer) => (mask & (1 << (int)layer)) != 0;
+        return new(Has(MapLayer.Altitude), Has(MapLayer.Rivers), Has(MapLayer.Contours),
+            Has(MapLayer.Elevations), Has(MapLayer.Blocks), Has(MapLayer.Highways),
+            Has(MapLayer.Exits), Has(MapLayer.Arterials), Has(MapLayer.Rail), Has(MapLayer.Gateways),
+            Has(MapLayer.Zoning), Has(MapLayer.Reference), Has(MapLayer.Farmland));
+    }
 }
 
-public readonly record struct EditorView(float? MapX, float? MapY, float? MapZoom, int Layers = -1)
+public readonly record struct EditorView(float? MapX, float? MapY, float? MapZoom, int Layers = -1, float UiScale = 0f)
 {
     public static EditorView Default { get; } = new(null, null, null);
 
@@ -46,9 +73,9 @@ public sealed class LoadResult
     public IReadOnlyList<string> Warnings { get; init; } = Array.Empty<string>();
 }
 
-public static partial class ProjectStore
+public static class ProjectStore
 {
-    private const int CityVersion = 3;
+    private const int CityVersion = 4;
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,
@@ -56,27 +83,9 @@ public static partial class ProjectStore
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     };
 
-    private static readonly JsonSerializerOptions Compact = new(JsonOptions) { WriteIndented = false };
-
     public static void Save(EditorSession session, string dataDirectory)
     {
-        var templatesDirectory = Path.Combine(dataDirectory, "templates");
-        Directory.CreateDirectory(templatesDirectory);
-
-        var live = new HashSet<string>(session.Library.All.Select(template => SafeFileName(template.Id) + ".json"), StringComparer.OrdinalIgnoreCase);
-        foreach (var existing in Directory.EnumerateFiles(templatesDirectory, "*.json"))
-        {
-            if (!live.Contains(Path.GetFileName(existing)))
-                File.Delete(existing);
-        }
-
-        foreach (var template in session.Library.All)
-        {
-            var dto = ToDto(template);
-            var json = JsonSerializer.Serialize(dto, JsonOptions);
-            File.WriteAllText(Path.Combine(templatesDirectory, SafeFileName(template.Id) + ".json"), json);
-        }
-
+        Directory.CreateDirectory(dataDirectory);
         using var save = new PendingCity(dataDirectory);
         save.Write(CityJson(session.City));
         save.Publish();
@@ -102,18 +111,12 @@ public static partial class ProjectStore
             Width = city.Width,
             Height = city.Height,
             Year = city.Year,
-            Placements = city.Placements.Select(ToPlacementDto).ToArray(),
-            Zones = city.Zones.Count == 0
-                ? null
-                : city.Zones.Select(zone => new CityZoneDto
-                {
-                    ZoneId = zone.ZoneId,
-                    X = zone.X,
-                    Y = zone.Y,
-                    CellsWide = zone.CellsWide,
-                    CellsHigh = zone.CellsHigh,
-                    Use = (int)zone.Use,
-                }).ToArray(),
+            Wind = city.Wind,
+            Gateways = city.Gateways.Count == 0 ? null : city.Gateways.ToArray(),
+            Policy = city.Policy == CityPolicy.Default ? null : city.Policy,
+            LandZoning = city.LandZoning.Count == 0 ? null : city.LandZoning.Select(z =>
+                new[] { z.Key.Bx, z.Key.By, (int)z.Value.MaxResidential, (int)z.Value.AllowedUses }).ToArray(),
+            Placements = city.Placements.ToArray(),
             HydroPlants = city.HydroPlants.Count == 0
                 ? null
                 : city.HydroPlants.Select(plant => new HydroPlantDto { X = plant.X, Y = plant.Y, Power = plant.PowerWatts }).ToArray(),
@@ -129,7 +132,7 @@ public static partial class ProjectStore
                 }).ToArray(),
             PerimeterRoads = city.PerimeterRoads.Count == 0 ? null
                 : JsonSerializer.SerializeToElement(city.PerimeterRoads, JsonOptions),
-            Infrastructure = WriteInfrastructure(city.Infrastructure, city.HighwayJunctions, city.HighwayExits) is { } graph
+            Infrastructure = WriteInfrastructure(city.Infrastructure, city.HighwayJunctions) is { } graph
                 ? JsonSerializer.SerializeToElement(graph, JsonOptions) : null,
             HalfBlockAltitudes = city.HalfBlockAltitudes is { } grid
                 ? JsonSerializer.SerializeToElement(WriteHalfBlockAltitudes(grid)) : null,
@@ -167,41 +170,32 @@ public static partial class ProjectStore
             MapY = view.MapY,
             MapZoom = view.MapZoom,
             Layers = view.ShownLayers.ToMask(),
+            UiScale = view.UiScale,
         };
         File.WriteAllText(Path.Combine(dataDirectory, "view.json"), JsonSerializer.Serialize(dto, JsonOptions));
+    }
+
+    // Reading a reference never creates, repairs or activates a save slot.
+    public static ReferenceCity ReadReference(string dataDirectory, MapSlot slot)
+    {
+        var warnings = new List<string>();
+        if (slot.Id.Length is 0 or > 64 || !slot.Id.All(char.IsAsciiLetterOrDigit))
+            throw new InvalidDataException("Invalid reference map ID.");
+        var city = ReadCity(Path.Combine(dataDirectory, "maps", slot.Id, "city.json"), warnings);
+        DropInvalidCityPlacements(city, warnings);
+        if (warnings.Count != 0) throw new InvalidDataException(warnings[0]);
+        return new ReferenceCity(slot.Name, city);
     }
 
     public static LoadResult Load(string dataDirectory)
     {
         Directory.CreateDirectory(dataDirectory);
         var warnings = new List<string>();
-        var library = new TemplateLibrary();
-        var templatesDirectory = Path.Combine(dataDirectory, "templates");
-        Directory.CreateDirectory(templatesDirectory);
-
-        foreach (var path in Directory.EnumerateFiles(templatesDirectory, "*.json"))
-        {
-            try
-            {
-                var template = ReadTemplate(path);
-                if (library.Find(template.Id) != null)
-                {
-                    warnings.Add($"Skipped duplicate block id {template.Id}.");
-                    continue;
-                }
-
-                library.Add(template);
-            }
-            catch (Exception ex)
-            {
-                warnings.Add($"Skipped {Path.GetFileName(path)}: {ex.Message}");
-            }
-        }
 
         var cityPath = Path.Combine(dataDirectory, "city.json");
         CityDocument city;
         var createdDefault = !File.Exists(cityPath);
-        if (!File.Exists(cityPath))
+        if (createdDefault)
         {
             city = new CityDocument(EditorConstants.DefaultCitySize, EditorConstants.DefaultCitySize);
         }
@@ -221,34 +215,14 @@ public static partial class ProjectStore
             }
         }
 
-        if (library.Count == 0)
-        {
-            const int size = EditorConstants.DefaultTemplateSize;
-            library.Add(new BlockTemplate(Guid.NewGuid().ToString("N"), "Block", size, size));
-            createdDefault = true;
-        }
-
-        var zoneDirectory = Path.Combine(dataDirectory, "zones");
-        var roadsDirectory = Path.Combine(dataDirectory, "roads");
-        if (Directory.Exists(roadsDirectory)) library.UpdateRoads(RoadStore.ReadAll(roadsDirectory));
-        if (Directory.Exists(zoneDirectory))
-            library.UpdateZones(ZoneStore.ReadAll(zoneDirectory));
-        warnings.AddRange(TemplateMath.Normalize(library));
-        DropInvalidCityPlacements(city, library, warnings);
+        DropInvalidCityPlacements(city, warnings);
         ApplyHalfBlockAltitudes(city, dataDirectory);
 
         var session = new EditorSession(city);
-        foreach (var design in library.ZoneDesigns) session.Library.ZoneDesigns.Add(design.Key, design.Value);
-        session.Library.UpdateRoads(library.RoadDesigns.Values);
-        foreach (var template in library.All.OrderBy(template => template.Name, StringComparer.OrdinalIgnoreCase))
-            session.AdoptLoaded(template, select: false);
-
-        var first = session.Library.All.OrderBy(template => template.Name, StringComparer.OrdinalIgnoreCase).First();
-        session.SelectLoaded(first.Id);
         if (warnings.Count > 0)
             session.SetStatus(string.Join(" ", warnings));
         else if (createdDefault)
-            session.SetStatus("Choose a block to place on the map.");
+            session.SetStatus("Choose Place blocks to start building.");
 
         return new LoadResult
         {
@@ -259,33 +233,10 @@ public static partial class ProjectStore
         };
     }
 
-    /// <summary>Reads the open city.json and view.json. Terrain files in the data directory replace stored altitudes, as Load does.</summary>
-    public static (CityDocument City, EditorView View, IReadOnlyList<string> Warnings) ReadOpenCity(string dataDirectory, TemplateLibrary library)
+    public static (CityDocument City, EditorView View, IReadOnlyList<string> Warnings) ReadOpenCity(string dataDirectory)
     {
-        var warnings = new List<string>();
-        var cityPath = Path.Combine(dataDirectory, "city.json");
-        CityDocument city;
-        if (!File.Exists(cityPath))
-        {
-            city = new CityDocument(EditorConstants.DefaultCitySize, EditorConstants.DefaultCitySize);
-        }
-        else
-        {
-            try
-            {
-                city = ReadCity(cityPath, warnings);
-            }
-            catch (Exception ex)
-            {
-                File.Copy(cityPath, cityPath + ".invalid", overwrite: true);
-                warnings.Add($"City file could not be read ({ex.Message}). A new city was started.");
-                city = new CityDocument(EditorConstants.DefaultCitySize, EditorConstants.DefaultCitySize);
-            }
-        }
-
-        DropInvalidCityPlacements(city, library, warnings);
-        ApplyHalfBlockAltitudes(city, dataDirectory);
-        return (city, ReadView(dataDirectory), warnings);
+        var loaded = Load(dataDirectory);
+        return (loaded.Session.City, loaded.View, loaded.Warnings);
     }
 
     public static void WriteEmptyCity(string path, int width, int height)
@@ -301,6 +252,7 @@ public static partial class ProjectStore
             Width = width,
             Height = height,
             Year = CityDocument.StartYear,
+            Wind = PrevailingWind.Default,
         };
         File.WriteAllText(path, JsonSerializer.Serialize(dto, JsonOptions));
     }
@@ -318,9 +270,10 @@ public static partial class ProjectStore
                 return EditorView.Default;
             // Older saves could open a design tab. Only tab 0 stored a map camera.
             var layers = dto.Layers ?? -1;
+            float scale = dto.UiScale is >= 1 and <= 2.25f ? dto.UiScale : 0;
             return dto.Tab == 0
-                ? new EditorView(dto.MapX, dto.MapY, dto.MapZoom, layers)
-                : new EditorView(null, null, null, layers);
+                ? new EditorView(dto.MapX, dto.MapY, dto.MapZoom, layers, scale)
+                : new EditorView(null, null, null, layers, scale);
         }
         catch (Exception)
         {
@@ -328,35 +281,24 @@ public static partial class ProjectStore
         }
     }
 
-    private static void DropInvalidCityPlacements(CityDocument city, TemplateLibrary library, List<string> warnings)
+    private static void DropInvalidCityPlacements(CityDocument city, List<string> warnings)
     {
-        var kept = new List<Placement>();
+        // Grid-aligned blocks overlap only at identical origins. Older maps can also have offset blocks.
+        const int size = EditorConstants.BlockCells;
+        bool aligned = city.Placements.TrueForAll(p => p.X % size == 0 && p.Y % size == 0);
+        var origins = new HashSet<(int X, int Y)>();
+        var kept = new List<Placement>(city.Placements.Count);
         foreach (var placement in city.Placements)
         {
-            var template = library.Find(placement.TemplateId);
-            if (template == null)
-            {
-                warnings.Add("Removed a city placement that pointed at a missing block.");
-                continue;
-            }
-
-            if (!StampRules.Fits(city.Width, city.Height, placement.X, placement.Y, template.Width, template.Height))
+            if (!StampRules.Fits(city, placement.X, placement.Y))
             {
                 warnings.Add("Removed a city placement that did not fit.");
                 continue;
             }
 
-            var overlaps = false;
-            foreach (var earlier in kept)
-            {
-                var other = library.Find(earlier.TemplateId);
-                if (other != null && StampRules.Overlaps(placement.X, placement.Y, template.Width, template.Height, earlier.X, earlier.Y, other.Width, other.Height))
-                {
-                    overlaps = true;
-                    break;
-                }
-            }
-
+            bool overlaps = aligned
+                ? !origins.Add((placement.X, placement.Y))
+                : kept.Exists(p => StampRules.Overlaps(p, placement.X, placement.Y));
             if (overlaps)
             {
                 warnings.Add("Removed an overlapping city placement.");
@@ -371,60 +313,6 @@ public static partial class ProjectStore
             city.Placements.Clear();
             city.Placements.AddRange(kept);
         }
-        city.PrunePerimeterRoads(library);
-        if (city.PruneHighwayExits(library) > 0) warnings.Add("Skipped invalid or closely spaced highway exits.");
-    }
-
-    private static BlockTemplate ReadTemplate(string path)
-    {
-        var dto = JsonSerializer.Deserialize<TemplateDto>(File.ReadAllText(path), JsonOptions)
-            ?? throw new InvalidDataException("Block file is empty.");
-        return FromDto(dto);
-    }
-
-    private static BlockTemplate FromDto(TemplateDto dto)
-    {
-        if (dto.Version > EditorConstants.DocumentVersion)
-            throw new InvalidDataException($"Block file version {dto.Version} is newer than this editor.");
-        if (string.IsNullOrWhiteSpace(dto.Id))
-            throw new InvalidDataException("Block file is missing an id.");
-        SafeFileName(dto.Id);
-        if (dto.Width < 1 || dto.Height < 1 || dto.Width > EditorConstants.MaxTemplateSize || dto.Height > EditorConstants.MaxTemplateSize)
-            throw new InvalidDataException("Block size is out of range.");
-        if (dto.Cells == null || dto.Cells.Length != dto.Width * dto.Height)
-            throw new InvalidDataException("Block cell count does not match its size.");
-
-        var template = new BlockTemplate(dto.Id, dto.Name ?? "Block", dto.Width, dto.Height);
-        var cells = dto.Cells.Select(Cell.Unpack).ToArray();
-        for (var i = 0; i < cells.Length; i++)
-        {
-            if (cells[i].Kind == CellKind.Building)
-                cells[i] = Cell.Empty;
-        }
-        var children = (dto.Children ?? Array.Empty<PlacementDto>())
-            .Where(child => !string.IsNullOrWhiteSpace(child.TemplateId))
-            .Select(child => new Placement(child.TemplateId, child.X, child.Y, child.Symmetry ?? 0))
-            .ToArray();
-        var zones = (dto.Zones ?? Array.Empty<ZoneDto>())
-            .Select(zone => new ZoneMark(
-                zone.X,
-                zone.Y,
-                (BuildingUse)zone.Use,
-                (byte)Math.Clamp(zone.Floors, 1, EditorConstants.MaxBuildingFloors),
-                string.IsNullOrWhiteSpace(zone.ZoneId) ? null : zone.ZoneId))
-            .ToArray();
-        var surveys = (dto.Surveys ?? Array.Empty<SurveyDto>())
-            .Select(line => new SurveyLine(line.X0, line.Y0, line.X1, line.Y1))
-            .ToArray();
-        if (dto.Network?.Nodes == null || dto.Network.Edges == null)
-            throw new InvalidDataException("Block file is missing its road network.");
-        template.LoadContents(cells, children, zones: zones, surveys: surveys);
-        template.LoadNetwork(ReadNetwork(dto.Network, dto.Width, dto.Height));
-        template.Mirror = MirrorMode.Four;
-        var spacingX = dto.RulerSpacing == 0 ? BlockTemplate.DefaultRulerSpacing : dto.RulerSpacing;
-        var spacingY = dto.RulerSpacingY == 0 ? spacingX : dto.RulerSpacingY;
-        template.SetRuler(spacingX, spacingY, dto.RulerOriginX, dto.RulerOriginY);
-        return template;
     }
 
     private static CityDocument ReadCity(string path, List<string> warnings) =>
@@ -434,53 +322,37 @@ public static partial class ProjectStore
     {
         var dto = JsonSerializer.Deserialize<CityDto>(json, JsonOptions)
             ?? throw new InvalidDataException("City file is empty.");
-        if (dto.Version != CityVersion)
-            throw new InvalidDataException($"Expected city file version {CityVersion}, found {dto.Version}.");
+        if (dto.Version is not (3 or CityVersion))
+            throw new InvalidDataException($"Expected city file version 3 or {CityVersion}, found {dto.Version}.");
         var city = new CityDocument(dto.Width, dto.Height)
         {
             Year = dto.Year == 0 ? CityDocument.StartYear : dto.Year,
+            Wind = dto.Wind ?? PrevailingWind.Default,
         };
-        foreach (var placement in dto.Placements ?? Array.Empty<PlacementDto>())
-        {
-            if (string.IsNullOrWhiteSpace(placement.TemplateId))
-            {
-                warnings.Add("Skipped a city placement with no block id.");
-                continue;
-            }
 
-            city.Placements.Add(new Placement(placement.TemplateId, placement.X, placement.Y, placement.Symmetry ?? 0)
-                { Source = placement.Source });
-        }
+        // Legacy v3 templateId and symmetry are ignored by the placement serializer.
+        city.Policy = dto.Policy ?? CityPolicy.Default;
+        if (dto.Gateways != null) city.Gateways.AddRange(dto.Gateways);
+        if (dto.Placements != null) city.Placements.AddRange(dto.Placements);
 
         if (dto.PerimeterRoads is { } roads)
         {
             if (roads.ValueKind != JsonValueKind.Array) warnings.Add("Skipped invalid perimeter roads.");
-            else foreach (var entry in roads.EnumerateArray())
+            var sections = new Dictionary<(bool, int), List<PerimeterRoad>>();
+            if (roads.ValueKind == JsonValueKind.Array)
+            foreach (var entry in roads.EnumerateArray())
             {
                 if (!TryProfile<PerimeterRoad>(entry, out var r) || !r.Fits(city) ||
-                    city.PerimeterRoads.Any(old => old.Vertical == r.Vertical && old.At == r.At &&
-                        old.Start < r.End && old.End > r.Start))
+                    (sections.TryGetValue((r.Vertical, r.At), out var existing) &&
+                        existing.Any(old => old.Start < r.End && old.End > r.Start)))
                     warnings.Add("Skipped an invalid or overlapping perimeter road.");
                 else if (r.Lanes != PerimeterRoad.DefaultLanes)
+                {
+                    if (existing == null) sections[(r.Vertical, r.At)] = existing = [];
+                    existing.Add(r);
                     city.PerimeterRoads.Add(r);
+                }
             }
-        }
-
-        foreach (var zone in dto.Zones ?? Array.Empty<CityZoneDto>())
-        {
-            if (string.IsNullOrWhiteSpace(zone.ZoneId) || zone.CellsWide < 1 || zone.CellsHigh < 1)
-            {
-                warnings.Add("Skipped a city zone with no design.");
-                continue;
-            }
-
-            if (zone.X < 0 || zone.Y < 0 || zone.X + zone.CellsWide > city.Width || zone.Y + zone.CellsHigh > city.Height)
-            {
-                warnings.Add("Skipped a city zone that did not fit.");
-                continue;
-            }
-
-            city.Zones.Add(new CityZone(zone.ZoneId, zone.X, zone.Y, zone.CellsWide, zone.CellsHigh, (BuildingUse)zone.Use));
         }
 
         var step = EditorConstants.InfrastructureCells;
@@ -506,12 +378,22 @@ public static partial class ProjectStore
             city.HydroConduits.Add(new HydroVertex(vertex.PlantX, vertex.PlantY, vertex.X, vertex.Y, Math.Max(0, vertex.Chain)));
         }
 
-
         if (dto.Infrastructure is { } infrastructure)
             ReadInfrastructure(infrastructure, city, warnings);
         if (dto.HalfBlockAltitudes is { } altitudes)
             ReadHalfBlockAltitudes(altitudes, city, warnings);
 
+        if (dto.LandZoning != null)
+        {
+            const int size = EditorConstants.BlockCells;
+            var built = city.Placements.Select(p => (p.X / size, p.Y / size)).ToHashSet();
+            foreach (var row in dto.LandZoning)
+            {
+                if (row is [var x, var y, >= 0 and <= 6, >= 0 and <= 31] && city.IsLand(x, y) && !built.Contains((x, y)))
+                    city.LandZoning[(x, y)] = new((ResidentialDensityTier)row[2], (BlockUses)row[3]);
+                else warnings.Add("Skipped invalid land zoning.");
+            }
+        }
         return city;
     }
 
@@ -621,7 +503,7 @@ public static partial class ProjectStore
     }
 
     private static InfrastructureGraphDto? WriteInfrastructure(InfrastructureNetwork network,
-        IReadOnlyList<HighwayJunction> junctions, IReadOnlyList<HighwayExit> exits)
+        IReadOnlyList<HighwayJunction> junctions)
     {
         if (network.Edges.Count == 0 && junctions.Count == 0)
             return null;
@@ -642,8 +524,8 @@ public static partial class ProjectStore
                 Volume = edge.VolumeCubicMeters,
                 Name = edge.Name,
                 Lanes = edge.Lanes,
+                Rail = edge.Rail,
             }).ToArray(),
-            Exits = exits.Count == 0 ? null : exits.ToArray(),
             Junctions = junctions.Count == 0
                 ? null
                 : junctions.Select(junction => new HighwayJunctionDto { X = junction.X, Y = junction.Y, Kind = junction.Kind.ToString(), Turns = junction.Turns }).ToArray(),
@@ -758,35 +640,21 @@ public static partial class ProjectStore
                         lanes = profile.Override;
                     else warnings.Add("Invalid highway lane counts. Using three lanes each way.");
                 }
-                edges.Add(new InfrastructureEdge(from, to, kind, height, volume, name, lanes));
+                RailSpec? rail = null;
+                if (kind == InfrastructureKind.Railway && edge.TryGetProperty("rail", out var spec))
+                {
+                    if (TryProfile<RailSpec>(spec, out var savedRail) && Enum.IsDefined(savedRail.Mode))
+                        rail = savedRail;
+                    else warnings.Add("Invalid rail profile. Using single-line subway.");
+                }
+                edges.Add(new InfrastructureEdge(from, to, kind, height, volume, name, lanes, rail));
             }
         }
 
         city.Infrastructure.Restore(nodes, edges);
         city.Infrastructure.SplitCrossings();
         city.Infrastructure.MergeStraightRuns();
-        if (infrastructure.TryGetProperty("exits", out var exits) && exits.ValueKind == JsonValueKind.Array)
-        {
-            foreach (var value in exits.EnumerateArray())
-            {
-                if (value.ValueKind == JsonValueKind.Object &&
-                    value.TryGetProperty("x",out var x) && x.ValueKind == JsonValueKind.Number && x.TryGetDouble(out double px) &&
-                    value.TryGetProperty("y",out var y) && y.ValueKind == JsonValueKind.Number && y.TryGetDouble(out double py) &&
-                    value.TryGetProperty("dx",out var dx) && dx.ValueKind == JsonValueKind.Number && dx.TryGetInt32(out int vx) &&
-                    value.TryGetProperty("dy",out var dy) && dy.ValueKind == JsonValueKind.Number && dy.TryGetInt32(out int vy))
-                {
-                    RampPair? ReadPair(string key)
-                    {
-                        if (!value.TryGetProperty(key, out var pair)) return null;
-                        if (TryProfile<RampPair>(pair, out var r) && r.Valid) return r;
-                        warnings.Add("Invalid ramp capacity. Using standard ramps.");
-                        return RampPair.Standard;
-                    }
-                    city.HighwayExits.Add(new(px,py,vx,vy,ReadPair("ramps"),ReadPair("reverse")));
-                }
-                else warnings.Add("Skipped a malformed highway exit.");
-            }
-        }
+        // Legacy exit arrays are ignored. Exits are derived from the current map.
         if (!infrastructure.TryGetProperty("junctions", out var junctionArray) || junctionArray.ValueKind != JsonValueKind.Array)
             return;
         foreach (var junction in junctionArray.EnumerateArray())
@@ -841,203 +709,17 @@ public static partial class ProjectStore
         }
     }
 
-    private static TemplateDto ToDto(BlockTemplate template) => new()
-    {
-        Version = EditorConstants.DocumentVersion,
-        Id = template.Id,
-        Name = template.Name,
-        Width = template.Width,
-        Height = template.Height,
-        Mirror = (int)MirrorMode.Four,
-        RulerSpacing = template.RulerSpacing,
-        RulerSpacingY = template.RulerSpacingY,
-        RulerOriginX = template.RulerOriginX,
-        RulerOriginY = template.RulerOriginY,
-        Cells = template.Cells.Select(cell => cell.Pack()).ToArray(),
-        Network = WriteNetwork(template.Network),
-        Zones = WriteZones(template),
-        Surveys = template.Surveys.Count > 0
-            ? template.Surveys.Select(line => new SurveyDto { X0 = line.X0, Y0 = line.Y0, X1 = line.X1, Y1 = line.Y1 }).ToArray()
-            : null,
-        Children = template.Children.Select(ToPlacementDto).ToArray(),
-    };
-
-    private static ZoneDto[]? WriteZones(BlockTemplate template)
-    {
-        if (template.Zones.Count == 0)
-            return null;
-        var filled = template.FilledZones();
-        var layout = template.ZoneLayout;
-        return template.Zones.Select(mark =>
-        {
-            var dto = new ZoneDto
-            {
-                X = mark.X,
-                Y = mark.Y,
-                Use = (int)mark.Use,
-                Floors = mark.Floors,
-                ZoneId = mark.ZoneId,
-            };
-            var index = layout.HitIndex(mark.X, mark.Y);
-            if (index < 0)
-                return dto;
-            var face = layout.Faces[index];
-            foreach (var zone in filled)
-            {
-                if (!ReferenceEquals(zone.Face, face))
-                    continue;
-                dto.NodeArea = zone.NodeAreaM2;
-                dto.Area = zone.RealAreaM2;
-                dto.Roads = zone.Roads;
-                dto.Intersections = zone.Intersections;
-                break;
-            }
-
-            return dto;
-        }).ToArray();
-    }
-
-    private static PlacementDto ToPlacementDto(Placement placement) => new()
-    {
-        Source = placement.Source,
-        TemplateId = placement.TemplateId,
-        X = placement.X,
-        Y = placement.Y,
-        Symmetry = placement.Symmetry == 0 ? null : placement.Symmetry,
-    };
-
-    private static string SafeFileName(string id)
-    {
-        if (string.IsNullOrWhiteSpace(id) || id.Length > 80 || id.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '-' && c != '_'))
-            throw new InvalidDataException("Block id cannot be used as a file name.");
-        return id;
-    }
-
-    // Keep the flat array compatible with existing templates.
-    // Indenting each cell adds 65,536 lines to a standard block.
-    private sealed class PackedCellsConverter : JsonConverter<int[]>
-    {
-        public override int[]? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
-            JsonSerializer.Deserialize<int[]>(ref reader, options);
-
-        public override void Write(Utf8JsonWriter writer, int[] value, JsonSerializerOptions options) =>
-            writer.WriteRawValue(JsonSerializer.SerializeToUtf8Bytes(value, Compact), skipInputValidation: true);
-    }
-
-    private sealed class TemplateDto
-    {
-        public int Version { get; set; }
-        public string Id { get; set; } = "";
-        public string? Name { get; set; }
-        public int Width { get; set; }
-        public int Height { get; set; }
-        public int Mirror { get; set; }
-        public int RulerSpacing { get; set; }
-        public int RulerSpacingY { get; set; }
-        public int RulerOriginX { get; set; }
-        public int RulerOriginY { get; set; }
-        [JsonConverter(typeof(PackedCellsConverter))]
-        public int[]? Cells { get; set; }
-        public GridCell[]? Entries { get; set; }
-        public NetworkDto? Network { get; set; }
-        public ZoneDto[]? Zones { get; set; }
-        public SurveyDto[]? Surveys { get; set; }
-        public PlacementDto[]? Children { get; set; }
-    }
-
-    private sealed class ZoneDto
-    {
-        public float X { get; set; }
-        public float Y { get; set; }
-        public int Use { get; set; }
-        public int Floors { get; set; }
-        public string? ZoneId { get; set; }
-        public double? NodeArea { get; set; }
-        public double? Area { get; set; }
-        public int[]? Roads { get; set; }
-        public int[]? Intersections { get; set; }
-    }
-
-    private sealed class SurveyDto
-    {
-        public float X0 { get; set; }
-        public float Y0 { get; set; }
-        public float X1 { get; set; }
-        public float Y1 { get; set; }
-    }
-
-    private static NetworkDto WriteNetwork(RoadNetwork network) => new()
-    {
-        Nodes = network.Nodes.Select(node => new NodeDto { Id = node.Id, X = node.X, Y = node.Y, Outside = node.Outside }).ToArray(),
-        Edges = network.Edges.Select(edge => new EdgeDto { From = edge.From, To = edge.To, Thickness = edge.ThicknessMeters, Type = edge.Type }).ToArray(),
-    };
-
-    private static RoadNetwork ReadNetwork(NetworkDto dto, int width, int height)
-    {
-        var seen = new HashSet<int>();
-        var nodes = new List<RoadNode>();
-        foreach (var node in dto.Nodes!.OrderBy(item => item.Id))
-        {
-            if (!seen.Add(node.Id))
-                throw new InvalidDataException("Road network repeats a node id.");
-            if (node.X < 0 || node.Y < 0 || node.X > width || node.Y > height)
-                throw new InvalidDataException("Road network node is outside the block.");
-            var outside = node.X == 0 || node.Y == 0 || node.X == width || node.Y == height;
-            nodes.Add(new RoadNode(node.Id, node.X, node.Y, outside));
-        }
-
-        var edges = new List<RoadEdge>();
-        foreach (var edge in dto.Edges!)
-        {
-            if (!seen.Contains(edge.From) || !seen.Contains(edge.To) || edge.From == edge.To)
-                throw new InvalidDataException("Road network edge does not join two nodes.");
-            if (edge.Thickness <= 0f)
-                throw new InvalidDataException("Road network edge has no thickness.");
-            edges.Add(new RoadEdge(edge.From, edge.To, edge.Thickness, string.IsNullOrWhiteSpace(edge.Type) ? null : edge.Type));
-        }
-
-        return new RoadNetwork(nodes, edges);
-    }
-
-    private sealed class NetworkDto
-    {
-        public NodeDto[]? Nodes { get; set; }
-        public EdgeDto[]? Edges { get; set; }
-    }
-
-    private sealed class NodeDto
-    {
-        public int Id { get; set; }
-        public int X { get; set; }
-        public int Y { get; set; }
-        public bool Outside { get; set; }
-    }
-
-    private sealed class EdgeDto
-    {
-        public int From { get; set; }
-        public int To { get; set; }
-        public float Thickness { get; set; }
-        public string? Type { get; set; }
-    }
-
-    private sealed class PlacementDto
-    {
-        public SourceCounts? Source { get; set; }
-        public string TemplateId { get; set; } = "";
-        public int X { get; set; }
-        public int Y { get; set; }
-        public int? Symmetry { get; set; }
-    }
-
     private sealed class CityDto
     {
         public int Version { get; set; }
         public int Width { get; set; }
         public int Height { get; set; }
         public int Year { get; set; }
-        public PlacementDto[]? Placements { get; set; }
-        public CityZoneDto[]? Zones { get; set; }
+        public PrevailingWind? Wind { get; set; }
+        public CityGateway[]? Gateways { get; set; }
+        public CityPolicy? Policy { get; set; }
+        public int[][]? LandZoning { get; set; }
+        public Placement[]? Placements { get; set; }
         public HydroPlantDto[]? HydroPlants { get; set; }
         public HydroVertexDto[]? HydroConduits { get; set; }
         public JsonElement? PerimeterRoads { get; set; }
@@ -1061,22 +743,11 @@ public static partial class ProjectStore
         public int Chain { get; set; }
     }
 
-    private sealed class CityZoneDto
-    {
-        public string ZoneId { get; set; } = "";
-        public int X { get; set; }
-        public int Y { get; set; }
-        public int CellsWide { get; set; }
-        public int CellsHigh { get; set; }
-        public int Use { get; set; }
-    }
-
     private sealed class InfrastructureGraphDto
     {
         public InfrastructureNodeDto[]? Nodes { get; set; }
         public InfrastructureEdgeDto[]? Edges { get; set; }
         public HighwayJunctionDto[]? Junctions { get; set; }
-        public HighwayExit[]? Exits { get; set; }
     }
 
     private sealed class HighwayJunctionDto
@@ -1096,6 +767,7 @@ public static partial class ProjectStore
 
     private sealed class InfrastructureEdgeDto
     {
+        public RailSpec? Rail { get; set; }
         public HighwayLanes? Lanes { get; set; }
         public int From { get; set; }
         public int To { get; set; }
@@ -1115,5 +787,7 @@ public static partial class ProjectStore
         public float? MapY { get; set; }
         public float? MapZoom { get; set; }
         public int? Layers { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public float UiScale { get; set; }
     }
 }

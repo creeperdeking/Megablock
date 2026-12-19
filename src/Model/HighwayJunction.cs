@@ -21,7 +21,6 @@ public readonly record struct HighwayLanes(int Forward, int Reverse)
 public readonly record struct RampPair(int Entry, int Exit)
 {
     public static readonly RampPair Standard = new(1800, 1800);
-    internal bool Valid => Entry is 900 or 1800 or 3600 && Exit is 900 or 1800 or 3600;
 }
 
 // Arm numbers point outwards from the junction, clockwise from screen right.
@@ -34,8 +33,7 @@ public readonly record struct HighwayTurn(int From, int To, int Lanes)
     public static bool IsTurn(int from, int to) => from != to && Opposite(from) != to;
     internal bool Valid => From is >= 0 and < 8 && To is >= 0 and < 8 && IsTurn(From, To) && Lanes is >= 1 and <= 3;
 
-    public static int[] Arms(InfrastructureNetwork network, int x, int y) => network.Links()
-        .Where(l => l.Kind == InfrastructureKind.Highway && (l.X0 == x && l.Y0 == y || l.X1 == x && l.Y1 == y))
+    public static int[] Arms(InfrastructureNetwork network, int x, int y) => network.AtNode(InfrastructureKind.Highway, x, y)
         .Select(l => Arm(l.X0 == x && l.Y0 == y ? l.X1 - x : l.X0 - x, l.X0 == x && l.Y0 == y ? l.Y1 - y : l.Y0 - y))
         .Distinct().Order().ToArray();
 }

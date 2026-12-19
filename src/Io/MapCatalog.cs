@@ -30,11 +30,28 @@ public sealed class MapCatalog
 
     public MapSlot Current => _maps.First(slot => slot.Id == CurrentId);
 
-    public static MapCatalog Open(string dataDirectory)
+    internal static MapCatalog ForCapture(string dataDirectory, string name)
     {
-        Directory.CreateDirectory(dataDirectory);
+        var catalog = new MapCatalog();
+        catalog.Read(CatalogPath(dataDirectory));
+        var slot = catalog.Maps.FirstOrDefault(m => IsSafeId(m.Id) && string.Equals(m.Name, name, StringComparison.OrdinalIgnoreCase))
+            ?? throw new InvalidDataException($"Unknown capture map {name}.");
+        catalog.CurrentId = slot.Id;
+        return catalog;
+    }
+
+    public static MapCatalog Open(string dataDirectory, bool readOnly = false)
+    {
         var catalog = new MapCatalog();
         var path = CatalogPath(dataDirectory);
+        if (readOnly)
+        {
+            if (File.Exists(path)) catalog.Read(path);
+            catalog._maps.RemoveAll(slot => !IsSafeId(slot.Id) ||
+                !File.Exists(Path.Combine(SlotDirectory(dataDirectory, slot.Id), "city.json")));
+            return catalog;
+        }
+        Directory.CreateDirectory(dataDirectory);
         if (File.Exists(path))
         {
             try

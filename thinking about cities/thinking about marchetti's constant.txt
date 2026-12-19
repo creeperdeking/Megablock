@@ -1,0 +1,3 @@
+Average travel time should be about one hour per day (when travelling mostly by car)
+
+If the ci

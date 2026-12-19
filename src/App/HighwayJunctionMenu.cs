@@ -63,10 +63,9 @@ public partial class HighwayJunctionMenu : PanelContainer
         return button;
     }
 
-    private void Finish(string title, Action apply, Vector2 anchor, Vector2 bounds, Action? remove = null)
+    private void Finish(string title, Action apply, Vector2 anchor, Vector2 bounds)
     {
         var row = Row();
-        if (remove != null) ActionButton(row,"Remove exit",() => { Close(); remove(); });
         var save = ActionButton(row,title,() => { Close(); apply(); });
         save.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         save.AddThemeColorOverride("font_color",UiKit.Accent);
@@ -115,42 +114,6 @@ public partial class HighwayJunctionMenu : PanelContainer
             if (link is { } section) Session.SetHighwayLanes(section,lanes);
             else Session.SetDrawingLanes(lanes);
         },anchor,bounds);
-    }
-
-    public void OpenExit(HighwayExit site, bool built, Vector2 anchor, Vector2 bounds)
-    {
-        Begin("Boulevard exit");
-        var separate = new CheckButton { Text = "Separate ramps by travel direction", ButtonPressed = site.Reverse.HasValue };
-        _rows.AddChild(separate);
-        var arm = HighwayTurn.Arm(site.Dx,site.Dy);
-        var direction = new Label();
-        _rows.AddChild(direction);
-        (int,string)[] choices = [(900,"Minor   ·   900 veh/h"),(1800,"Standard   ·   1,800 veh/h"),(3600,"Major   ·   3,600 veh/h")];
-        var first = site.Ramps ?? RampPair.Standard;
-        var second = site.Reverse ?? first;
-        var on = Options(Row(),"Entrance",first.Entry,choices);
-        var off = Options(Row(),"Exit",first.Exit,choices);
-        var back = new Label { Text = HighwayTurn.Arrow(HighwayTurn.Opposite(arm)) + "  Reverse" };
-        _rows.AddChild(back);
-        var onRow = Row();
-        var offRow = Row();
-        var onBack = Options(onRow,"Entrance",second.Entry,choices);
-        var offBack = Options(offRow,"Exit",second.Exit,choices);
-        void Refresh(bool split)
-        {
-            direction.Text = split ? HighwayTurn.Arrow(arm) + "  Forward" : "Shared by both highway directions";
-            back.Visible = onRow.Visible = offRow.Visible = split;
-            Size = GetCombinedMinimumSize();
-            Position = new Vector2(Position.X,Mathf.Min(Position.Y,Mathf.Max(8,bounds.Y-110-Size.Y)));
-        }
-        separate.Toggled += Refresh;
-        Refresh(separate.ButtonPressed);
-        Finish(built ? "Apply ramps" : "Build exit",() =>
-        {
-            var pair = new RampPair(on.GetSelectedId(),off.GetSelectedId());
-            RampPair? reverse = separate.ButtonPressed ? new(onBack.GetSelectedId(),offBack.GetSelectedId()) : null;
-            Session.SetHighwayExit(site with { Ramps = pair == RampPair.Standard ? null : pair, Reverse = reverse });
-        },anchor,bounds,built ? () => Session.SetHighwayExit(site,true) : null);
     }
 
     public void Open(int x, int y, Vector2 anchor, Vector2 bounds)

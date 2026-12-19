@@ -13,6 +13,8 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="..\src\View\SimulationOverlay.cs" Link="View\SimulationOverlay.cs" />
+    <Compile Include="..\src\Sim\**\*.cs" Link="Sim\%(Filename)%(Extension)" />
     <Compile Include="..\src\Model\**\*.cs" Link="Model\%(Filename)%(Extension)" />
     <Compile Include="..\src\Io\**\*.cs" Link="Io\%(Filename)%(Extension)" />
   </ItemGroup>

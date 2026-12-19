@@ -5,14 +5,13 @@ namespace Megablock;
 /// <summary>
 /// Spacing and slide for the rulers on the top and left of the view.
 /// Spacing and the slide are whole cells, so every mark sits on a cell corner.
-/// Both the block editor and the city keep these rulers on the panel.
 /// </summary>
 public sealed class MapRulerState
 {
     public const int MinSpacing = 1;
     public const int MaxSpacing = 65536;
 
-    /// <summary>Cells between the map edge and the ruler in the block editor.</summary>
+    /// <summary>Cells between the map edge and the ruler.</summary>
     public const float OffsetCells = 2f;
 
     public const float ThicknessCells = 2f;

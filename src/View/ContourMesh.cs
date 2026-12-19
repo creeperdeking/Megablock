@@ -44,7 +44,7 @@ public static class ContourMesh
     }
 
     /// <summary>
-    /// One mesh per block of the map, so a close view can skip the contours that are off screen.
+    /// Group by start point, but include segments that cross a chunk edge in its bounds.
     /// </summary>
     public static ContourChunk[] BuildChunks(IReadOnlyList<ContourSegment> lines, float cellPixels, float chunkWorld)
     {
@@ -64,13 +64,13 @@ public static class ContourMesh
         }
 
         var chunks = new List<ContourChunk>(groups.Count);
-        foreach (var (key, list) in groups)
+        foreach (var list in groups.Values)
         {
             var mesh = Build(list, cellPixels);
             if (mesh == null)
                 continue;
-            var origin = new Vector2(key.X * chunkWorld, key.Y * chunkWorld);
-            chunks.Add(new ContourChunk(mesh, new Rect2(origin, new Vector2(chunkWorld, chunkWorld))));
+            var bounds = mesh.GetAabb();
+            chunks.Add(new ContourChunk(mesh, new Rect2(bounds.Position.X, bounds.Position.Y, bounds.Size.X, bounds.Size.Y)));
         }
 
         return chunks.ToArray();

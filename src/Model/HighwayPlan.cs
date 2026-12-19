@@ -1,19 +1,15 @@
-using System.Text.Json.Serialization;
 using P = Megablock.EditorDefaults;
 namespace Megablock;
 
 /// <summary>Direction identifies the carriageway even at a separated crossing.
 /// Coordinates are cells, direction is unsigned and reduced to lowest terms.</summary>
 public readonly record struct HighwayExit(double X, double Y, int Dx, int Dy,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] RampPair? Ramps = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] RampPair? Reverse = null)
+    RampPair? Ramps = null)
 {
     internal HighwayExit Site => new(X,Y,Dx,Dy);
-    internal bool Valid => Ramps is not { Valid:false } && Reverse is not { Valid:false };
 }
 
-/// <summary>Frozen highway geometry shared by the exit tool and the road graph.
-/// Only installed exits split the mainline in the road graph.</summary>
+/// <summary>Frozen highway geometry and automatic exits shared by map and simulation.</summary>
 internal sealed class HighwayPlan
 {
     internal const double SpeedKmh = P.Roads.SpeedKmh;
@@ -25,16 +21,13 @@ internal sealed class HighwayPlan
     private readonly List<RoadGraphNode> _nodes = new();
     private readonly List<(int[] Nodes, HighwayLanes Lanes)> _runs = new();
     private readonly Dictionary<int,HighwayTurn[]> _turns = new();
-    private readonly Dictionary<HighwayExit,int> _crossings = new();
     private readonly Dictionary<int,HighwayExit> _installed = new();
-    private readonly Dictionary<int,double> _nearby = new();
+    private readonly Dictionary<int,HighwayExit> _crossings = new();
+    private readonly HashSet<int> _arterials = new();
     internal InfrastructureLink[] SurfaceRoads { get; }
     internal IEnumerable<HighwayExit> Exits => _installed.Values;
-    internal IEnumerable<HighwayExit> Crossings => _crossings.GroupBy(c => c.Value)
-        .Select(group => _installed.GetValueOrDefault(group.Key,group.First().Key));
-    internal bool Installed(HighwayExit site) => _installed.ContainsKey(_crossings[site.Site]);
-    internal bool Available(HighwayExit site) => _crossings.TryGetValue(site.Site,out int node)
-        && !_nearby.ContainsKey(node) && !_installed.ContainsKey(node);
+    internal IEnumerable<HighwayExit> Crossings => _crossings.Values;
+    internal IEnumerable<HighwayExit> ArterialCrossings => _arterials.Select(i => _crossings[i]);
 
     internal static HighwayPlan Capture(CityDocument city, IReadOnlyList<MapParcel> parcels)
     {
@@ -43,12 +36,55 @@ internal sealed class HighwayPlan
             (l.X0 != l.X1 || l.Y0 != l.Y1)).Distinct().ToArray();
         var connected = city.HighwayJunctions.Where(j => j.Kind == HighwayJunctionKind.Connected && j.Turns is { Length: > 0 })
             .ToDictionary(j => (j.X,j.Y), j => j.Turns!);
-        return new HighwayPlan(highways, connected, parcels, city.HighwayExits,
+        return new HighwayPlan(highways, connected, parcels, city,
             links.Where(l=>l.Kind==InfrastructureKind.SurfaceRoad).ToArray());
     }
 
+    // Closed bounds include both parcels at a grid line and all four at
+    // corners. The original exact intersection tests still decide eligibility.
+    private sealed class CrossingIndex(int size, int count)
+    {
+        private readonly Dictionary<(int, int), List<int>> _bins = new();
+        private readonly int[] _seen = new int[count];
+        private int _query;
+
+        public void Add(int i, int x0, int y0, int x1, int y1)
+        {
+            for (int x = Math.Min(x0, x1) / size; x <= Math.Max(x0, x1) / size; x++)
+            for (int y = Math.Min(y0, y1) / size; y <= Math.Max(y0, y1) / size; y++)
+            {
+                if (!_bins.TryGetValue((x, y), out var list)) _bins[(x, y)] = list = [];
+                list.Add(i);
+            }
+        }
+
+        public IEnumerable<int> Along(InfrastructureLink h)
+        {
+            _query++;
+            int dx = h.X1 - h.X0, dy = h.Y1 - h.Y0;
+            int steps = (Math.Max(Math.Abs(dx), Math.Abs(dy)) + size - 1) / size;
+            int x = h.X0 / size, y = h.Y0 / size;
+            for (int s = 1; s <= steps; s++)
+            {
+                // Each slice spans at most one bucket per axis.
+                int nx = (int)(((long)h.X0 * steps + (long)s * dx) / steps / size);
+                int ny = (int)(((long)h.Y0 * steps + (long)s * dy) / steps / size);
+                for (int bx = Math.Min(x, nx); bx <= Math.Max(x, nx); bx++)
+                for (int by = Math.Min(y, ny); by <= Math.Max(y, ny); by++)
+                    if (_bins.TryGetValue((bx, by), out var list))
+                        foreach (int i in list)
+                            if (_seen[i] != _query)
+                            {
+                                _seen[i] = _query;
+                                yield return i;
+                            }
+                (x, y) = (nx, ny);
+            }
+        }
+    }
+
     private HighwayPlan(InfrastructureLink[] highways, Dictionary<(int,int),HighwayTurn[]> connected,
-        IReadOnlyList<MapParcel> parcels, List<HighwayExit> requested, InfrastructureLink[] roads)
+        IReadOnlyList<MapParcel> parcels, CityDocument city, InfrastructureLink[] roads)
     {
         SurfaceRoads=roads;
         // InfrastructureNetwork already cuts highways at highway intersections.
@@ -64,6 +100,27 @@ internal sealed class HighwayPlan
             _nodes.Add(new(key.X,key.Y));
             paths.Add(new());
             return id;
+        }
+
+        if (highways.Length == 0) return;
+        const int block = EditorConstants.BlockCells, side = EditorConstants.MapBlocks;
+        var occupied = new bool[side, side];
+        CrossingIndex? blocks = null;
+        for (int i = 0; i < parcels.Count; i++)
+        {
+            var p = parcels[i];
+            if (p.Width <= 0 || p.Height <= 0) continue;
+            if (p.Width == block && p.Height == block && p.X % block == 0 && p.Y % block == 0 &&
+                (uint)(p.X / block) < side && (uint)(p.Y / block) < side)
+                occupied[p.X / block, p.Y / block] = true;
+            else
+                (blocks ??= new(block, parcels.Count)).Add(i, p.X, p.Y, p.X + p.Width, p.Y + p.Height);
+        }
+        var streets = new CrossingIndex(4 * EditorConstants.BlockCells, roads.Length);
+        for (int i = 0; i < roads.Length; i++)
+        {
+            var r = roads[i];
+            streets.Add(i, r.X0, r.Y0, r.X1, r.Y1);
         }
 
         foreach (var h in highways)
@@ -83,18 +140,40 @@ internal sealed class HighwayPlan
             }
 
             var cuts = new SortedDictionary<double,int> { [0]=End(h.X0,h.Y0), [1]=End(h.X1,h.Y1) };
-            void Cross(double t, int low, int high, bool vertical)
+            void Cross(double t, int low, int high, bool vertical, bool arterial = false)
             {
                 if (t < 0 || t > 1) return;
                 var site = Site(h.X0+t*dx,h.Y0+t*dy);
                 double along = vertical ? site.Y : site.X;
                 if (along < low || along > high) return;
                 if (!cuts.TryGetValue(t,out int index)) cuts[t] = index = Node(site);
-                _crossings[site] = index;
+                _crossings.TryAdd(index, site);
+                if (arterial) _arterials.Add(index);
             }
-            foreach (var p in parcels)
+            // Visit each transverse grid line once. At exact corners either
+            // of the two incident frontages can supply the crossing.
+            void GridCuts(int start, int end, bool vertical)
             {
-                if (p.Width<=0 || p.Height<=0) continue;
+                bool Built(int x, int y) => (uint)x < side && (uint)y < side &&
+                    (vertical ? occupied[x, y] : occupied[y, x]);
+                if (start == end) return;
+                int first = Math.Max(0, (Math.Min(start, end) + block - 1) / block);
+                int last = Math.Min(side, Math.Max(start, end) / block);
+                for (int i = first; i <= last; i++)
+                {
+                    double t = (i * block - start) / (double)(end - start);
+                    double along = Math.Round(vertical ? h.Y0 + t * dy : h.X0 + t * dx, 6);
+                    int j = (int)Math.Floor(along / block);
+                    if (Built(i, j) || Built(i - 1, j) ||
+                        (along == j * block && (Built(i, j - 1) || Built(i - 1, j - 1))))
+                        Cross(t, 0, side * block, vertical);
+                }
+            }
+            GridCuts(h.X0, h.X1, true);
+            GridCuts(h.Y0, h.Y1, false);
+            foreach (int index in blocks?.Along(h) ?? [])
+            {
+                var p = parcels[index];
                 if (dx!=0)
                 {
                     Cross((p.X-h.X0)/(double)dx,p.Y,p.Y+p.Height,true);
@@ -107,16 +186,18 @@ internal sealed class HighwayPlan
                 }
             }
 
-            // Only transverse meetings are eligible. Without an explicit
+            // Only transverse meetings are eligible. Without an
             // exit the surface and highway nodes remain separate.
-            foreach (var road in roads)
+            foreach (int index in streets.Along(h))
             {
+                var road = roads[index];
                 double rx=road.X1-road.X0, ry=road.Y1-road.Y0;
                 double cross=dx*ry-dy*rx;
                 if (cross==0) continue;
                 double ax=road.X0-h.X0, ay=road.Y0-h.Y0;
                 double u=(ax*dy-ay*dx)/cross;
-                if (u>=0 && u<=1) Cross((ax*ry-ay*rx)/cross,0,int.MaxValue,true);
+                if (u>=0 && u<=1) Cross((ax*ry-ay*rx)/cross,0,int.MaxValue,true,
+                    (road.Lanes ?? SurfaceRoad.Default).Forward >= 2);
             }
             var run = cuts.Values.Distinct().ToArray();
             _runs.Add((run, h.Lanes ?? HighwayLanes.Standard));
@@ -127,26 +208,7 @@ internal sealed class HighwayPlan
             }
         }
 
-        // Bounded search along the network, including bends, never across an overpass.
-        // Recheck stored exits in build order after edits and on load.
-        var queue = new PriorityQueue<int,double>();
-        foreach (var site in requested)
-        {
-            if (!site.Valid || !Available(site)) continue;
-            int start = _crossings[site.Site];
-            _installed[start] = site;
-            queue.Enqueue(start,0);
-            while (queue.TryDequeue(out int node,out double meters))
-            {
-                if (_nearby.TryGetValue(node,out double best) && best<=meters) continue;
-                _nearby[node] = meters;
-                foreach (int next in paths[node])
-                {
-                    double distance = meters+Meters(node,next);
-                    if (distance < MinimumSpacingMeters-1e-8) queue.Enqueue(next,distance);
-                }
-            }
-        }
+        AutoHighwayExits.Generate(city, paths, _crossings, _arterials, Meters, _installed);
     }
 
     private double Meters(int i,int j)
@@ -164,8 +226,6 @@ internal sealed class HighwayPlan
         const double rate = EditorDefaults.Roads.NominalVehiclesPerLaneHour;
         var centers = new Dictionary<int,(int Arm,Port Port)>();
         var junctions = new Dictionary<int,SortedDictionary<int,Port>>();
-        var rampNodes = new Dictionary<int,(int Forward,int Reverse)>();
-        bool directional = _turns.Count > 0 || _installed.Values.Any(e => e.Reverse.HasValue);
         int Node(RoadGraphNode point)
         {
             nodes.Add(point);
@@ -178,21 +238,12 @@ internal sealed class HighwayPlan
             if (!centers.TryGetValue(id, out var item))
             {
                 int a = Node(_nodes[id]);
-                bool shared = !directional ||
-                    _installed.TryGetValue(id, out var exit) && exit.Reverse == null;
+                bool shared = _turns.Count == 0 || _installed.ContainsKey(id);
                 int b = shared ? a : Node(_nodes[id]);
                 item = (arm, new Port(a,b,0,0,0));
                 centers.Add(id,item);
             }
-            var p = item.Arm == arm ? item.Port : new Port(item.Port.Out,item.Port.In,0,0,0);
-            if (_installed.TryGetValue(id,out var site) && site.Reverse.HasValue)
-            {
-                // At a bend only the saved axis determines which ramp is forward.
-                int heading = HighwayTurn.Arm(site.Dx,site.Dy);
-                if (arm == heading) rampNodes[id] = (p.Out,p.In);
-                if (arm == HighwayTurn.Opposite(heading)) rampNodes[id] = (p.In,p.Out);
-            }
-            return p;
+            return item.Arm == arm ? item.Port : new Port(item.Port.Out,item.Port.In,0,0,0);
         }
 
         Port End(int id, int other, int incoming, int outgoing, double length)
@@ -215,16 +266,16 @@ internal sealed class HighwayPlan
             return port;
         }
 
-        void Pair(Port a, Port b, double meters, double speed, double forward, double reverse, RoadKind kind, int side = 0)
+        void Pair(Port a, Port b, double meters, double speed, double forward, double reverse, RoadKind kind)
         {
             int first = links.Count;
             double seconds = meters * 3.6 / speed;
             if (forward > 0)
                 links.Add(new RoadLink(a.Out,b.In,meters,seconds,forward,reverse > 0 ? first+1 : -1)
-                    { Kind=kind, RampSide=side });
+                    { Kind=kind });
             if (reverse > 0)
                 links.Add(new RoadLink(b.Out,a.In,meters,seconds,reverse,forward > 0 ? first : -1)
-                    { Kind=kind, RampSide=side });
+                    { Kind=kind });
         }
 
         foreach (var (run,lanes) in _runs)
@@ -277,17 +328,8 @@ internal sealed class HighwayPlan
         {
             int street = boulevard(site.X,site.Y);
             var ground = new Port(street,street,0,0,0);
-            var forward = site.Ramps ?? RampPair.Standard;
-            var p = centers[id].Port;
-            if (site.Reverse is not { } reverse)
-            {
-                Pair(ground,p,RampMeters,RampSpeedKmh,forward.Entry,forward.Exit,RoadKind.Ramp);
-                continue;
-            }
-
-            var (positive,negative) = rampNodes[id];
-            Pair(ground,new Port(positive,positive,0,0,0),RampMeters,RampSpeedKmh,forward.Entry,forward.Exit,RoadKind.Ramp,1);
-            Pair(ground,new Port(negative,negative,0,0,0),RampMeters,RampSpeedKmh,reverse.Entry,reverse.Exit,RoadKind.Ramp,-1);
+            var ramps = site.Ramps!.Value;
+            Pair(ground, centers[id].Port, RampMeters, RampSpeedKmh, ramps.Entry, ramps.Exit, RoadKind.Ramp);
         }
     }
 }

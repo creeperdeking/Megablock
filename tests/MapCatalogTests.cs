@@ -11,21 +11,14 @@ public class MapCatalogTests
         try
         {
             var width = EditorConstants.BlockCells * 2;
-            ProjectStore.WriteEmptyCity(Path.Combine(root, "city.json"), width, width);
+            var city = new CityDocument(width, width) { Year = 1902 };
+            city.Placements.Add(new Placement(0, 0));
+            ProjectStore.Save(new EditorSession(city), root);
             var original = File.ReadAllText(Path.Combine(root, "city.json"));
-            original = original.Replace($"\"year\": {CityDocument.StartYear}", "\"year\": 1902", StringComparison.Ordinal);
-            original = original.Replace("\"placements\": null", "\"placements\": [ { \"templateId\": \"kept\", \"x\": 0, \"y\": 0 } ]", StringComparison.Ordinal);
-            if (!original.Contains("\"placements\"", StringComparison.Ordinal))
-            {
-                original = original.TrimEnd();
-                original = original[..^1] + ",\n  \"placements\": [ { \"templateId\": \"kept\", \"x\": 0, \"y\": 0 } ]\n}";
-            }
-
-            File.WriteAllText(Path.Combine(root, "city.json"), original);
 
             var catalog = MapCatalog.Open(root);
             Assert.Equal("Los Angeles", catalog.Current.Name);
-            Assert.Contains("kept", File.ReadAllText(Path.Combine(root, "maps", catalog.CurrentId, "city.json")), StringComparison.Ordinal);
+            Assert.Equal(original, File.ReadAllText(Path.Combine(root, "maps", catalog.CurrentId, "city.json")));
 
             var again = MapCatalog.Open(root);
             Assert.Equal(catalog.CurrentId, again.CurrentId);
@@ -35,13 +28,13 @@ public class MapCatalogTests
             var created = catalog.CreateEmpty(root, width, width);
             Assert.Equal("New map", created.Name);
             Assert.Equal(created.Id, catalog.CurrentId);
-            Assert.DoesNotContain("kept", File.ReadAllText(Path.Combine(root, "city.json")), StringComparison.Ordinal);
-            var opened = ProjectStore.ReadOpenCity(root, new TemplateLibrary());
+            Assert.NotEqual(original, File.ReadAllText(Path.Combine(root, "city.json")));
+            var opened = ProjectStore.ReadOpenCity(root);
             Assert.Empty(opened.City.Placements);
             Assert.Equal(CityDocument.StartYear, opened.City.Year);
             Assert.Equal(width, opened.City.Width);
             Assert.Equal(width, opened.City.Height);
-            Assert.Contains("kept", File.ReadAllText(Path.Combine(root, "maps", losAngeles, "city.json")), StringComparison.Ordinal);
+            Assert.Equal(original, File.ReadAllText(Path.Combine(root, "maps", losAngeles, "city.json")));
 
             var second = catalog.CreateEmpty(root, width, width);
             Assert.Equal("New map 2", second.Name);
@@ -56,14 +49,14 @@ public class MapCatalogTests
 
             Assert.True(catalog.Remove(root, second.Id, width, width));
             Assert.Equal(losAngeles, catalog.CurrentId);
-            Assert.Equal(1902, ProjectStore.ReadOpenCity(root, new TemplateLibrary()).City.Year);
-            Assert.Contains("kept", File.ReadAllText(Path.Combine(root, "city.json")), StringComparison.Ordinal);
+            Assert.Equal(1902, ProjectStore.ReadOpenCity(root).City.Year);
+            Assert.Equal(original, File.ReadAllText(Path.Combine(root, "city.json")));
             Assert.False(Directory.Exists(Path.Combine(root, "maps", second.Id)));
 
             Assert.True(catalog.Remove(root, losAngeles, width, width));
             Assert.Single(catalog.Maps);
             Assert.Equal("New map", catalog.Current.Name);
-            Assert.DoesNotContain("kept", File.ReadAllText(Path.Combine(root, "city.json")), StringComparison.Ordinal);
+            Assert.NotEqual(original, File.ReadAllText(Path.Combine(root, "city.json")));
         }
         finally
         {

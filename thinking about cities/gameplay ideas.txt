@@ -1,0 +1,10 @@
+- progressive unlock of diagnostics or you even have to explicitly unlock them
+- different map styles / colouring as times goes on
+- have a planning office location to let you see how your city looks like 
+- how should social housing be modeled?
+
+How to end up with a significantly different city than current day LA?
+
+Not placing a railway in certain rural communities early on
+Refusing military base?
+Not developping sufficiently port infrastructure / freight rail.

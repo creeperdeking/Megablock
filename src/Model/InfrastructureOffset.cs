@@ -20,6 +20,103 @@ public static class InfrastructureOffset
     internal sealed record Layout(InfrastructureLink Link, double Length,
         IReadOnlyList<Piece> Pieces, float StartLane, float EndLane);
 
+    // Sweep each common centerline in projection order. Each active link
+    // overlaps the current interval. Disjoint stretches never compare.
+    internal static List<Layout> PrepareAll(IReadOnlyList<InfrastructureLink> links)
+    {
+        var lines = new Dictionary<(int, int, long), List<int>>();
+        var neighbors = new List<InfrastructureLink>?[links.Count];
+        var ends = new Dictionary<(int, int, InfrastructureKind), List<int>>();
+        void Endpoint(int i, int x, int y)
+        {
+            var key = (x, y, links[i].Kind);
+            if (!ends.TryGetValue(key, out var list)) ends[key] = list = [];
+            list.Add(i);
+        }
+        for (int i = 0; i < links.Count; i++)
+        {
+            var r = links[i];
+            int dx = r.X1 - r.X0, dy = r.Y1 - r.Y0;
+            int a = Math.Abs(dx), b = Math.Abs(dy);
+            while (b != 0) (a, b) = (b, a % b);
+            if (a == 0) continue;
+            if (dx < 0 || (dx == 0 && dy < 0)) a = -a;
+            dx /= a;
+            dy /= a;
+            var key = (dx, dy, Cross(dx, dy, r.X0, r.Y0));
+            if (!lines.TryGetValue(key, out var list)) lines[key] = list = [];
+            list.Add(i);
+        }
+
+        var active = new List<int>();
+        foreach (var ((dx, _, _), indices) in lines)
+        {
+            if (indices.Count < 2 || indices.TrueForAll(i => links[i].Kind == links[indices[0]].Kind)) continue;
+            int Start(InfrastructureLink r) => dx == 0 ? Math.Min(r.Y0, r.Y1) : Math.Min(r.X0, r.X1);
+            int End(InfrastructureLink r) => dx == 0 ? Math.Max(r.Y0, r.Y1) : Math.Max(r.X0, r.X1);
+            indices.Sort((i, j) => Start(links[i]).CompareTo(Start(links[j])));
+            active.Clear();
+            foreach (int i in indices)
+            {
+                var r = links[i];
+                for (int k = active.Count - 1; k >= 0; k--)
+                {
+                    int j = active[k];
+                    if (End(links[j]) <= Start(r)) active.RemoveAt(k);
+                    else if (links[j].Kind != r.Kind)
+                    {
+                        (neighbors[i] ??= []).Add(links[j]);
+                        (neighbors[j] ??= []).Add(r);
+                    }
+                }
+                active.Add(i);
+            }
+        }
+
+        var layouts = new List<Layout>(links.Count);
+        for (int i = 0; i < links.Count; i++)
+        {
+            var r = links[i];
+            double dx = r.X1 - r.X0, dy = r.Y1 - r.Y0;
+            double length = Math.Sqrt(dx * dx + dy * dy);
+            if (neighbors[i] is { } shared)
+            {
+                layouts.Add(new(r, length, Pieces(r, shared, length), 0, 0));
+                Endpoint(i, r.X0, r.Y0);
+                Endpoint(i, r.X1, r.Y1);
+            }
+            else layouts.Add(new(r, length, length == 0 ? [] : [new Piece(0, (float)length, 0)], 0, 0));
+        }
+
+        // Reuse the adjacent layout's already computed lane at a straight join.
+        for (int i = 0; i < links.Count; i++)
+        {
+            if (neighbors[i] == null) continue;
+            var r = links[i];
+            var layout = layouts[i];
+            float Lane(int x, int y, int ax, int ay, float lane)
+            {
+                foreach (int j in ends[(x, y, r.Kind)])
+                {
+                    if (i == j) continue;
+                    var other = links[j];
+                    bool start = other.X0 == x && other.Y0 == y;
+                    int bx = (start ? other.X1 : other.X0) - x, by = (start ? other.Y1 : other.Y0) - y;
+                    if (Cross(ax, ay, bx, by) != 0 || Dot(ax, ay, bx, by) >= 0) continue;
+                    var pieces = layouts[j].Pieces;
+                    return lane == (start ? pieces[0] : pieces[^1]).Lane ? lane : 0;
+                }
+                return 0;
+            }
+            layouts[i] = layout with
+            {
+                StartLane = Lane(r.X0, r.Y0, r.X1-r.X0, r.Y1-r.Y0, layout.Pieces[0].Lane),
+                EndLane = Lane(r.X1, r.Y1, r.X0-r.X1, r.Y0-r.Y1, layout.Pieces[^1].Lane)
+            };
+        }
+        return layouts;
+    }
+
     internal static Layout Prepare(InfrastructureLink link, IReadOnlyList<InfrastructureLink> all)
     {
         var dx = link.X1 - link.X0;
@@ -34,7 +131,8 @@ public static class InfrastructureOffset
         return new(link, length, pieces, startLane, endLane);
     }
 
-    internal static List<OffsetVertex> Stroke(Layout layout, float pitchCells, float returnCells)
+    internal static List<OffsetVertex> Stroke(Layout layout, float pitchCells, float returnCells,
+        List<OffsetVertex>? screenOffsets = null)
     {
         var (link, length, pieces, startLane, endLane) = layout;
         if (pieces.Count == 0)
@@ -78,8 +176,14 @@ public static class InfrastructureOffset
         var drawn = new List<OffsetVertex>();
         void Add(double distance, float atLane)
         {
-            var x = link.X0 + ux * distance + px * atLane * pitchCells;
-            var y = link.Y0 + uy * distance + py * atLane * pitchCells;
+            var x = link.X0 + ux * distance;
+            var y = link.Y0 + uy * distance;
+            var shift = new OffsetVertex((float)(px * atLane * pitchCells), (float)(py * atLane * pitchCells));
+            if (screenOffsets == null)
+            {
+                x += shift.X;
+                y += shift.Y;
+            }
             if (drawn.Count > 0)
             {
                 var last = drawn[^1];
@@ -87,6 +191,7 @@ public static class InfrastructureOffset
                     return;
             }
 
+            screenOffsets?.Add(shift);
             drawn.Add(new OffsetVertex((float)x, (float)y));
         }
 
@@ -124,48 +229,30 @@ public static class InfrastructureOffset
 
     private static List<Piece> Pieces(InfrastructureLink link, IReadOnlyList<InfrastructureLink> all, double length)
     {
-        var events = new List<float> { 0f, (float)length };
+        // Count kinds, not segments. A single long road can share its
+        // centerline with hundreds of short links of another kind.
+        var events = new List<(float At, InfrastructureKind Kind, int Delta)>();
         foreach (var other in all)
         {
-            if (TryOverlap(link, other, length, out var from, out var to))
-            {
-                events.Add((float)from);
-                events.Add((float)to);
-            }
+            if (!TryOverlap(link, other, length, out var from, out var to)) continue;
+            events.Add(((float)from, other.Kind, 1));
+            events.Add(((float)to, other.Kind, -1));
         }
-
-        events.Sort();
+        events.Sort((a, b) => a.At.CompareTo(b.At));
         var pieces = new List<Piece>();
-        for (var index = 1; index < events.Count; index++)
+        var active = new Dictionary<InfrastructureKind, int>();
+        float start = 0, lane = 0;
+        foreach (var (at, kind, delta) in events)
         {
-            var from = events[index - 1];
-            var to = events[index];
-            if (to - from < 0.01f)
-                continue;
-            var mid = (from + to) * 0.5f;
-            pieces.Add(new Piece(from, to, LaneAt(link, all, length, mid)));
+            if (at - start >= .01f) pieces.Add(new(start, at, lane));
+            int count = active.GetValueOrDefault(kind);
+            active[kind] = count + delta;
+            if (count == 0 || count + delta == 0)
+                lane += delta * (kind < link.Kind ? .5f : -.5f);
+            start = at;
         }
-
-        if (pieces.Count == 0)
-            pieces.Add(new Piece(0f, (float)length, 0f));
+        if (length - start >= .01) pieces.Add(new(start, (float)length, lane));
         return pieces;
-    }
-
-    private static float LaneAt(InfrastructureLink link, IReadOnlyList<InfrastructureLink> all, double length, float distance)
-    {
-        var kinds = new List<InfrastructureKind> { link.Kind };
-        foreach (var other in all)
-        {
-            if (!TryOverlap(link, other, length, out var from, out var to))
-                continue;
-            if (distance < from - 0.01 || distance > to + 0.01 || kinds.Contains(other.Kind))
-                continue;
-            kinds.Add(other.Kind);
-        }
-
-        kinds.Sort();
-        var index = kinds.IndexOf(link.Kind);
-        return index - (kinds.Count - 1) * 0.5f;
     }
 
     private static float NodeLane(InfrastructureLink link, IReadOnlyList<InfrastructureLink> all, float interior, bool atStart)
